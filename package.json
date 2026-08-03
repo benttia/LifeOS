@@ -1,0 +1,10 @@
+{
+  "name": "lifeos-workspace",
+  "private": true,
+  "scripts": {
+    "dev": "pnpm --filter @lifeos/desktop dev",
+    "build": "pnpm --filter @lifeos/desktop build",
+    "test": "pnpm --filter @lifeos/desktop test",
+    "tauri": "pnpm --filter @lifeos/desktop tauri"
+  }
+}

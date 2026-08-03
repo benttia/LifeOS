@@ -1,0 +1,37 @@
+export type ProjectStatus = "active" | "paused" | "completed" | "archived";
+export type NoteKind = "folder" | "document";
+export type GoalType = "numeric" | "staged";
+export type GoalStatus = "active" | "paused" | "completed" | "abandoned";
+export type ActionStatus = "inbox" | "planned" | "in_progress" | "completed" | "cancelled";
+export type Priority = "low" | "normal" | "high";
+
+export type Project = { id: string; workspaceId: string; name: string; description: string; status: ProjectStatus; createdAt: string; updatedAt: string };
+export type Note = { id: string; projectId: string; parentId: string | null; kind: NoteKind; title: string; content: string; sortOrder: number; createdAt: string; updatedAt: string };
+export type Goal = { id: string; projectId: string; title: string; type: GoalType; status: GoalStatus; currentValue: number | null; targetValue: number | null; unit: string | null; deadline: string | null; createdAt: string; updatedAt: string };
+export type Action = { id: string; projectId: string; goalId: string | null; title: string; status: ActionStatus; priority: Priority; plannedDate: string | null; completedAt: string | null; createdAt: string; updatedAt: string };
+export type WorkspaceSnapshot = { schemaVersion: number; id: string; name: string; revision: number; projects: Project[]; notes: Note[]; goals: Goal[]; actions: Action[]; createdAt: string; updatedAt: string };
+
+export type NoteNode = Note & { children: NoteNode[] };
+
+export function buildNoteTree(notes: Note[], projectId: string): NoteNode[] {
+  const scoped = notes.filter((note) => note.projectId === projectId);
+  const nodes = new Map(scoped.map((note) => [note.id, { ...note, children: [] as NoteNode[] }]));
+  const roots: NoteNode[] = [];
+  for (const note of scoped) {
+    const node = nodes.get(note.id)!;
+    const parent = note.parentId ? nodes.get(note.parentId) : undefined;
+    if (parent) parent.children.push(node);
+    else roots.push(node);
+  }
+  const sort = (items: NoteNode[]) => {
+    items.sort((a, b) => a.sortOrder - b.sortOrder || a.title.localeCompare(b.title, "zh-CN"));
+    items.forEach((item) => sort(item.children));
+  };
+  sort(roots);
+  return roots;
+}
+
+export function goalProgress(goal: Goal) {
+  if (goal.type !== "numeric" || goal.currentValue == null || goal.targetValue == null || goal.targetValue <= 0) return null;
+  return Math.max(0, Math.min(100, Math.round((goal.currentValue / goal.targetValue) * 100)));
+}

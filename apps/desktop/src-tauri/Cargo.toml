@@ -1,0 +1,23 @@
+[package]
+name = "lifeos"
+version = "0.1.0"
+description = "LifeOS local-first personal workspace"
+authors = ["LifeOS"]
+edition = "2021"
+
+[lib]
+name = "lifeos_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+chrono = { version = "0.4", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+ulid = { version = "1", features = ["serde"] }
+
+[dev-dependencies]
+tempfile = "3"
