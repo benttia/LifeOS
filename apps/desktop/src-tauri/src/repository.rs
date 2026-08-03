@@ -1,37 +1,260 @@
 use crate::domain::{touch, WorkspaceSnapshot};
-use std::{fs, io::Write, path::{Path, PathBuf}};
+use std::{
+    fs::{self, OpenOptions},
+    io::{self, Write},
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime},
+};
+use ulid::Ulid;
 
-pub struct WorkspaceRepository { path: PathBuf }
+const BACKUP_COUNT: usize = 3;
+const STALE_LOCK_AFTER: Duration = Duration::from_secs(5 * 60);
+
+pub struct WorkspaceRepository {
+    path: PathBuf,
+}
+
+struct RepositoryLock {
+    path: PathBuf,
+}
+
+impl Drop for RepositoryLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
 
 impl WorkspaceRepository {
-    pub fn new(base_dir: &Path) -> Self { Self { path: base_dir.join("lifeos").join("workspace-v1.json") } }
-
-    pub fn load(&self) -> Result<WorkspaceSnapshot, String> {
-        if !self.path.exists() { return Ok(WorkspaceSnapshot::default()); }
-        let raw = fs::read_to_string(&self.path).map_err(|error| format!("无法读取工作区：{error}"))?;
-        let snapshot: WorkspaceSnapshot = serde_json::from_str(&raw).map_err(|error| format!("工作区数据损坏，原文件已保留：{error}"))?;
-        if snapshot.schema_version != 1 { return Err(format!("暂不支持工作区数据版本 {}", snapshot.schema_version)); }
-        Ok(snapshot)
+    pub fn new(base_dir: &Path) -> Self {
+        Self {
+            path: base_dir.join("lifeos").join("workspace-v1.json"),
+        }
     }
 
-    pub fn mutate<F>(&self, operation: F) -> Result<WorkspaceSnapshot, String> where F: FnOnce(&mut WorkspaceSnapshot) -> Result<(), String> {
+    pub fn load(&self) -> Result<WorkspaceSnapshot, String> {
+        if !self.path.exists() {
+            return Ok(WorkspaceSnapshot::default());
+        }
+        self.read_snapshot(&self.path)
+    }
+
+    pub fn mutate<F>(
+        &self,
+        expected_revision: u64,
+        operation: F,
+    ) -> Result<WorkspaceSnapshot, String>
+    where
+        F: FnOnce(&mut WorkspaceSnapshot) -> Result<(), String>,
+    {
+        let _lock = self.acquire_lock()?;
         let mut snapshot = self.load()?;
+        if snapshot.revision != expected_revision {
+            return Err(format!(
+                "工作区已被其他窗口更新，请重新加载后再试（期望 revision {expected_revision}，当前 revision {}）",
+                snapshot.revision
+            ));
+        }
         operation(&mut snapshot)?;
         touch(&mut snapshot);
+        snapshot.validate()?;
         self.save(&snapshot)?;
         Ok(snapshot)
     }
 
-    fn save(&self, snapshot: &WorkspaceSnapshot) -> Result<(), String> {
+    pub fn restore_latest_backup(
+        &self,
+        expected_revision: Option<u64>,
+    ) -> Result<WorkspaceSnapshot, String> {
+        let _lock = self.acquire_lock()?;
+        let current_revision = self.read_revision_without_validation().unwrap_or(0);
+        if expected_revision.is_some_and(|expected| expected != current_revision) {
+            return Err(format!(
+                "工作区已被其他窗口更新，请重新加载后再试（期望 revision {}，当前 revision {current_revision}）",
+                expected_revision.unwrap_or_default()
+            ));
+        }
+        let mut errors = Vec::new();
+
+        for slot in 1..=BACKUP_COUNT {
+            let backup = self.backup_path(slot);
+            if !backup.exists() {
+                continue;
+            }
+            match self.read_snapshot(&backup) {
+                Ok(mut snapshot) => {
+                    snapshot.revision = current_revision.max(snapshot.revision) + 1;
+                    snapshot.updated_at = chrono::Utc::now().to_rfc3339();
+                    snapshot.validate()?;
+                    self.preserve_current_before_restore()?;
+                    self.write_atomic(&snapshot)?;
+                    return Ok(snapshot);
+                }
+                Err(error) => errors.push(format!("{}：{error}", backup.display())),
+            }
+        }
+
+        if errors.is_empty() {
+            Err("没有可恢复的工作区备份".into())
+        } else {
+            Err(format!("没有有效的工作区备份：{}", errors.join("；")))
+        }
+    }
+
+    fn read_snapshot(&self, path: &Path) -> Result<WorkspaceSnapshot, String> {
+        let raw = fs::read_to_string(path).map_err(|error| format!("无法读取工作区：{error}"))?;
+        let snapshot: WorkspaceSnapshot = serde_json::from_str(&raw)
+            .map_err(|error| format!("工作区数据损坏，原文件已保留：{error}"))?;
+        if snapshot.schema_version != 1 {
+            return Err(format!(
+                "暂不支持工作区数据版本 {}",
+                snapshot.schema_version
+            ));
+        }
+        snapshot.validate()?;
+        Ok(snapshot)
+    }
+
+    fn read_revision_without_validation(&self) -> Option<u64> {
+        let raw = fs::read_to_string(&self.path).ok()?;
+        let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
+        value.get("revision")?.as_u64()
+    }
+
+    fn acquire_lock(&self) -> Result<RepositoryLock, String> {
         let parent = self.path.parent().ok_or("工作区路径无效")?;
         fs::create_dir_all(parent).map_err(|error| format!("无法创建数据目录：{error}"))?;
-        let temp = self.path.with_extension("json.tmp");
-        let bytes = serde_json::to_vec_pretty(snapshot).map_err(|error| format!("无法序列化工作区：{error}"))?;
-        let mut file = fs::File::create(&temp).map_err(|error| format!("无法创建临时文件：{error}"))?;
-        file.write_all(&bytes).and_then(|_| file.sync_all()).map_err(|error| format!("无法写入工作区：{error}"))?;
-        fs::rename(&temp, &self.path).map_err(|error| format!("无法替换工作区文件：{error}"))?;
+        let path = parent.join("workspace-v1.lock");
+        for attempt in 0..2 {
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(mut file) => {
+                    writeln!(file, "{}", std::process::id())
+                        .and_then(|_| file.sync_all())
+                        .map_err(|error| format!("无法写入工作区锁：{error}"))?;
+                    return Ok(RepositoryLock { path });
+                }
+                Err(error)
+                    if error.kind() == io::ErrorKind::AlreadyExists
+                        && attempt == 0
+                        && Self::lock_is_stale(&path) =>
+                {
+                    fs::remove_file(&path)
+                        .map_err(|error| format!("无法清理已失效的工作区锁：{error}"))?;
+                }
+                Err(error) => {
+                    return Err(format!(
+                        "工作区正在被另一个窗口写入，请稍后重试（锁定失败：{error}）"
+                    ));
+                }
+            }
+        }
+        Err("工作区正在被另一个窗口写入，请稍后重试".into())
+    }
+
+    fn lock_is_stale(path: &Path) -> bool {
+        let age_expired = fs::metadata(path)
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|modified| SystemTime::now().duration_since(modified).ok())
+            .is_some_and(|age| age >= STALE_LOCK_AFTER);
+        let pid = fs::read_to_string(path)
+            .ok()
+            .and_then(|raw| raw.trim().parse::<u32>().ok());
+
+        match pid {
+            Some(pid) => !process_is_alive(pid),
+            None => age_expired,
+        }
+    }
+
+    fn save(&self, snapshot: &WorkspaceSnapshot) -> Result<(), String> {
+        self.rotate_backups()?;
+        self.write_atomic(snapshot)
+    }
+
+    fn preserve_current_before_restore(&self) -> Result<(), String> {
+        if !self.path.exists() {
+            return Ok(());
+        }
+        let parent = self.path.parent().ok_or("工作区路径无效")?;
+        let preserved = parent.join(format!("workspace-v1.pre-restore.{}.json", Ulid::new()));
+        fs::copy(&self.path, &preserved)
+            .and_then(|_| OpenOptions::new().read(true).open(&preserved))
+            .and_then(|file| file.sync_all())
+            .map_err(|error| format!("无法在恢复前保留当前工作区：{error}"))?;
         Ok(())
     }
+
+    fn rotate_backups(&self) -> Result<(), String> {
+        if self.backup_path(BACKUP_COUNT).exists() {
+            fs::remove_file(self.backup_path(BACKUP_COUNT))
+                .map_err(|error| format!("无法轮换最旧备份：{error}"))?;
+        }
+        for slot in (1..BACKUP_COUNT).rev() {
+            let source = self.backup_path(slot);
+            if source.exists() {
+                fs::rename(&source, self.backup_path(slot + 1))
+                    .map_err(|error| format!("无法轮换工作区备份：{error}"))?;
+            }
+        }
+        if self.path.exists() {
+            fs::copy(&self.path, self.backup_path(1))
+                .and_then(|_| OpenOptions::new().read(true).open(self.backup_path(1)))
+                .and_then(|file| file.sync_all())
+                .map_err(|error| format!("无法创建工作区备份：{error}"))?;
+        }
+        Ok(())
+    }
+
+    fn write_atomic(&self, snapshot: &WorkspaceSnapshot) -> Result<(), String> {
+        let parent = self.path.parent().ok_or("工作区路径无效")?;
+        fs::create_dir_all(parent).map_err(|error| format!("无法创建数据目录：{error}"))?;
+        let temp = parent.join(format!("workspace-v1.{}.tmp", Ulid::new()));
+        let bytes = serde_json::to_vec_pretty(snapshot)
+            .map_err(|error| format!("无法序列化工作区：{error}"))?;
+
+        let result = (|| {
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temp)
+                .map_err(|error| format!("无法创建临时文件：{error}"))?;
+            file.write_all(&bytes)
+                .and_then(|_| file.sync_all())
+                .map_err(|error| format!("无法写入工作区：{error}"))?;
+            fs::rename(&temp, &self.path)
+                .map_err(|error| format!("无法替换工作区文件：{error}"))?;
+            OpenOptions::new()
+                .read(true)
+                .open(parent)
+                .and_then(|directory| directory.sync_all())
+                .map_err(|error| format!("无法同步工作区目录：{error}"))?;
+            Ok(())
+        })();
+
+        if result.is_err() {
+            let _ = fs::remove_file(&temp);
+        }
+        result
+    }
+
+    fn backup_path(&self, slot: usize) -> PathBuf {
+        self.path.with_extension(format!("json.backup.{slot}"))
+    }
+}
+
+#[cfg(unix)]
+fn process_is_alive(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    // Signal 0 does not deliver a signal; it only checks whether the process exists.
+    let result = unsafe { libc::kill(pid, 0) };
+    result == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+#[cfg(not(unix))]
+fn process_is_alive(_pid: u32) -> bool {
+    true
 }
 
 #[cfg(test)]
@@ -42,9 +265,134 @@ mod tests {
     fn persists_and_restores_workspace() {
         let directory = tempfile::tempdir().unwrap();
         let repository = WorkspaceRepository::new(directory.path());
-        let saved = repository.mutate(|workspace| { workspace.create_project("测试项目".into(), "".into())?; Ok(()) }).unwrap();
+        let saved = repository
+            .mutate(0, |workspace| {
+                workspace.create_project("测试项目".into(), "".into())?;
+                Ok(())
+            })
+            .unwrap();
         let restored = repository.load().unwrap();
         assert_eq!(saved.revision, 1);
         assert_eq!(restored.projects[0].name, "测试项目");
+    }
+
+    #[test]
+    fn rejects_stale_revision_without_overwriting_data() {
+        let directory = tempfile::tempdir().unwrap();
+        let repository = WorkspaceRepository::new(directory.path());
+        repository
+            .mutate(0, |workspace| {
+                workspace.create_project("第一个项目".into(), "".into())?;
+                Ok(())
+            })
+            .unwrap();
+
+        let error = repository
+            .mutate(0, |workspace| {
+                workspace.create_project("陈旧写入".into(), "".into())?;
+                Ok(())
+            })
+            .unwrap_err();
+
+        assert!(error.contains("其他窗口更新"));
+        let current = repository.load().unwrap();
+        assert_eq!(current.revision, 1);
+        assert_eq!(current.projects.len(), 1);
+        assert_eq!(current.projects[0].name, "第一个项目");
+    }
+
+    #[test]
+    fn load_rejects_structurally_invalid_workspace() {
+        let directory = tempfile::tempdir().unwrap();
+        let repository = WorkspaceRepository::new(directory.path());
+        repository
+            .mutate(0, |workspace| {
+                workspace.create_project("项目".into(), "".into())?;
+                Ok(())
+            })
+            .unwrap();
+        let mut value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&repository.path).unwrap()).unwrap();
+        value["projects"][0]["status"] = serde_json::Value::String("invalid".into());
+        fs::write(&repository.path, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
+
+        let error = repository.load().unwrap_err();
+        assert!(error.contains("项目状态无效"));
+    }
+
+    #[test]
+    fn keeps_three_rotating_backups_and_restores_latest_valid_one() {
+        let directory = tempfile::tempdir().unwrap();
+        let repository = WorkspaceRepository::new(directory.path());
+        for revision in 0..4 {
+            repository
+                .mutate(revision, |workspace| {
+                    workspace.create_project(format!("项目 {revision}"), "".into())?;
+                    Ok(())
+                })
+                .unwrap();
+        }
+
+        for slot in 1..=BACKUP_COUNT {
+            assert!(repository.backup_path(slot).exists());
+        }
+        fs::write(repository.backup_path(1), b"invalid json").unwrap();
+        let restored = repository.restore_latest_backup(Some(4)).unwrap();
+        assert_eq!(restored.revision, 5);
+        assert_eq!(restored.projects.len(), 2);
+        assert_eq!(repository.load().unwrap().projects.len(), 2);
+        let preserved = fs::read_dir(repository.path.parent().unwrap())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("workspace-v1.pre-restore.")
+            })
+            .count();
+        assert_eq!(preserved, 1);
+    }
+
+    #[test]
+    fn rejects_restore_when_confirmation_revision_is_stale() {
+        let directory = tempfile::tempdir().unwrap();
+        let repository = WorkspaceRepository::new(directory.path());
+        repository.mutate(0, |_| Ok(())).unwrap();
+        repository.mutate(1, |_| Ok(())).unwrap();
+
+        let error = repository.restore_latest_backup(Some(1)).unwrap_err();
+        assert!(error.contains("其他窗口更新"));
+        assert_eq!(repository.load().unwrap().revision, 2);
+    }
+
+    #[test]
+    fn uses_unique_temp_files_and_leaves_none_after_success() {
+        let directory = tempfile::tempdir().unwrap();
+        let repository = WorkspaceRepository::new(directory.path());
+        repository.mutate(0, |_| Ok(())).unwrap();
+        repository.mutate(1, |_| Ok(())).unwrap();
+
+        let parent = repository.path.parent().unwrap();
+        let temp_files = fs::read_dir(parent)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().extension().is_some_and(|value| value == "tmp"))
+            .count();
+        assert_eq!(temp_files, 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recovers_lock_left_by_terminated_process() {
+        let directory = tempfile::tempdir().unwrap();
+        let repository = WorkspaceRepository::new(directory.path());
+        let parent = repository.path.parent().unwrap();
+        fs::create_dir_all(parent).unwrap();
+        fs::write(parent.join("workspace-v1.lock"), "2147483647\n").unwrap();
+
+        let snapshot = repository.mutate(0, |_| Ok(())).unwrap();
+        assert_eq!(snapshot.revision, 1);
+        assert!(!parent.join("workspace-v1.lock").exists());
     }
 }

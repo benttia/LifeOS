@@ -4,18 +4,24 @@ mod repository;
 
 use std::sync::Mutex;
 
-pub struct AppState { write_lock: Mutex<()> }
+pub struct AppState {
+    write_lock: Mutex<()>,
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .manage(AppState { write_lock: Mutex::new(()) })
+        .manage(AppState {
+            write_lock: Mutex::new(()),
+        })
         .invoke_handler(tauri::generate_handler![
             commands::load_workspace,
+            commands::restore_latest_backup,
             commands::create_project,
             commands::create_note,
             commands::update_note,
             commands::create_goal,
+            commands::update_goal,
             commands::create_action,
             commands::set_action_status,
         ])

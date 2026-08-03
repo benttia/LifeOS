@@ -1,5 +1,6 @@
-use chrono::Utc;
+use chrono::{NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use ulid::Ulid;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -19,97 +20,614 @@ pub struct WorkspaceSnapshot {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Project { pub id: String, pub workspace_id: String, pub name: String, pub description: String, pub status: String, pub created_at: String, pub updated_at: String }
+pub struct Project {
+    pub id: String,
+    pub workspace_id: String,
+    pub name: String,
+    pub description: String,
+    pub status: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Note { pub id: String, pub project_id: String, pub parent_id: Option<String>, pub kind: String, pub title: String, pub content: String, pub sort_order: usize, pub created_at: String, pub updated_at: String }
+pub struct Note {
+    pub id: String,
+    pub project_id: String,
+    pub parent_id: Option<String>,
+    pub kind: String,
+    pub title: String,
+    pub content: String,
+    pub sort_order: usize,
+    pub created_at: String,
+    pub updated_at: String,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Goal { pub id: String, pub project_id: String, pub title: String, pub r#type: String, pub status: String, pub current_value: Option<f64>, pub target_value: Option<f64>, pub unit: Option<String>, pub deadline: Option<String>, pub created_at: String, pub updated_at: String }
+pub struct Goal {
+    pub id: String,
+    pub project_id: String,
+    pub title: String,
+    pub r#type: String,
+    pub status: String,
+    pub current_value: Option<f64>,
+    pub target_value: Option<f64>,
+    pub unit: Option<String>,
+    pub deadline: Option<String>,
+    #[serde(default)]
+    pub source_note_ids: Vec<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Action { pub id: String, pub project_id: String, pub goal_id: Option<String>, pub title: String, pub status: String, pub priority: String, pub planned_date: Option<String>, pub completed_at: Option<String>, pub created_at: String, pub updated_at: String }
+pub struct Action {
+    pub id: String,
+    pub project_id: String,
+    pub goal_id: Option<String>,
+    pub title: String,
+    pub status: String,
+    pub priority: String,
+    pub planned_date: Option<String>,
+    pub completed_at: Option<String>,
+    #[serde(default)]
+    pub source_note_ids: Vec<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
 
 impl Default for WorkspaceSnapshot {
     fn default() -> Self {
         let stamp = now();
-        Self { schema_version: 1, id: new_id("ws"), name: "我的 LifeOS".into(), revision: 0, projects: vec![], notes: vec![], goals: vec![], actions: vec![], created_at: stamp.clone(), updated_at: stamp }
+        Self {
+            schema_version: 1,
+            id: new_id("ws"),
+            name: "我的 LifeOS".into(),
+            revision: 0,
+            projects: vec![],
+            notes: vec![],
+            goals: vec![],
+            actions: vec![],
+            created_at: stamp.clone(),
+            updated_at: stamp,
+        }
     }
 }
 
 impl WorkspaceSnapshot {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.schema_version != 1 {
+            return Err(format!("暂不支持工作区数据版本 {}", self.schema_version));
+        }
+        validate_timestamp(&self.created_at, "工作区创建时间")?;
+        validate_timestamp(&self.updated_at, "工作区更新时间")?;
+
+        let mut ids = HashSet::new();
+        register_id(&mut ids, &self.id, "工作区")?;
+        for project in &self.projects {
+            register_id(&mut ids, &project.id, "项目")?;
+        }
+        for note in &self.notes {
+            register_id(&mut ids, &note.id, "笔记")?;
+        }
+        for goal in &self.goals {
+            register_id(&mut ids, &goal.id, "目标")?;
+        }
+        for action in &self.actions {
+            register_id(&mut ids, &action.id, "行动")?;
+        }
+
+        let projects: HashMap<&str, &Project> = self
+            .projects
+            .iter()
+            .map(|project| (project.id.as_str(), project))
+            .collect();
+        for project in &self.projects {
+            if project.workspace_id != self.id {
+                return Err(format!("项目 {} 不属于当前工作区", project.id));
+            }
+            require_enum(
+                &project.status,
+                &["active", "paused", "completed", "archived"],
+                "项目状态",
+            )?;
+            validate_timestamp(&project.created_at, "项目创建时间")?;
+            validate_timestamp(&project.updated_at, "项目更新时间")?;
+        }
+
+        let notes: HashMap<&str, &Note> = self
+            .notes
+            .iter()
+            .map(|note| (note.id.as_str(), note))
+            .collect();
+        for note in &self.notes {
+            if !projects.contains_key(note.project_id.as_str()) {
+                return Err(format!("笔记 {} 引用了不存在的项目", note.id));
+            }
+            require_enum(&note.kind, &["folder", "document"], "笔记类型")?;
+            validate_timestamp(&note.created_at, "笔记创建时间")?;
+            validate_timestamp(&note.updated_at, "笔记更新时间")?;
+            if note.kind == "folder" && !note.content.trim().is_empty() {
+                return Err(format!("文件夹 {} 不能包含正文", note.id));
+            }
+            if let Some(parent_id) = &note.parent_id {
+                let parent = notes
+                    .get(parent_id.as_str())
+                    .ok_or_else(|| format!("笔记 {} 的父级不存在", note.id))?;
+                if parent.project_id != note.project_id {
+                    return Err(format!("笔记 {} 不能跨项目建立层级", note.id));
+                }
+                if parent.kind != "folder" {
+                    return Err(format!("笔记 {} 的父级不是文件夹", note.id));
+                }
+            }
+
+            let mut visited = HashSet::new();
+            let mut current = Some(note);
+            let mut depth = 0;
+            while let Some(item) = current {
+                if !visited.insert(item.id.as_str()) {
+                    return Err(format!("笔记层级存在循环，涉及笔记 {}", item.id));
+                }
+                depth += 1;
+                if depth > 8 {
+                    return Err(format!("笔记 {} 超过最大 8 层深度", note.id));
+                }
+                current = item
+                    .parent_id
+                    .as_deref()
+                    .and_then(|parent_id| notes.get(parent_id).copied());
+            }
+        }
+
+        let goals: HashMap<&str, &Goal> = self
+            .goals
+            .iter()
+            .map(|goal| (goal.id.as_str(), goal))
+            .collect();
+        for goal in &self.goals {
+            if !projects.contains_key(goal.project_id.as_str()) {
+                return Err(format!("目标 {} 引用了不存在的项目", goal.id));
+            }
+            require_enum(&goal.r#type, &["numeric", "staged"], "目标类型")?;
+            require_enum(
+                &goal.status,
+                &["active", "paused", "completed", "abandoned"],
+                "目标状态",
+            )?;
+            validate_timestamp(&goal.created_at, "目标创建时间")?;
+            validate_timestamp(&goal.updated_at, "目标更新时间")?;
+            if goal.current_value.is_some_and(|value| !value.is_finite()) {
+                return Err(format!("目标 {} 的当前值不是有效数字", goal.id));
+            }
+            if goal.r#type == "numeric"
+                && goal
+                    .target_value
+                    .is_none_or(|value| !value.is_finite() || value <= 0.0)
+            {
+                return Err(format!("数值目标 {} 缺少有效目标值", goal.id));
+            }
+            if goal.r#type == "numeric"
+                && goal.target_value.unwrap_or(0.0) <= goal.current_value.unwrap_or(0.0)
+            {
+                return Err(format!("数值目标 {} 的目标值必须大于当前值", goal.id));
+            }
+            validate_deadline(goal.deadline.as_deref())?;
+            validate_source_notes(
+                &goal.source_note_ids,
+                &goal.project_id,
+                &notes,
+                "目标",
+                &goal.id,
+            )?;
+        }
+
+        for action in &self.actions {
+            if !projects.contains_key(action.project_id.as_str()) {
+                return Err(format!("行动 {} 引用了不存在的项目", action.id));
+            }
+            require_enum(
+                &action.status,
+                &["inbox", "planned", "in_progress", "completed", "cancelled"],
+                "行动状态",
+            )?;
+            require_enum(&action.priority, &["low", "normal", "high"], "行动优先级")?;
+            validate_timestamp(&action.created_at, "行动创建时间")?;
+            validate_timestamp(&action.updated_at, "行动更新时间")?;
+            validate_deadline(action.planned_date.as_deref())?;
+            if let Some(completed_at) = &action.completed_at {
+                validate_timestamp(completed_at, "行动完成时间")?;
+            }
+            if let Some(goal_id) = &action.goal_id {
+                let goal = goals
+                    .get(goal_id.as_str())
+                    .ok_or_else(|| format!("行动 {} 引用了不存在的目标", action.id))?;
+                if goal.project_id != action.project_id {
+                    return Err(format!("行动 {} 的目标不属于同一项目", action.id));
+                }
+            }
+            match (action.status.as_str(), action.completed_at.is_some()) {
+                ("completed", false) => {
+                    return Err(format!("已完成行动 {} 缺少完成时间", action.id));
+                }
+                ("completed", true) => {}
+                (_, true) => {
+                    return Err(format!("未完成行动 {} 不应包含完成时间", action.id));
+                }
+                (_, false) => {}
+            }
+            validate_source_notes(
+                &action.source_note_ids,
+                &action.project_id,
+                &notes,
+                "行动",
+                &action.id,
+            )?;
+        }
+
+        Ok(())
+    }
+
     pub fn create_project(&mut self, name: String, description: String) -> Result<String, String> {
         let name = required(name, "项目名称", 80)?;
-        if description.chars().count() > 500 { return Err("项目说明不能超过 500 字".into()); }
-        let stamp = now(); let id = new_id("prj");
-        self.projects.push(Project { id: id.clone(), workspace_id: self.id.clone(), name, description: description.trim().into(), status: "active".into(), created_at: stamp.clone(), updated_at: stamp });
+        if description.chars().count() > 500 {
+            return Err("项目说明不能超过 500 字".into());
+        }
+        let stamp = now();
+        let id = new_id("prj");
+        self.projects.push(Project {
+            id: id.clone(),
+            workspace_id: self.id.clone(),
+            name,
+            description: description.trim().into(),
+            status: "active".into(),
+            created_at: stamp.clone(),
+            updated_at: stamp,
+        });
         Ok(id)
     }
 
-    pub fn create_note(&mut self, project_id: String, parent_id: Option<String>, kind: String, title: String) -> Result<String, String> {
+    pub fn create_note(
+        &mut self,
+        project_id: String,
+        parent_id: Option<String>,
+        kind: String,
+        title: String,
+    ) -> Result<String, String> {
         self.require_project(&project_id)?;
-        if kind != "folder" && kind != "document" { return Err("笔记类型无效".into()); }
+        if kind != "folder" && kind != "document" {
+            return Err("笔记类型无效".into());
+        }
         if let Some(parent) = &parent_id {
-            let parent_note = self.notes.iter().find(|note| &note.id == parent).ok_or("父级笔记不存在")?;
-            if parent_note.project_id != project_id { return Err("不能跨项目建立笔记层级".into()); }
-            if parent_note.kind != "folder" { return Err("父级必须是文件夹".into()); }
-            if self.note_depth(parent) >= 8 { return Err("笔记最多支持 8 层".into()); }
+            let parent_note = self
+                .notes
+                .iter()
+                .find(|note| &note.id == parent)
+                .ok_or("父级笔记不存在")?;
+            if parent_note.project_id != project_id {
+                return Err("不能跨项目建立笔记层级".into());
+            }
+            if parent_note.kind != "folder" {
+                return Err("父级必须是文件夹".into());
+            }
+            if self.note_depth(parent) >= 8 {
+                return Err("笔记最多支持 8 层".into());
+            }
         }
         let title = required(title, "笔记标题", 120)?;
-        let sort_order = self.notes.iter().filter(|note| note.project_id == project_id && note.parent_id == parent_id).count();
-        let stamp = now(); let id = new_id("note");
-        self.notes.push(Note { id: id.clone(), project_id, parent_id, kind, title, content: String::new(), sort_order, created_at: stamp.clone(), updated_at: stamp });
+        let sort_order = self
+            .notes
+            .iter()
+            .filter(|note| note.project_id == project_id && note.parent_id == parent_id)
+            .count();
+        let stamp = now();
+        let id = new_id("note");
+        self.notes.push(Note {
+            id: id.clone(),
+            project_id,
+            parent_id,
+            kind,
+            title,
+            content: String::new(),
+            sort_order,
+            created_at: stamp.clone(),
+            updated_at: stamp,
+        });
         Ok(id)
     }
 
-    pub fn update_note(&mut self, note_id: &str, title: String, content: String) -> Result<(), String> {
+    pub fn update_note(
+        &mut self,
+        note_id: &str,
+        title: String,
+        content: String,
+    ) -> Result<(), String> {
         let title = required(title, "笔记标题", 120)?;
-        let note = self.notes.iter_mut().find(|note| note.id == note_id).ok_or("笔记不存在")?;
-        if note.kind == "folder" && !content.trim().is_empty() { return Err("文件夹不能保存正文".into()); }
-        note.title = title; note.content = if note.kind == "document" { content } else { String::new() }; note.updated_at = now();
+        let note = self
+            .notes
+            .iter_mut()
+            .find(|note| note.id == note_id)
+            .ok_or("笔记不存在")?;
+        if note.kind == "folder" && !content.trim().is_empty() {
+            return Err("文件夹不能保存正文".into());
+        }
+        note.title = title;
+        note.content = if note.kind == "document" {
+            content
+        } else {
+            String::new()
+        };
+        note.updated_at = now();
         Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn create_goal(&mut self, project_id: String, title: String, goal_type: String, current_value: Option<f64>, target_value: Option<f64>, unit: Option<String>, deadline: Option<String>) -> Result<String, String> {
+    pub fn create_goal(
+        &mut self,
+        project_id: String,
+        title: String,
+        goal_type: String,
+        current_value: Option<f64>,
+        target_value: Option<f64>,
+        unit: Option<String>,
+        deadline: Option<String>,
+        source_note_ids: Vec<String>,
+    ) -> Result<String, String> {
         self.require_project(&project_id)?;
-        if goal_type != "numeric" && goal_type != "staged" { return Err("目标类型无效".into()); }
-        if goal_type == "numeric" && target_value.is_none_or(|value| !value.is_finite() || value <= 0.0) { return Err("数值目标需要大于 0 的目标值".into()); }
-        let title = required(title, "目标名称", 120)?; let stamp = now(); let id = new_id("goal");
-        self.goals.push(Goal { id: id.clone(), project_id, title, r#type: goal_type, status: "active".into(), current_value, target_value, unit: clean_optional(unit, 20)?, deadline, created_at: stamp.clone(), updated_at: stamp });
+        if goal_type != "numeric" && goal_type != "staged" {
+            return Err("目标类型无效".into());
+        }
+        if goal_type == "numeric"
+            && target_value.is_none_or(|value| !value.is_finite() || value <= 0.0)
+        {
+            return Err("数值目标需要大于 0 的目标值".into());
+        }
+        if goal_type == "numeric" && target_value.unwrap_or(0.0) <= current_value.unwrap_or(0.0) {
+            return Err("目标值必须大于当前值".into());
+        }
+        validate_deadline(deadline.as_deref())?;
+        let title = required(title, "目标名称", 120)?;
+        self.require_source_notes(&project_id, &source_note_ids)?;
+        let stamp = now();
+        let id = new_id("goal");
+        self.goals.push(Goal {
+            id: id.clone(),
+            project_id,
+            title,
+            r#type: goal_type,
+            status: "active".into(),
+            current_value,
+            target_value,
+            unit: clean_optional(unit, 20)?,
+            deadline,
+            source_note_ids,
+            created_at: stamp.clone(),
+            updated_at: stamp,
+        });
         Ok(id)
     }
 
-    pub fn create_action(&mut self, project_id: String, goal_id: Option<String>, title: String) -> Result<String, String> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_goal(
+        &mut self,
+        goal_id: &str,
+        title: String,
+        current_value: Option<f64>,
+        target_value: Option<f64>,
+        unit: Option<String>,
+        deadline: Option<String>,
+        status: String,
+        source_note_ids: Vec<String>,
+    ) -> Result<(), String> {
+        let title = required(title, "目标名称", 120)?;
+        require_enum(
+            &status,
+            &["active", "paused", "completed", "abandoned"],
+            "目标状态",
+        )?;
+        let goal_index = self
+            .goals
+            .iter()
+            .position(|goal| goal.id == goal_id)
+            .ok_or("目标不存在")?;
+        let goal = &self.goals[goal_index];
+        if goal.r#type != "numeric" {
+            return Err("阶段目标当前仅支持只读，不能编辑".into());
+        }
+        if target_value.is_none_or(|value| !value.is_finite() || value <= 0.0) {
+            return Err("数值目标需要大于 0 的目标值".into());
+        }
+        if current_value.is_some_and(|value| !value.is_finite()) {
+            return Err("目标当前值不是有效数字".into());
+        }
+        if target_value.unwrap_or(0.0) <= current_value.unwrap_or(0.0) {
+            return Err("目标值必须大于当前值".into());
+        }
+        validate_deadline(deadline.as_deref())?;
+        let project_id = goal.project_id.clone();
+        self.require_source_notes(&project_id, &source_note_ids)?;
+        let goal = self.goals.get_mut(goal_index).ok_or("目标不存在")?;
+        goal.title = title;
+        goal.current_value = current_value;
+        goal.target_value = target_value;
+        goal.unit = clean_optional(unit, 20)?;
+        goal.deadline = deadline;
+        goal.status = status;
+        goal.source_note_ids = source_note_ids;
+        goal.updated_at = now();
+        Ok(())
+    }
+
+    pub fn create_action(
+        &mut self,
+        project_id: String,
+        goal_id: Option<String>,
+        title: String,
+        source_note_ids: Vec<String>,
+    ) -> Result<String, String> {
         self.require_project(&project_id)?;
         if let Some(goal_id) = &goal_id {
-            let goal = self.goals.iter().find(|goal| &goal.id == goal_id).ok_or("目标不存在")?;
-            if goal.project_id != project_id { return Err("目标不属于当前项目".into()); }
+            let goal = self
+                .goals
+                .iter()
+                .find(|goal| &goal.id == goal_id)
+                .ok_or("目标不存在")?;
+            if goal.project_id != project_id {
+                return Err("目标不属于当前项目".into());
+            }
         }
-        let title = required(title, "行动名称", 120)?; let stamp = now(); let id = new_id("act");
-        self.actions.push(Action { id: id.clone(), project_id, goal_id, title, status: "planned".into(), priority: "normal".into(), planned_date: None, completed_at: None, created_at: stamp.clone(), updated_at: stamp });
+        let title = required(title, "行动名称", 120)?;
+        self.require_source_notes(&project_id, &source_note_ids)?;
+        let stamp = now();
+        let id = new_id("act");
+        self.actions.push(Action {
+            id: id.clone(),
+            project_id,
+            goal_id,
+            title,
+            status: "planned".into(),
+            priority: "normal".into(),
+            planned_date: None,
+            completed_at: None,
+            source_note_ids,
+            created_at: stamp.clone(),
+            updated_at: stamp,
+        });
         Ok(id)
     }
 
     pub fn set_action_status(&mut self, action_id: &str, status: String) -> Result<(), String> {
-        if !["inbox", "planned", "in_progress", "completed", "cancelled"].contains(&status.as_str()) { return Err("行动状态无效".into()); }
-        let action = self.actions.iter_mut().find(|action| action.id == action_id).ok_or("行动不存在")?;
-        action.completed_at = (status == "completed").then(now); action.status = status; action.updated_at = now();
+        if !["inbox", "planned", "in_progress", "completed", "cancelled"].contains(&status.as_str())
+        {
+            return Err("行动状态无效".into());
+        }
+        let action = self
+            .actions
+            .iter_mut()
+            .find(|action| action.id == action_id)
+            .ok_or("行动不存在")?;
+        action.completed_at = (status == "completed").then(now);
+        action.status = status;
+        action.updated_at = now();
         Ok(())
     }
 
-    fn require_project(&self, project_id: &str) -> Result<(), String> { self.projects.iter().any(|project| project.id == project_id).then_some(()).ok_or_else(|| "项目不存在".into()) }
-    fn note_depth(&self, note_id: &str) -> usize { let mut depth = 1; let mut current = self.notes.iter().find(|note| note.id == note_id); while let Some(Some(parent_id)) = current.map(|note| note.parent_id.as_ref()) { depth += 1; current = self.notes.iter().find(|note| &note.id == parent_id); if depth > 8 { break; } } depth }
+    fn require_project(&self, project_id: &str) -> Result<(), String> {
+        self.projects
+            .iter()
+            .any(|project| project.id == project_id)
+            .then_some(())
+            .ok_or_else(|| "项目不存在".into())
+    }
+    fn require_source_notes(
+        &self,
+        project_id: &str,
+        source_note_ids: &[String],
+    ) -> Result<(), String> {
+        let notes: HashMap<&str, &Note> = self
+            .notes
+            .iter()
+            .map(|note| (note.id.as_str(), note))
+            .collect();
+        validate_source_notes(source_note_ids, project_id, &notes, "内容", "新建记录")
+    }
+    fn note_depth(&self, note_id: &str) -> usize {
+        let mut depth = 1;
+        let mut current = self.notes.iter().find(|note| note.id == note_id);
+        while let Some(Some(parent_id)) = current.map(|note| note.parent_id.as_ref()) {
+            depth += 1;
+            current = self.notes.iter().find(|note| &note.id == parent_id);
+            if depth > 8 {
+                break;
+            }
+        }
+        depth
+    }
 }
 
-pub fn touch(snapshot: &mut WorkspaceSnapshot) { snapshot.revision += 1; snapshot.updated_at = now(); }
-fn now() -> String { Utc::now().to_rfc3339() }
-fn new_id(prefix: &str) -> String { format!("{}_{}", prefix, Ulid::new()) }
-fn required(value: String, label: &str, max: usize) -> Result<String, String> { let value = value.trim().to_string(); let length = value.chars().count(); if length == 0 { Err(format!("{}不能为空", label)) } else if length > max { Err(format!("{}不能超过 {} 字", label, max)) } else { Ok(value) } }
-fn clean_optional(value: Option<String>, max: usize) -> Result<Option<String>, String> { match value.map(|item| item.trim().to_string()).filter(|item| !item.is_empty()) { Some(item) if item.chars().count() > max => Err(format!("字段不能超过 {} 字", max)), other => Ok(other) } }
+pub fn touch(snapshot: &mut WorkspaceSnapshot) {
+    snapshot.revision += 1;
+    snapshot.updated_at = now();
+}
+fn now() -> String {
+    Utc::now().to_rfc3339()
+}
+fn new_id(prefix: &str) -> String {
+    format!("{}_{}", prefix, Ulid::new())
+}
+fn required(value: String, label: &str, max: usize) -> Result<String, String> {
+    let value = value.trim().to_string();
+    let length = value.chars().count();
+    if length == 0 {
+        Err(format!("{}不能为空", label))
+    } else if length > max {
+        Err(format!("{}不能超过 {} 字", label, max))
+    } else {
+        Ok(value)
+    }
+}
+fn clean_optional(value: Option<String>, max: usize) -> Result<Option<String>, String> {
+    match value
+        .map(|item| item.trim().to_string())
+        .filter(|item| !item.is_empty())
+    {
+        Some(item) if item.chars().count() > max => Err(format!("字段不能超过 {} 字", max)),
+        other => Ok(other),
+    }
+}
+fn validate_deadline(value: Option<&str>) -> Result<(), String> {
+    if let Some(value) = value {
+        NaiveDate::parse_from_str(value, "%Y-%m-%d")
+            .map_err(|_| "截止日期必须是有效的 YYYY-MM-DD 日期".to_string())?;
+    }
+    Ok(())
+}
+fn validate_timestamp(value: &str, label: &str) -> Result<(), String> {
+    chrono::DateTime::parse_from_rfc3339(value)
+        .map(|_| ())
+        .map_err(|_| format!("{label}必须是有效的 RFC 3339 时间"))
+}
+fn register_id<'a>(ids: &mut HashSet<&'a str>, id: &'a str, label: &str) -> Result<(), String> {
+    if id.trim().is_empty() {
+        Err(format!("{label} ID 不能为空"))
+    } else if !ids.insert(id) {
+        Err(format!("{label} ID 重复：{id}"))
+    } else {
+        Ok(())
+    }
+}
+fn require_enum(value: &str, allowed: &[&str], label: &str) -> Result<(), String> {
+    if allowed.contains(&value) {
+        Ok(())
+    } else {
+        Err(format!("{label}无效：{value}"))
+    }
+}
+
+fn validate_source_notes(
+    source_note_ids: &[String],
+    project_id: &str,
+    notes: &HashMap<&str, &Note>,
+    label: &str,
+    id: &str,
+) -> Result<(), String> {
+    let mut unique = HashSet::new();
+    for note_id in source_note_ids {
+        if !unique.insert(note_id.as_str()) {
+            return Err(format!("{label} {id} 的来源笔记重复"));
+        }
+        let note = notes
+            .get(note_id.as_str())
+            .ok_or_else(|| format!("{label} {id} 引用了不存在的来源笔记"))?;
+        if note.project_id != project_id || note.kind != "document" {
+            return Err(format!("{label} {id} 的来源必须是同项目文档"));
+        }
+    }
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests {
@@ -118,12 +636,37 @@ mod tests {
     #[test]
     fn creates_project_note_goal_action_closed_loop() {
         let mut ws = WorkspaceSnapshot::default();
-        let project = ws.create_project("写作计划".into(), "完成系列文章".into()).unwrap();
-        let folder = ws.create_note(project.clone(), None, "folder".into(), "研究".into()).unwrap();
-        let note = ws.create_note(project.clone(), Some(folder), "document".into(), "第一篇".into()).unwrap();
-        ws.update_note(&note, "第一篇".into(), "# 草稿".into()).unwrap();
-        let goal = ws.create_goal(project.clone(), "完成十篇".into(), "numeric".into(), Some(1.0), Some(10.0), Some("篇".into()), None).unwrap();
-        let action = ws.create_action(project, Some(goal), "完成提纲".into()).unwrap();
+        let project = ws
+            .create_project("写作计划".into(), "完成系列文章".into())
+            .unwrap();
+        let folder = ws
+            .create_note(project.clone(), None, "folder".into(), "研究".into())
+            .unwrap();
+        let note = ws
+            .create_note(
+                project.clone(),
+                Some(folder),
+                "document".into(),
+                "第一篇".into(),
+            )
+            .unwrap();
+        ws.update_note(&note, "第一篇".into(), "# 草稿".into())
+            .unwrap();
+        let goal = ws
+            .create_goal(
+                project.clone(),
+                "完成十篇".into(),
+                "numeric".into(),
+                Some(1.0),
+                Some(10.0),
+                Some("篇".into()),
+                None,
+                vec![note.clone()],
+            )
+            .unwrap();
+        let action = ws
+            .create_action(project, Some(goal), "完成提纲".into(), vec![note])
+            .unwrap();
         ws.set_action_status(&action, "completed".into()).unwrap();
         assert_eq!(ws.notes.len(), 2);
         assert!(ws.actions[0].completed_at.is_some());
@@ -134,7 +677,213 @@ mod tests {
         let mut ws = WorkspaceSnapshot::default();
         let first = ws.create_project("A".into(), "".into()).unwrap();
         let second = ws.create_project("B".into(), "".into()).unwrap();
-        let goal = ws.create_goal(first, "目标".into(), "staged".into(), None, None, None, None).unwrap();
-        assert_eq!(ws.create_action(second, Some(goal), "行动".into()).unwrap_err(), "目标不属于当前项目");
+        let goal = ws
+            .create_goal(
+                first,
+                "目标".into(),
+                "staged".into(),
+                None,
+                None,
+                None,
+                None,
+                vec![],
+            )
+            .unwrap();
+        assert_eq!(
+            ws.create_action(second, Some(goal), "行动".into(), vec![])
+                .unwrap_err(),
+            "目标不属于当前项目"
+        );
+    }
+
+    #[test]
+    fn validation_rejects_duplicate_ids_and_broken_references() {
+        let mut ws = WorkspaceSnapshot::default();
+        let project = ws.create_project("A".into(), "".into()).unwrap();
+        ws.projects[0].id = ws.id.clone();
+        assert!(ws.validate().unwrap_err().contains("ID 重复"));
+
+        ws.projects[0].id = project;
+        let note = ws
+            .create_note(
+                ws.projects[0].id.clone(),
+                None,
+                "document".into(),
+                "文档".into(),
+            )
+            .unwrap();
+        ws.notes
+            .iter_mut()
+            .find(|item| item.id == note)
+            .unwrap()
+            .project_id = "missing".into();
+        assert!(ws.validate().unwrap_err().contains("不存在的项目"));
+    }
+
+    #[test]
+    fn validation_rejects_note_cycles_and_excessive_depth() {
+        let mut ws = WorkspaceSnapshot::default();
+        let project = ws.create_project("A".into(), "".into()).unwrap();
+        let first = ws
+            .create_note(project.clone(), None, "folder".into(), "一".into())
+            .unwrap();
+        let second = ws
+            .create_note(
+                project.clone(),
+                Some(first.clone()),
+                "folder".into(),
+                "二".into(),
+            )
+            .unwrap();
+        ws.notes
+            .iter_mut()
+            .find(|item| item.id == first)
+            .unwrap()
+            .parent_id = Some(second);
+        assert!(ws.validate().unwrap_err().contains("循环"));
+
+        let mut ws = WorkspaceSnapshot::default();
+        let project = ws.create_project("B".into(), "".into()).unwrap();
+        let mut parent = None;
+        for index in 0..9 {
+            let id = format!("note_{index}");
+            ws.notes.push(Note {
+                id: id.clone(),
+                project_id: project.clone(),
+                parent_id: parent,
+                kind: "folder".into(),
+                title: format!("第 {index} 层"),
+                content: String::new(),
+                sort_order: 0,
+                created_at: now(),
+                updated_at: now(),
+            });
+            parent = Some(id);
+        }
+        assert!(ws.validate().unwrap_err().contains("最大 8 层"));
+    }
+
+    #[test]
+    fn validation_rejects_invalid_enums_and_completed_at_mismatch() {
+        let mut ws = WorkspaceSnapshot::default();
+        let project = ws.create_project("A".into(), "".into()).unwrap();
+        ws.projects[0].status = "unknown".into();
+        assert!(ws.validate().unwrap_err().contains("项目状态无效"));
+
+        ws.projects[0].status = "active".into();
+        let action = ws
+            .create_action(project, None, "行动".into(), vec![])
+            .unwrap();
+        ws.actions
+            .iter_mut()
+            .find(|item| item.id == action)
+            .unwrap()
+            .completed_at = Some(now());
+        assert!(ws.validate().unwrap_err().contains("不应包含完成时间"));
+    }
+
+    #[test]
+    fn updates_numeric_goal_and_validates_document_sources() {
+        let mut ws = WorkspaceSnapshot::default();
+        let project = ws.create_project("A".into(), "".into()).unwrap();
+        let document = ws
+            .create_note(project.clone(), None, "document".into(), "依据".into())
+            .unwrap();
+        let folder = ws
+            .create_note(project.clone(), None, "folder".into(), "资料".into())
+            .unwrap();
+        let goal = ws
+            .create_goal(
+                project,
+                "目标".into(),
+                "numeric".into(),
+                Some(1.0),
+                Some(10.0),
+                None,
+                Some("2026-12-31".into()),
+                vec![document.clone()],
+            )
+            .unwrap();
+        ws.update_goal(
+            &goal,
+            "新目标".into(),
+            Some(5.0),
+            Some(12.0),
+            Some("篇".into()),
+            None,
+            "paused".into(),
+            vec![document],
+        )
+        .unwrap();
+        assert_eq!(ws.goals[0].status, "paused");
+        assert_eq!(ws.goals[0].target_value, Some(12.0));
+        assert!(ws
+            .update_goal(
+                &goal,
+                "错误".into(),
+                Some(12.0),
+                Some(12.0),
+                None,
+                None,
+                "active".into(),
+                vec![]
+            )
+            .unwrap_err()
+            .contains("大于当前值"));
+        assert!(ws
+            .update_goal(
+                &goal,
+                "错误".into(),
+                Some(1.0),
+                Some(12.0),
+                None,
+                Some("2026-02-30".into()),
+                "active".into(),
+                vec![]
+            )
+            .unwrap_err()
+            .contains("有效"));
+        assert!(ws
+            .create_action(
+                ws.projects[0].id.clone(),
+                None,
+                "错误来源".into(),
+                vec![folder]
+            )
+            .unwrap_err()
+            .contains("同项目文档"));
+    }
+
+    #[test]
+    fn legacy_schema_v1_defaults_missing_source_note_ids() {
+        let mut ws = WorkspaceSnapshot::default();
+        let project = ws.create_project("兼容性".into(), "".into()).unwrap();
+        ws.create_goal(
+            project.clone(),
+            "旧目标".into(),
+            "numeric".into(),
+            Some(0.0),
+            Some(1.0),
+            None,
+            None,
+            vec![],
+        )
+        .unwrap();
+        ws.create_action(project, None, "旧行动".into(), vec![])
+            .unwrap();
+        let mut value = serde_json::to_value(ws).unwrap();
+        value["goals"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("sourceNoteIds");
+        value["actions"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("sourceNoteIds");
+
+        let restored: WorkspaceSnapshot = serde_json::from_value(value).unwrap();
+        assert!(restored.goals[0].source_note_ids.is_empty());
+        assert!(restored.actions[0].source_note_ids.is_empty());
+        restored.validate().unwrap();
     }
 }

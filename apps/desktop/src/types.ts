@@ -7,8 +7,8 @@ export type Priority = "low" | "normal" | "high";
 
 export type Project = { id: string; workspaceId: string; name: string; description: string; status: ProjectStatus; createdAt: string; updatedAt: string };
 export type Note = { id: string; projectId: string; parentId: string | null; kind: NoteKind; title: string; content: string; sortOrder: number; createdAt: string; updatedAt: string };
-export type Goal = { id: string; projectId: string; title: string; type: GoalType; status: GoalStatus; currentValue: number | null; targetValue: number | null; unit: string | null; deadline: string | null; createdAt: string; updatedAt: string };
-export type Action = { id: string; projectId: string; goalId: string | null; title: string; status: ActionStatus; priority: Priority; plannedDate: string | null; completedAt: string | null; createdAt: string; updatedAt: string };
+export type Goal = { id: string; projectId: string; title: string; type: GoalType; status: GoalStatus; currentValue: number | null; targetValue: number | null; unit: string | null; deadline: string | null; sourceNoteIds: string[]; createdAt: string; updatedAt: string };
+export type Action = { id: string; projectId: string; goalId: string | null; title: string; status: ActionStatus; priority: Priority; plannedDate: string | null; completedAt: string | null; sourceNoteIds: string[]; createdAt: string; updatedAt: string };
 export type WorkspaceSnapshot = { schemaVersion: number; id: string; name: string; revision: number; projects: Project[]; notes: Note[]; goals: Goal[]; actions: Action[]; createdAt: string; updatedAt: string };
 
 export type NoteNode = Note & { children: NoteNode[] };
@@ -34,4 +34,8 @@ export function buildNoteTree(notes: Note[], projectId: string): NoteNode[] {
 export function goalProgress(goal: Goal) {
   if (goal.type !== "numeric" || goal.currentValue == null || goal.targetValue == null || goal.targetValue <= 0) return null;
   return Math.max(0, Math.min(100, Math.round((goal.currentValue / goal.targetValue) * 100)));
+}
+
+export function isRevisionConflict(reason: unknown) {
+  return String(reason).includes("重新加载") && String(reason).includes("revision");
 }
