@@ -1,4 +1,5 @@
 pub mod connection;
+pub mod document;
 pub mod json_store;
 
 use crate::domain::WorkspaceSnapshot;
