@@ -4,6 +4,7 @@ use super::{
     vault_store::VaultWorkspaceStore,
     DomainMutation, LoadedWorkspace, StoreError, StoreToken, WorkspaceStore,
 };
+use crate::repository::WorkspaceRepository;
 use std::path::{Path, PathBuf};
 
 /// Selects the authoritative repository from durable connection state on every
@@ -19,6 +20,20 @@ impl RepositoryRouter {
             app_data_dir: app_data_dir.to_path_buf(),
             connection: ConnectionStore::new(app_data_dir),
         }
+    }
+
+    /// Recovery is offered only for the authoritative JSON store and only
+    /// when at least one backup can be parsed and validated under the normal
+    /// connection/repository lock order.
+    pub(crate) fn can_restore_json_backup(&self) -> bool {
+        self.connection
+            .with_exclusive(|connection_store| {
+                let snapshot = connection_store.load_unlocked()?;
+                Ok(matches!(snapshot.connection, StorageConnection::JsonActive)
+                    && WorkspaceRepository::new(&self.app_data_dir)
+                        .can_restore_unreadable_current())
+            })
+            .unwrap_or(false)
     }
 
     fn route<T>(
@@ -209,6 +224,7 @@ mod tests {
         fs::remove_dir(&missing).unwrap();
 
         let router = RepositoryRouter::new(directory.path());
+        assert!(!router.can_restore_json_backup());
         assert!(matches!(
             router.load(),
             Err(StoreError::VaultUnavailable(_))

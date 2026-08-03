@@ -1,7 +1,9 @@
 mod commands;
 mod domain;
+#[allow(dead_code)]
+// Legacy direct APIs remain available to the JSON store adapter only by versioned methods.
 mod repository;
-#[allow(dead_code)] // Wired into Tauri commands after the Vault store and router are complete.
+#[allow(dead_code)] // Migration is intentionally not exposed through released Tauri commands.
 mod storage;
 pub mod vault;
 

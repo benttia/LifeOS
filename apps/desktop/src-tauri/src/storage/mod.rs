@@ -8,6 +8,7 @@ pub mod vault_store;
 
 use crate::domain::WorkspaceSnapshot;
 use connection::{ConnectionSnapshot, StorageConnection};
+use serde::{Deserialize, Serialize};
 use std::{error::Error, fmt};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -74,7 +75,8 @@ pub enum StoreNotice {
     CommittedPendingCleanup { txid: String, warning: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct StoreToken {
     pub workspace_revision: u64,
     pub generation_sha256: String,
@@ -101,12 +103,14 @@ pub enum StoreError {
     WriteLocked(Box<StorageConnection>),
     RevisionConflict { expected: u64, actual: u64 },
     GenerationConflict { expected: String, actual: String },
+    RestoreConfirmationRequired,
     ConnectionGenerationConflict { expected: u64, actual: u64 },
     InvalidConnectionTransition { from: String, to: String },
     RecoveryRequired(String),
     VaultUnavailable(String),
     UnsupportedOperation(String),
     StorageLocked(String),
+    Validation(String),
     Repository(String),
 }
 
@@ -129,6 +133,10 @@ impl fmt::Display for StoreError {
                 formatter,
                 "工作区 generation 冲突：期望 {expected}，当前 {actual}"
             ),
+            Self::RestoreConfirmationRequired => write!(
+                formatter,
+                "当前工作区可正常读取，恢复备份需要完整 StoreToken 确认"
+            ),
             Self::ConnectionGenerationConflict { expected, actual } => write!(
                 formatter,
                 "连接 generation 冲突：期望 {expected}，当前 {actual}"
@@ -140,6 +148,7 @@ impl fmt::Display for StoreError {
             Self::VaultUnavailable(message) => write!(formatter, "Vault 当前不可用：{message}"),
             Self::UnsupportedOperation(message) => write!(formatter, "不支持的存储操作：{message}"),
             Self::StorageLocked(message) => write!(formatter, "storage lock 不可用：{message}"),
+            Self::Validation(message) => write!(formatter, "业务数据校验失败：{message}"),
             Self::Repository(message) => write!(formatter, "JSON 工作区错误：{message}"),
         }
     }

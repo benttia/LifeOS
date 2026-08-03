@@ -35,7 +35,3 @@ export function goalProgress(goal: Goal) {
   if (goal.type !== "numeric" || goal.currentValue == null || goal.targetValue == null || goal.targetValue <= 0) return null;
   return Math.max(0, Math.min(100, Math.round((goal.currentValue / goal.targetValue) * 100)));
 }
-
-export function isRevisionConflict(reason: unknown) {
-  return String(reason).includes("重新加载") && String(reason).includes("revision");
-}

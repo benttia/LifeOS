@@ -107,7 +107,11 @@ fn map_versioned_error(error: VersionedRepositoryError) -> StoreError {
         VersionedRepositoryError::GenerationConflict { expected, actual } => {
             StoreError::GenerationConflict { expected, actual }
         }
-        VersionedRepositoryError::Repository(message) => StoreError::Repository(message),
+        VersionedRepositoryError::RestoreConfirmationRequired => {
+            StoreError::RestoreConfirmationRequired
+        }
+        VersionedRepositoryError::Operation(message) => StoreError::Repository(message),
+        VersionedRepositoryError::Validation(message) => StoreError::Validation(message),
     }
 }
 

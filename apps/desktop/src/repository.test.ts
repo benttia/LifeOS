@@ -1,0 +1,143 @@
+import { describe, expect, it } from "vitest";
+import { BrowserDevelopmentRepository, commandErrorOf, mergeStoreNotices, type BrowserLockManager, type CommandError, type StoreNotice } from "./repository";
+
+class MemoryStorage implements Storage {
+  private values = new Map<string, string>();
+  writes = 0;
+  get length() { return this.values.size; }
+  clear() { this.values.clear(); }
+  getItem(key: string) { return this.values.get(key) ?? null; }
+  key(index: number) { return [...this.values.keys()][index] ?? null; }
+  removeItem(key: string) { this.values.delete(key); }
+  setItem(key: string, value: string) { this.writes += 1; this.values.set(key, value); }
+}
+
+class TestLockManager implements BrowserLockManager {
+  private queues = new Map<string, Promise<void>>();
+  calls = 0;
+  request<T>(name: string, operation: () => Promise<T>): Promise<T> {
+    this.calls += 1;
+    const previous = this.queues.get(name) ?? Promise.resolve();
+    const result = previous.then(operation, operation);
+    this.queues.set(name, result.then(() => undefined, () => undefined));
+    return result;
+  }
+}
+
+describe("browser development repository store contract", () => {
+  it("returns a SHA-256 generation token and advances it with the revision", async () => {
+    const repository = new BrowserDevelopmentRepository(new MemoryStorage(), new TestLockManager());
+    const initial = await repository.load();
+    expect(initial.token.workspaceRevision).toBe(0);
+    expect(initial.token.generationSha256).toMatch(/^[a-f0-9]{64}$/);
+
+    const saved = await repository.createProject(initial.token, "测试项目", "");
+    expect(saved.snapshot.revision).toBe(1);
+    expect(saved.token.workspaceRevision).toBe(1);
+    expect(saved.token.generationSha256).not.toBe(initial.token.generationSha256);
+    expect(saved.notices).toEqual([]);
+  });
+
+  it("rejects same-revision bytes changed by another browser context", async () => {
+    const storage = new MemoryStorage();
+    const repository = new BrowserDevelopmentRepository(storage, new TestLockManager());
+    const initial = await repository.load();
+    const key = "lifeos-formal-workspace-v1";
+    const changed = JSON.parse(storage.getItem(key)!) as { name: string };
+    storage.setItem(key, JSON.stringify({ ...changed, name: "外部修改" }));
+
+    await expect(repository.createProject(initial.token, "不得覆盖", "")).rejects.toMatchObject({
+      code: "generationConflict",
+      requiresReload: true,
+    } satisfies Partial<CommandError>);
+  });
+
+  it("fails without deadlock or writes when the workspace disappears after a token is observed", async () => {
+    const storage = new MemoryStorage();
+    const locks = new TestLockManager();
+    const repository = new BrowserDevelopmentRepository(storage, locks);
+    const initial = await repository.load();
+    storage.removeItem("lifeos-formal-workspace-v1");
+    const writesBefore = storage.writes; const callsBefore = locks.calls;
+
+    const result = repository.createProject(initial.token, "不得重建", "");
+    await expect(Promise.race([result, new Promise((_, reject) => setTimeout(() => reject(new Error("deadlock timeout")), 250))])).rejects.toMatchObject({ code: "generationConflict" });
+    expect(locks.calls - callsBefore).toBe(1);
+    expect(storage.writes).toBe(writesBefore);
+    expect(storage.getItem("lifeos-formal-workspace-v1")).toBeNull();
+  });
+
+  it("accepts a null numeric current value and reloads it unchanged", async () => {
+    const repository = new BrowserDevelopmentRepository(new MemoryStorage(), new TestLockManager());
+    const initial = await repository.load();
+    const project = await repository.createProject(initial.token, "目标项目", "");
+    const saved = await repository.createGoal(project.token, { projectId: project.snapshot.projects[0].id, title: "从零开始", currentValue: null, targetValue: 10, unit: "次", deadline: null, sourceNoteIds: [] });
+    expect(saved.snapshot.goals[0].currentValue).toBeNull();
+    expect((await repository.load()).snapshot.goals[0].currentValue).toBeNull();
+  });
+
+  it("validates a candidate completely before writing it", async () => {
+    const storage = new MemoryStorage();
+    const repository = new BrowserDevelopmentRepository(storage, new TestLockManager());
+    const initial = await repository.load();
+    const project = await repository.createProject(initial.token, "目标项目", "");
+    const rawBefore = storage.getItem("lifeos-formal-workspace-v1"); const writesBefore = storage.writes;
+
+    await expect(repository.createGoal(project.token, { projectId: project.snapshot.projects[0].id, title: "无效目标", currentValue: Number.NaN, targetValue: 10, unit: null, deadline: null, sourceNoteIds: [] })).rejects.toMatchObject({ code: "validation" });
+    expect(storage.getItem("lifeos-formal-workspace-v1")).toBe(rawBefore);
+    expect(storage.writes).toBe(writesBefore);
+  });
+
+  it("reports a corrupt backup as unavailable for restore", async () => {
+    const storage = new MemoryStorage();
+    storage.setItem("lifeos-formal-workspace-v1", "{broken");
+    storage.setItem("lifeos-formal-workspace-v1-backup", JSON.stringify({ schemaVersion: 1, revision: 3 }));
+    const repository = new BrowserDevelopmentRepository(storage, new TestLockManager());
+
+    await expect(repository.load()).rejects.toMatchObject({ code: "storageUnavailable", canRestoreBackup: false });
+  });
+
+  it("fails closed when Web Locks are unavailable", async () => {
+    const storage = new MemoryStorage();
+    const seeded = new BrowserDevelopmentRepository(storage, new TestLockManager());
+    const initial = await seeded.load();
+    const repository = new BrowserDevelopmentRepository(storage, null);
+
+    await expect(repository.createProject(initial.token, "不得写入", "")).rejects.toMatchObject({ code: "storageLocked" });
+    expect((await seeded.load()).snapshot.projects).toEqual([]);
+  });
+
+  it("rechecks a tokenless restore inside the shared lock and preserves newer data", async () => {
+    const storage = new MemoryStorage();
+    const locks = new TestLockManager();
+    const setup = new BrowserDevelopmentRepository(storage, locks);
+    const initial = await setup.load();
+    await setup.createProject(initial.token, "用于生成有效备份", "");
+    storage.setItem("lifeos-formal-workspace-v1", "{corrupt");
+
+    const instanceA = new BrowserDevelopmentRepository(storage, locks);
+    const instanceB = new BrowserDevelopmentRepository(storage, locks);
+    await expect(instanceA.load()).rejects.toMatchObject({ code: "storageUnavailable", canRestoreBackup: true });
+
+    const restoredByB = await instanceB.restoreLatestBackup();
+    const savedByB = await instanceB.createProject(restoredByB.token, "B 的新数据", "");
+    await expect(instanceA.restoreLatestBackup()).rejects.toMatchObject({ code: "validation" });
+
+    const final = await instanceB.load();
+    expect(final.token).toEqual(savedByB.token);
+    expect(final.snapshot.projects.map((project) => project.name)).toEqual(["B 的新数据"]);
+  });
+});
+
+describe("store response helpers", () => {
+  it("deduplicates committed cleanup warnings by transaction", () => {
+    const warning: StoreNotice = { kind: "committedPendingCleanup", txid: "tx_1", message: "待清理" };
+    expect(mergeStoreNotices([warning], [{ ...warning, message: "更新后的提示" }])).toEqual([{ ...warning, message: "更新后的提示" }]);
+  });
+
+  it("uses structured command errors instead of matching message text", () => {
+    const conflict: CommandError = { code: "generationConflict", message: "任意文案", retryable: true, requiresReload: true, canRestoreBackup: false };
+    expect(commandErrorOf(conflict)).toEqual(conflict);
+    expect(commandErrorOf("revision 重新加载").code).toBe("unknown");
+  });
+});

@@ -1,25 +1,53 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { repository, type GoalUpdate } from "./repository";
-import { buildNoteTree, goalProgress, isRevisionConflict, type ActionStatus, type GoalStatus, type NoteKind, type NoteNode, type WorkspaceSnapshot } from "./types";
+import { commandErrorOf, mergeStoreNotices, repository, type CommandError, type GoalUpdate, type StoreNotice, type StoreToken, type WorkspaceResult } from "./repository";
+import { buildNoteTree, goalProgress, type ActionStatus, type GoalStatus, type NoteKind, type NoteNode, type WorkspaceSnapshot } from "./types";
 
 type Tab = "notes" | "goals" | "actions";
 
 export function App() {
-  const [workspace, setWorkspace] = useState<WorkspaceSnapshot | null>(null);
+  const [store, setStore] = useState<{ snapshot: WorkspaceSnapshot; token: StoreToken; notices: StoreNotice[] } | null>(null);
   const [projectId, setProjectId] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("notes");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [failure, setFailure] = useState<CommandError | null>(null);
   const [showProjectForm, setShowProjectForm] = useState(false);
   const [noteDirty, setNoteDirty] = useState(false);
   const [notice, setNotice] = useState("");
   const [actionGoalFilter, setActionGoalFilter] = useState("");
   const [sourceContext, setSourceContext] = useState<{ target: "goals" | "actions"; noteId: string } | null>(null);
-  const revisionRef = useRef(-1);
+  const storeRef = useRef(store);
+  const busyRef = useRef(false);
+  const requestRef = useRef(0);
+  const workspace = store?.snapshot ?? null;
+
+  function applyResult(result: WorkspaceResult) {
+    const next = { snapshot: result.snapshot, token: result.token, notices: mergeStoreNotices(storeRef.current?.notices ?? [], result.notices) };
+    storeRef.current = next;
+    setStore(next);
+  }
+
+  function beginRequest() {
+    if (busyRef.current) return null;
+    busyRef.current = true;
+    setBusy(true);
+    return ++requestRef.current;
+  }
+
+  function finishRequest(requestId: number) {
+    if (requestRef.current !== requestId) return;
+    busyRef.current = false;
+    setBusy(false);
+  }
 
   useEffect(() => {
-    repository.load().then((next) => { revisionRef.current = next.revision; setWorkspace(next); setProjectId(next.projects[0]?.id ?? null); }).catch((reason: unknown) => setError(messageOf(reason)));
+    const requestId = beginRequest();
+    if (requestId == null) return;
+    repository.load().then((result) => {
+      if (requestRef.current !== requestId) return;
+      applyResult(result);
+      setProjectId(result.snapshot.projects[0]?.id ?? null);
+    }).catch((reason: unknown) => setFailure(commandErrorOf(reason))).finally(() => finishRequest(requestId));
   }, []);
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => { if (noteDirty) event.preventDefault(); };
@@ -42,31 +70,56 @@ export function App() {
 
   const project = workspace?.projects.find((item) => item.id === projectId) ?? null;
 
-  async function run(operation: () => Promise<WorkspaceSnapshot>, after?: (next: WorkspaceSnapshot) => void, success?: string) {
-    setBusy(true); setError(""); setNotice("");
-    try { const next = await operation(); if (next.revision < revisionRef.current) return; revisionRef.current = next.revision; setWorkspace(next); after?.(next); if (success) setNotice(success); }
-    catch (reason) { setError(isRevisionConflict(reason) ? `${messageOf(reason)} 请点击“重新加载”获取最新数据。` : messageOf(reason)); }
-    finally { setBusy(false); }
+  async function run(operation: (token: StoreToken) => Promise<WorkspaceResult>, after?: (next: WorkspaceSnapshot) => void, success?: string) {
+    const token = storeRef.current?.token;
+    if (!token) return;
+    const requestId = beginRequest();
+    if (requestId == null) return;
+    setFailure(null); setNotice("");
+    try {
+      const result = await operation(token);
+      if (requestRef.current !== requestId) return;
+      applyResult(result);
+      after?.(result.snapshot);
+      if (success) setNotice(success);
+    } catch (reason) {
+      setFailure(commandErrorOf(reason));
+    } finally {
+      finishRequest(requestId);
+    }
   }
 
   function confirmLeave() { return !noteDirty || window.confirm("当前笔记有未保存的修改。放弃修改并继续吗？"); }
   function openProjectForm() { if (confirmLeave()) setShowProjectForm(true); }
   async function reload() {
     if (!confirmLeave()) return;
-    setBusy(true); setError("");
-    try { const next = await repository.load(); if (next.revision < revisionRef.current) return; revisionRef.current = next.revision; setWorkspace(next); setProjectId((current) => next.projects.some((item) => item.id === current) ? current : next.projects[0]?.id ?? null); setNoteDirty(false); setNotice("已重新加载本地工作区"); }
-    catch (reason) { setError(messageOf(reason)); }
-    finally { setBusy(false); }
+    const requestId = beginRequest();
+    if (requestId == null) return;
+    setFailure(null);
+    try {
+      const result = await repository.load();
+      if (requestRef.current !== requestId) return;
+      applyResult(result);
+      setProjectId((current) => result.snapshot.projects.some((item) => item.id === current) ? current : result.snapshot.projects[0]?.id ?? null);
+      setNoteDirty(false); setNotice("已重新加载本地工作区");
+    } catch (reason) { setFailure(commandErrorOf(reason)); }
+    finally { finishRequest(requestId); }
   }
   async function restore() {
     if (!window.confirm("将使用最近一份有效备份替换当前工作区。当前文件会先单独保留，确定继续吗？")) return;
-    setBusy(true); setError("");
-    try { const next = await repository.restoreLatestBackup(workspace?.revision); revisionRef.current = next.revision; setWorkspace(next); setProjectId(next.projects[0]?.id ?? null); setNoteDirty(false); setNotice("已从最近备份恢复工作区"); }
-    catch (reason) { setError(messageOf(reason)); }
-    finally { setBusy(false); }
+    const requestId = beginRequest();
+    if (requestId == null) return;
+    setFailure(null);
+    try {
+      const result = await repository.restoreLatestBackup(storeRef.current?.token);
+      if (requestRef.current !== requestId) return;
+      applyResult(result);
+      setProjectId(result.snapshot.projects[0]?.id ?? null); setNoteDirty(false); setNotice("已从最近备份恢复工作区");
+    } catch (reason) { setFailure(commandErrorOf(reason)); }
+    finally { finishRequest(requestId); }
   }
 
-  if (!workspace) return <main className="boot"><span className="brand-orb">◒</span><h1>LifeOS</h1><p>{error || "正在打开你的本地工作区…"}</p>{error && <button className="primary" disabled={busy} onClick={restore}>恢复最近备份</button>}</main>;
+  if (!workspace) return <main className="boot"><span className="brand-orb">◒</span><h1>LifeOS</h1><p>{failure?.message || "正在打开你的本地工作区…"}</p>{failure?.canRestoreBackup && <button className="primary" disabled={busy} onClick={restore}>恢复最近备份</button>}</main>;
 
   return (
     <main className="shell">
@@ -80,18 +133,19 @@ export function App() {
       </aside>
 
       <section className="workspace">
-        {error && <div className="error-banner" role="alert"><span>{error}</span><div><button className="text-button" onClick={reload}>重新加载</button><button onClick={() => setError("")}>×</button></div></div>}
+        {failure && <div className="error-banner" role="alert"><span>{failure.message}{failure.requiresReload ? " 请重新加载后再试。" : ""}</span><div>{failure.canRestoreBackup && <button className="text-button" disabled={busy} onClick={restore}>恢复备份</button>}<button className="text-button" disabled={busy} onClick={reload}>重新加载</button><button onClick={() => setFailure(null)}>×</button></div></div>}
         {notice && <div className="success-banner" role="status">{notice}<button onClick={() => setNotice("")}>×</button></div>}
+        {(store?.notices ?? []).map((item) => <div className="storage-warning" role="status" key={`${item.kind}:${item.txid}`}><div><strong>数据已保存，存储清理待完成</strong><span>{item.message}</span></div><button aria-label="关闭存储警告" onClick={() => setStore((current) => { if (!current) return current; const next = { ...current, notices: current.notices.filter((notice) => !(notice.kind === item.kind && notice.txid === item.txid)) }; storeRef.current = next; return next; })}>×</button></div>)}
         {!project ? <EmptyWorkspace onCreate={openProjectForm} /> : <>
           <header className="project-header"><div><span className="eyebrow">PROJECT WORKSPACE</span><h1>{project.name}</h1><p>{project.description || "在一个项目里连接资料、方向与下一步行动。"}</p></div><div className="header-stats"><span><b>{workspace.notes.filter((item) => item.projectId === project.id && item.kind === "document").length}</b> 笔记</span><span><b>{workspace.goals.filter((item) => item.projectId === project.id && item.status === "active").length}</b> 目标</span><span><b>{workspace.actions.filter((item) => item.projectId === project.id && !["completed", "cancelled"].includes(item.status)).length}</b> 待办</span></div></header>
-          <nav className="tabs" aria-label="项目内容"><button className={tab === "notes" ? "active" : ""} onClick={() => { if (tab === "notes") return; if (confirmLeave()) { setSourceContext(null); setNoteDirty(false); setTab("notes"); } }}>笔记</button><button className={tab === "goals" ? "active" : ""} onClick={() => { if (tab === "goals") return; if (confirmLeave()) { setSourceContext(null); setNoteDirty(false); setTab("goals"); } }}>目标</button><button className={tab === "actions" ? "active" : ""} onClick={() => { if (tab === "actions") return; if (confirmLeave()) { setSourceContext(null); setNoteDirty(false); setTab("actions"); } }}>行动</button><span className="tab-tools"><button onClick={reload}>↻ 重新加载</button><button onClick={restore}>恢复备份</button></span></nav>
+          <nav className="tabs" aria-label="项目内容"><button className={tab === "notes" ? "active" : ""} onClick={() => { if (tab === "notes") return; if (confirmLeave()) { setSourceContext(null); setNoteDirty(false); setTab("notes"); } }}>笔记</button><button className={tab === "goals" ? "active" : ""} onClick={() => { if (tab === "goals") return; if (confirmLeave()) { setSourceContext(null); setNoteDirty(false); setTab("goals"); } }}>目标</button><button className={tab === "actions" ? "active" : ""} onClick={() => { if (tab === "actions") return; if (confirmLeave()) { setSourceContext(null); setNoteDirty(false); setTab("actions"); } }}>行动</button><span className="tab-tools"><button disabled={busy} onClick={reload}>↻ 重新加载</button></span></nav>
           {tab === "notes" && <NotesWorkspace workspace={workspace} projectId={project.id} busy={busy} run={run} onDirtyChange={setNoteDirty} onCreateFromNote={(target, noteId) => { if (!confirmLeave()) return; setSourceContext({ target, noteId }); setNoteDirty(false); setTab(target); }} />}
           {tab === "goals" && <GoalsWorkspace workspace={workspace} projectId={project.id} busy={busy} run={run} initialSourceNoteId={sourceContext?.target === "goals" ? sourceContext.noteId : null} onShowActions={(goalId) => { setSourceContext(null); setActionGoalFilter(goalId); setTab("actions"); }} />}
           {tab === "actions" && <ActionsWorkspace workspace={workspace} projectId={project.id} busy={busy} run={run} initialSourceNoteId={sourceContext?.target === "actions" ? sourceContext.noteId : null} filterGoalId={actionGoalFilter} onFilterGoalId={setActionGoalFilter} />}
         </>}
       </section>
 
-      {showProjectForm && <ProjectDialog busy={busy} onClose={() => setShowProjectForm(false)} onSubmit={(name, description) => run(() => repository.createProject(workspace.revision, name, description), (next) => { setProjectId(next.projects.at(-1)?.id ?? null); setShowProjectForm(false); }, "项目已创建") } />}
+      {showProjectForm && <ProjectDialog busy={busy} onClose={() => setShowProjectForm(false)} onSubmit={(name, description) => run((token) => repository.createProject(token, name, description), (next) => { setProjectId(next.projects.at(-1)?.id ?? null); setShowProjectForm(false); }, "项目已创建") } />}
     </main>
   );
 }
@@ -105,7 +159,7 @@ function ProjectDialog({ busy, onClose, onSubmit }: { busy: boolean; onClose: ()
   return <div className="dialog-backdrop"><form className="dialog" onSubmit={(event) => { event.preventDefault(); onSubmit(name, description); }}><button type="button" className="dialog-close" onClick={onClose}>×</button><span className="eyebrow">NEW PROJECT</span><h2>创建项目</h2><label>项目名称<input autoFocus maxLength={80} value={name} onChange={(event) => setName(event.target.value)} placeholder="例如：内容创作计划" /></label><label>项目说明<textarea maxLength={500} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="这个项目想完成什么？" /></label><button className="primary" disabled={busy || !name.trim()}>{busy ? "正在创建…" : "创建并进入"}</button></form></div>;
 }
 
-type Run = (operation: () => Promise<WorkspaceSnapshot>, after?: (next: WorkspaceSnapshot) => void, success?: string) => Promise<void>;
+type Run = (operation: (token: StoreToken) => Promise<WorkspaceResult>, after?: (next: WorkspaceSnapshot) => void, success?: string) => Promise<void>;
 
 function NotesWorkspace({ workspace, projectId, busy, run, onDirtyChange, onCreateFromNote }: { workspace: WorkspaceSnapshot; projectId: string; busy: boolean; run: Run; onDirtyChange: (dirty: boolean) => void; onCreateFromNote: (target: "goals" | "actions", noteId: string) => void }) {
   const tree = useMemo(() => buildNoteTree(workspace.notes, projectId), [workspace.notes, projectId]);
@@ -121,9 +175,9 @@ function NotesWorkspace({ workspace, projectId, busy, run, onDirtyChange, onCrea
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
 
   function selectNote(id: string) { if (dirty && !window.confirm("当前笔记有未保存的修改。放弃修改并切换吗？")) return; setNoteId(id); }
-  function create(event: FormEvent) { event.preventDefault(); run(() => repository.createNote(workspace.revision, { projectId, parentId, kind, title: newTitle }), (next) => { const created = next.notes.at(-1); setNewTitle(""); if (created?.kind === "document") setNoteId(created.id); }, "笔记已创建"); }
+  function create(event: FormEvent) { event.preventDefault(); run((token) => repository.createNote(token, { projectId, parentId, kind, title: newTitle }), (next) => { const created = next.notes.at(-1); setNewTitle(""); if (created?.kind === "document") setNoteId(created.id); }, "笔记已创建"); }
 
-  return <div className="notes-layout"><aside className="note-panel"><header><div><span className="eyebrow">NOTE TREE</span><h2>项目笔记</h2></div><span>{projectNotes.length}</span></header><form className="quick-create" onSubmit={create}><input value={newTitle} onChange={(event) => setNewTitle(event.target.value)} placeholder="新笔记或文件夹名称" /><div><select value={kind} onChange={(event) => setKind(event.target.value as NoteKind)}><option value="document">文档</option><option value="folder">文件夹</option></select><select value={parentId ?? ""} onChange={(event) => setParentId(event.target.value || null)}><option value="">项目根级</option>{projectNotes.filter((item) => item.kind === "folder").map((item) => <option value={item.id} key={item.id}>{item.title}</option>)}</select><button disabled={busy || !newTitle.trim()}>＋</button></div></form><div className="note-tree">{tree.length ? tree.map((node) => <NoteTreeItem node={node} selectedId={noteId} onSelect={selectNote} key={node.id} />) : <SmallEmpty text="还没有笔记，从上方创建第一篇。" />}</div></aside><section className="editor-wrap">{selected?.kind === "document" ? <><header className="editor-head"><div><span className="eyebrow">DOCUMENT</span><small>{dirty ? "有未保存修改" : `已保存 · 更新于 ${formatTime(selected.updatedAt)}`}</small></div><div className="editor-actions"><button className="text-button" disabled={busy || dirty} title={dirty ? "请先保存笔记" : "以当前笔记作为目标来源"} onClick={() => onCreateFromNote("goals", selected.id)}>提炼目标</button><button className="text-button" disabled={busy || dirty} title={dirty ? "请先保存笔记" : "以当前笔记作为行动来源"} onClick={() => onCreateFromNote("actions", selected.id)}>创建行动</button><button className="primary" disabled={busy || !title.trim() || !dirty} onClick={() => run(() => repository.updateNote(workspace.revision, { noteId: selected.id, title, content }), () => onDirtyChange(false), "笔记已保存")}>{busy ? "保存中…" : dirty ? "保存笔记" : "已保存"}</button></div></header><input className="title-input" value={title} maxLength={120} onChange={(event) => setTitle(event.target.value)} /><textarea className="document-editor" value={content} onChange={(event) => setContent(event.target.value)} placeholder="从这里开始记录。支持 Markdown 文本。" /></> : <section className="editor-empty"><span>□</span><h2>{selected?.title ?? "选择一篇笔记"}</h2><p>{selected ? "这是一个文件夹。可在左侧将新文档放入其中。" : "笔记是项目的主要内容，目标和行动围绕内容展开。"}</p></section>}</section></div>;
+  return <div className="notes-layout"><aside className="note-panel"><header><div><span className="eyebrow">NOTE TREE</span><h2>项目笔记</h2></div><span>{projectNotes.length}</span></header><form className="quick-create" onSubmit={create}><input value={newTitle} onChange={(event) => setNewTitle(event.target.value)} placeholder="新笔记或文件夹名称" /><div><select value={kind} onChange={(event) => setKind(event.target.value as NoteKind)}><option value="document">文档</option><option value="folder">文件夹</option></select><select value={parentId ?? ""} onChange={(event) => setParentId(event.target.value || null)}><option value="">项目根级</option>{projectNotes.filter((item) => item.kind === "folder").map((item) => <option value={item.id} key={item.id}>{item.title}</option>)}</select><button disabled={busy || !newTitle.trim()}>＋</button></div></form><div className="note-tree">{tree.length ? tree.map((node) => <NoteTreeItem node={node} selectedId={noteId} onSelect={selectNote} key={node.id} />) : <SmallEmpty text="还没有笔记，从上方创建第一篇。" />}</div></aside><section className="editor-wrap">{selected?.kind === "document" ? <><header className="editor-head"><div><span className="eyebrow">DOCUMENT</span><small>{dirty ? "有未保存修改" : `已保存 · 更新于 ${formatTime(selected.updatedAt)}`}</small></div><div className="editor-actions"><button className="text-button" disabled={busy || dirty} title={dirty ? "请先保存笔记" : "以当前笔记作为目标来源"} onClick={() => onCreateFromNote("goals", selected.id)}>提炼目标</button><button className="text-button" disabled={busy || dirty} title={dirty ? "请先保存笔记" : "以当前笔记作为行动来源"} onClick={() => onCreateFromNote("actions", selected.id)}>创建行动</button><button className="primary" disabled={busy || !title.trim() || !dirty} onClick={() => run((token) => repository.updateNote(token, { noteId: selected.id, title, content }), () => onDirtyChange(false), "笔记已保存")}>{busy ? "保存中…" : dirty ? "保存笔记" : "已保存"}</button></div></header><input className="title-input" value={title} maxLength={120} onChange={(event) => setTitle(event.target.value)} /><textarea className="document-editor" value={content} onChange={(event) => setContent(event.target.value)} placeholder="从这里开始记录。支持 Markdown 文本。" /></> : <section className="editor-empty"><span>□</span><h2>{selected?.title ?? "选择一篇笔记"}</h2><p>{selected ? "这是一个文件夹。可在左侧将新文档放入其中。" : "笔记是项目的主要内容，目标和行动围绕内容展开。"}</p></section>}</section></div>;
 }
 
 function NoteTreeItem({ node, selectedId, onSelect }: { node: NoteNode; selectedId: string | null; onSelect: (id: string) => void }) {
@@ -135,8 +189,8 @@ function GoalsWorkspace({ workspace, projectId, busy, run, initialSourceNoteId, 
   const documents = workspace.notes.filter((item) => item.projectId === projectId && item.kind === "document");
   const [title, setTitle] = useState(""); const [current, setCurrent] = useState("0"); const [target, setTarget] = useState("100"); const [unit, setUnit] = useState(""); const [deadline, setDeadline] = useState(""); const [sources, setSources] = useState<string[]>(initialSourceNoteId ? [initialSourceNoteId] : []);
   const [editingId, setEditingId] = useState<string | null>(null);
-  function create(event: FormEvent) { event.preventDefault(); run(() => repository.createGoal(workspace.revision, { projectId, title, currentValue: Number(current), targetValue: Number(target), unit: unit.trim() || null, deadline: deadline || null, sourceNoteIds: sources }), () => { setTitle(""); setSources([]); }, "目标已创建"); }
-  return <div className="content-grid"><section className="form-card"><span className="eyebrow">NEW GOAL</span><h2>定义一个清晰结果</h2><p>本阶段创建数值目标；已有阶段目标继续保留并只读展示。</p><form onSubmit={create}><label>目标名称<input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="例如：完成 100 期内容" /></label><label>目标类型<input value="数值目标" disabled /></label><div className="form-row"><label>当前值<input type="number" value={current} onChange={(event) => setCurrent(event.target.value)} /></label><label>目标值<input type="number" min="0.01" value={target} onChange={(event) => setTarget(event.target.value)} /></label></div><div className="form-row"><label>单位<input value={unit} onChange={(event) => setUnit(event.target.value)} placeholder="期、人、kg" /></label><label>截止日期<input type="date" value={deadline} onChange={(event) => setDeadline(event.target.value)} /></label></div><SourceNotePicker notes={documents} selected={sources} onChange={setSources} /><button className="primary" disabled={busy || !title.trim() || Number(target) <= Number(current)}>创建目标</button></form></section><section className="collection"><header><div><span className="eyebrow">PROJECT GOALS</span><h2>项目目标</h2></div><span>{goals.length} 个</span></header>{goals.length ? goals.map((goal) => { const progress = goalProgress(goal); const count = workspace.actions.filter((item) => item.goalId === goal.id && !["completed", "cancelled"].includes(item.status)).length; return <article className="goal-card" key={goal.id}><div className="goal-card-head"><span className="status">{goalStatusLabel(goal.status)}</span><div>{goal.type === "numeric" && <button onClick={() => setEditingId(goal.id)}>编辑</button>}<button onClick={() => onShowActions(goal.id)}>{count} 项行动 →</button></div></div><h3>{goal.title}</h3>{progress == null ? <p>阶段目标 · 本阶段只读保留</p> : <><div className="goal-value"><strong>{goal.currentValue ?? 0}</strong><span>/ {goal.targetValue} {goal.unit}</span><b>{progress}%</b></div><div className="progress"><i style={{ width: `${progress}%` }} /></div></>}<footer>{goal.deadline ? `截止 ${goal.deadline}` : "未设置截止日期"} · {goal.sourceNoteIds.length ? `${goal.sourceNoteIds.length} 篇来源笔记` : "未关联来源笔记"}</footer>{editingId === goal.id && goal.type === "numeric" && <GoalEditor goal={goal} notes={documents} busy={busy} onCancel={() => setEditingId(null)} onSubmit={(input) => run(() => repository.updateGoal(workspace.revision, input), () => setEditingId(null), "目标已更新")} />}</article>; }) : <SmallEmpty text="还没有目标。先定义一个可判断是否完成的结果。" />}</section></div>;
+  function create(event: FormEvent) { event.preventDefault(); run((token) => repository.createGoal(token, { projectId, title, currentValue: Number(current), targetValue: Number(target), unit: unit.trim() || null, deadline: deadline || null, sourceNoteIds: sources }), () => { setTitle(""); setSources([]); }, "目标已创建"); }
+  return <div className="content-grid"><section className="form-card"><span className="eyebrow">NEW GOAL</span><h2>定义一个清晰结果</h2><p>本阶段创建数值目标；已有阶段目标继续保留并只读展示。</p><form onSubmit={create}><label>目标名称<input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="例如：完成 100 期内容" /></label><label>目标类型<input value="数值目标" disabled /></label><div className="form-row"><label>当前值<input type="number" value={current} onChange={(event) => setCurrent(event.target.value)} /></label><label>目标值<input type="number" min="0.01" value={target} onChange={(event) => setTarget(event.target.value)} /></label></div><div className="form-row"><label>单位<input value={unit} onChange={(event) => setUnit(event.target.value)} placeholder="期、人、kg" /></label><label>截止日期<input type="date" value={deadline} onChange={(event) => setDeadline(event.target.value)} /></label></div><SourceNotePicker notes={documents} selected={sources} onChange={setSources} /><button className="primary" disabled={busy || !title.trim() || Number(target) <= Number(current)}>创建目标</button></form></section><section className="collection"><header><div><span className="eyebrow">PROJECT GOALS</span><h2>项目目标</h2></div><span>{goals.length} 个</span></header>{goals.length ? goals.map((goal) => { const progress = goalProgress(goal); const count = workspace.actions.filter((item) => item.goalId === goal.id && !["completed", "cancelled"].includes(item.status)).length; return <article className="goal-card" key={goal.id}><div className="goal-card-head"><span className="status">{goalStatusLabel(goal.status)}</span><div>{goal.type === "numeric" && <button onClick={() => setEditingId(goal.id)}>编辑</button>}<button onClick={() => onShowActions(goal.id)}>{count} 项行动 →</button></div></div><h3>{goal.title}</h3>{progress == null ? <p>阶段目标 · 本阶段只读保留</p> : <><div className="goal-value"><strong>{goal.currentValue ?? 0}</strong><span>/ {goal.targetValue} {goal.unit}</span><b>{progress}%</b></div><div className="progress"><i style={{ width: `${progress}%` }} /></div></>}<footer>{goal.deadline ? `截止 ${goal.deadline}` : "未设置截止日期"} · {goal.sourceNoteIds.length ? `${goal.sourceNoteIds.length} 篇来源笔记` : "未关联来源笔记"}</footer>{editingId === goal.id && goal.type === "numeric" && <GoalEditor goal={goal} notes={documents} busy={busy} onCancel={() => setEditingId(null)} onSubmit={(input) => run((token) => repository.updateGoal(token, input), () => setEditingId(null), "目标已更新")} />}</article>; }) : <SmallEmpty text="还没有目标。先定义一个可判断是否完成的结果。" />}</section></div>;
 }
 
 function GoalEditor({ goal, notes, busy, onCancel, onSubmit }: { goal: WorkspaceSnapshot["goals"][number]; notes: WorkspaceSnapshot["notes"]; busy: boolean; onCancel: () => void; onSubmit: (input: GoalUpdate) => void }) {
@@ -165,7 +219,7 @@ function ActionsWorkspace({ workspace, projectId, busy, run, initialSourceNoteId
 
   function create(event: FormEvent) {
     event.preventDefault();
-    run(() => repository.createAction(workspace.revision, { projectId, goalId: goalId || null, title, sourceNoteIds: sources }), () => { setTitle(""); setSources([]); }, "行动已添加");
+    run((token) => repository.createAction(token, { projectId, goalId: goalId || null, title, sourceNoteIds: sources }), () => { setTitle(""); setSources([]); }, "行动已添加");
   }
 
   return <>
@@ -185,9 +239,9 @@ function ActionsWorkspace({ workspace, projectId, busy, run, initialSourceNoteId
           {items.map((action) => {
             const goal = goals.find((item) => item.id === action.goalId);
             return <article key={action.id}>
-              <button className={action.status === "completed" ? "check done" : "check"} aria-label={action.status === "completed" ? "重新打开" : "标记完成"} onClick={() => run(() => repository.setActionStatus(workspace.revision, action.id, action.status === "completed" ? "planned" : "completed"), undefined, action.status === "completed" ? "行动已重新打开" : "行动已完成")}>✓</button>
+              <button className={action.status === "completed" ? "check done" : "check"} aria-label={action.status === "completed" ? "重新打开" : "标记完成"} onClick={() => run((token) => repository.setActionStatus(token, action.id, action.status === "completed" ? "planned" : "completed"), undefined, action.status === "completed" ? "行动已重新打开" : "行动已完成")}>✓</button>
               <div><strong>{action.title}</strong><small>{goal?.title ?? "项目行动"}{action.sourceNoteIds.length ? ` · ${action.sourceNoteIds.length} 篇来源` : ""}</small></div>
-              <select className="status-select" aria-label="行动状态" value={action.status} onChange={(event) => run(() => repository.setActionStatus(workspace.revision, action.id, event.target.value as ActionStatus), undefined, "行动状态已更新")}>{groups.map((item) => <option key={item.status} value={item.status}>{item.label}</option>)}</select>
+              <select className="status-select" aria-label="行动状态" value={action.status} onChange={(event) => run((token) => repository.setActionStatus(token, action.id, event.target.value as ActionStatus), undefined, "行动状态已更新")}>{groups.map((item) => <option key={item.status} value={item.status}>{item.label}</option>)}</select>
             </article>;
           })}
           {!items.length && <SmallEmpty text="暂无行动" />}
@@ -199,5 +253,4 @@ function ActionsWorkspace({ workspace, projectId, busy, run, initialSourceNoteId
 
 function SmallEmpty({ text }: { text: string }) { return <div className="small-empty"><span>·</span><p>{text}</p></div>; }
 function goalStatusLabel(status: GoalStatus) { return ({ active: "进行中", paused: "已暂停", completed: "已完成", abandoned: "已放弃" } as const)[status]; }
-function messageOf(reason: unknown) { return reason instanceof Error ? reason.message : String(reason); }
 function formatTime(value: string) { const date = new Date(value); return Number.isNaN(date.getTime()) ? value : date.toLocaleString("zh-CN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }); }

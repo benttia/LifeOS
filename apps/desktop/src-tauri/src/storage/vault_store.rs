@@ -263,9 +263,9 @@ impl WorkspaceStore for VaultWorkspaceStore {
                     self.stable_current(guard, connection.clone(), true, || {})?;
                 validate_store_token(&expected_token, &current.token)?;
                 let mut target = current.snapshot.clone();
-                apply_domain_mutation(&mut target, mutation).map_err(StoreError::Repository)?;
+                apply_domain_mutation(&mut target, mutation).map_err(StoreError::Validation)?;
                 touch(&mut target);
-                target.validate().map_err(StoreError::Repository)?;
+                target.validate().map_err(StoreError::Validation)?;
                 let changes = self.build_changes(&current.snapshot, &target, &index)?;
                 self.validate_candidate(&target, &index, &changes)?;
                 let committed = apply_file_transaction_guarded(

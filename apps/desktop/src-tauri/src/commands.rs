@@ -1,35 +1,223 @@
-use crate::{domain::WorkspaceSnapshot, repository::WorkspaceRepository, AppState};
-use serde::Deserialize;
+use crate::{
+    domain::WorkspaceSnapshot,
+    storage::{
+        router::RepositoryRouter, DomainMutation, LoadedWorkspace, StoreError, StoreNotice,
+        StoreToken, WorkspaceStore,
+    },
+    AppState,
+};
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceResult {
+    snapshot: WorkspaceSnapshot,
+    token: StoreToken,
+    notices: Vec<CommandNotice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandNotice {
+    kind: &'static str,
+    txid: String,
+    message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandError {
+    code: &'static str,
+    message: String,
+    retryable: bool,
+    requires_reload: bool,
+    can_restore_backup: bool,
+}
+
+impl From<LoadedWorkspace> for WorkspaceResult {
+    fn from(loaded: LoadedWorkspace) -> Self {
+        Self {
+            snapshot: loaded.snapshot,
+            token: loaded.token,
+            notices: loaded
+                .notices
+                .into_iter()
+                .map(CommandNotice::from)
+                .collect(),
+        }
+    }
+}
+
+impl From<StoreNotice> for CommandNotice {
+    fn from(notice: StoreNotice) -> Self {
+        match notice {
+            StoreNotice::CommittedPendingCleanup { txid, warning } => Self {
+                kind: "committedPendingCleanup",
+                txid,
+                message: warning,
+            },
+        }
+    }
+}
+
+impl CommandError {
+    fn new(
+        code: &'static str,
+        message: impl Into<String>,
+        retryable: bool,
+        requires_reload: bool,
+        can_restore_backup: bool,
+    ) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            retryable,
+            requires_reload,
+            can_restore_backup,
+        }
+    }
+
+    fn from_store_error(error: StoreError, can_restore_json_backup: bool) -> Self {
+        match error {
+            StoreError::Io(_) => {
+                Self::new("io", "本地存储暂时不可用，请稍后重试", true, false, false)
+            }
+            StoreError::CorruptConnection(_) => Self::new(
+                "corruptConnection",
+                "存储连接配置损坏，需要检查本地数据",
+                false,
+                false,
+                false,
+            ),
+            StoreError::UnsupportedConnectionVersion(version) => Self::new(
+                "unsupportedConnectionVersion",
+                format!("当前应用不支持存储连接配置版本 {version}"),
+                false,
+                false,
+                false,
+            ),
+            StoreError::WriteLocked(_) => Self::new(
+                "writeLocked",
+                "存储切换或恢复正在进行，请稍后重试",
+                true,
+                true,
+                false,
+            ),
+            StoreError::RevisionConflict { expected, actual } => Self::new(
+                "revisionConflict",
+                format!("工作区已更新（期望版本 {expected}，当前版本 {actual}）"),
+                true,
+                true,
+                false,
+            ),
+            StoreError::GenerationConflict { .. } => Self::new(
+                "generationConflict",
+                "工作区文件已在外部发生变化，请重新加载",
+                true,
+                true,
+                false,
+            ),
+            StoreError::RestoreConfirmationRequired => Self::new(
+                "restoreConfirmationRequired",
+                "当前工作区已可正常读取，请重新加载后使用最新版本确认恢复",
+                false,
+                true,
+                false,
+            ),
+            StoreError::ConnectionGenerationConflict { .. } => Self::new(
+                "connectionGenerationConflict",
+                "存储连接状态已变化，请重新加载",
+                true,
+                true,
+                false,
+            ),
+            StoreError::InvalidConnectionTransition { .. } => Self::new(
+                "invalidConnectionTransition",
+                "当前存储状态不允许此操作",
+                false,
+                true,
+                false,
+            ),
+            StoreError::RecoveryRequired(_) => Self::new(
+                "recoveryRequired",
+                "存储需要恢复后才能继续使用",
+                false,
+                true,
+                false,
+            ),
+            StoreError::VaultUnavailable(_) => Self::new(
+                "vaultUnavailable",
+                "当前工作区的本地 Vault 不可用",
+                true,
+                true,
+                false,
+            ),
+            StoreError::UnsupportedOperation(_) => Self::new(
+                "unsupportedOperation",
+                "当前存储模式不支持此操作",
+                false,
+                false,
+                false,
+            ),
+            StoreError::StorageLocked(_) => Self::new(
+                "storageLocked",
+                "本地存储正被其他操作占用，请稍后重试",
+                true,
+                true,
+                false,
+            ),
+            StoreError::Validation(message) => {
+                Self::new("validation", message, false, false, false)
+            }
+            StoreError::Repository(_) => Self::new(
+                "repository",
+                "工作区数据无法读取或校验失败",
+                false,
+                true,
+                can_restore_json_backup,
+            ),
+        }
+    }
+}
+
+impl From<StoreError> for CommandError {
+    fn from(error: StoreError) -> Self {
+        Self::from_store_error(error, false)
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateProjectInput {
-    expected_revision: u64,
+    expected_token: StoreToken,
     name: String,
     description: String,
 }
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateNoteInput {
-    expected_revision: u64,
+    expected_token: StoreToken,
     project_id: String,
     parent_id: Option<String>,
     kind: String,
     title: String,
 }
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateNoteInput {
-    expected_revision: u64,
+    expected_token: StoreToken,
     note_id: String,
     title: String,
     content: String,
 }
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateGoalInput {
-    expected_revision: u64,
+    expected_token: StoreToken,
     project_id: String,
     title: String,
     r#type: String,
@@ -39,10 +227,11 @@ pub struct CreateGoalInput {
     deadline: Option<String>,
     source_note_ids: Vec<String>,
 }
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateGoalInput {
-    expected_revision: u64,
+    expected_token: StoreToken,
     goal_id: String,
     title: String,
     current_value: Option<f64>,
@@ -52,168 +241,497 @@ pub struct UpdateGoalInput {
     status: String,
     source_note_ids: Vec<String>,
 }
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateActionInput {
-    expected_revision: u64,
+    expected_token: StoreToken,
     project_id: String,
     goal_id: Option<String>,
     title: String,
     source_note_ids: Vec<String>,
 }
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SetActionStatusInput {
-    expected_revision: u64,
+    expected_token: StoreToken,
     action_id: String,
     status: String,
 }
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RestoreLatestBackupInput {
-    expected_revision: Option<u64>,
+    expected_token: Option<StoreToken>,
 }
 
-fn repository(app: &AppHandle) -> Result<WorkspaceRepository, String> {
-    let path = app
-        .path()
-        .app_data_dir()
-        .map_err(|error| format!("无法定位应用数据目录：{error}"))?;
-    Ok(WorkspaceRepository::new(&path))
+fn repository(app: &AppHandle) -> Result<RepositoryRouter, CommandError> {
+    let path = app.path().app_data_dir().map_err(|_| {
+        CommandError::from(StoreError::Io(
+            "application data directory unavailable".into(),
+        ))
+    })?;
+    Ok(RepositoryRouter::new(&path))
 }
+
 fn locked<T>(
     state: State<'_, AppState>,
-    operation: impl FnOnce() -> Result<T, String>,
-) -> Result<T, String> {
-    let _guard = state
-        .write_lock
-        .lock()
-        .map_err(|_| "工作区写锁不可用".to_string())?;
+    operation: impl FnOnce() -> Result<T, CommandError>,
+) -> Result<T, CommandError> {
+    let _guard = state.write_lock.lock().map_err(|_| {
+        CommandError::from(StoreError::StorageLocked(
+            "process write lock poisoned".into(),
+        ))
+    })?;
     operation()
 }
 
-#[tauri::command]
-pub fn load_workspace(app: AppHandle) -> Result<WorkspaceSnapshot, String> {
-    repository(&app)?.load()
+fn load_store(store: &RepositoryRouter) -> Result<WorkspaceResult, CommandError> {
+    store.load().map(WorkspaceResult::from).map_err(|error| {
+        let can_restore =
+            matches!(&error, StoreError::Repository(_)) && store.can_restore_json_backup();
+        CommandError::from_store_error(error, can_restore)
+    })
 }
+
+fn mutate_store(
+    store: &dyn WorkspaceStore,
+    expected_token: StoreToken,
+    mutation: DomainMutation,
+) -> Result<WorkspaceResult, CommandError> {
+    store
+        .mutate(expected_token, mutation)
+        .map(WorkspaceResult::from)
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub fn load_workspace(app: AppHandle) -> Result<WorkspaceResult, CommandError> {
+    load_store(&repository(&app)?)
+}
+
 #[tauri::command]
 pub fn create_project(
     app: AppHandle,
     state: State<'_, AppState>,
     input: CreateProjectInput,
-) -> Result<WorkspaceSnapshot, String> {
+) -> Result<WorkspaceResult, CommandError> {
     locked(state, || {
-        repository(&app)?.mutate(input.expected_revision, |ws| {
-            ws.create_project(input.name, input.description)?;
-            Ok(())
-        })
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::CreateProject {
+                name: input.name,
+                description: input.description,
+            },
+        )
     })
 }
+
 #[tauri::command]
 pub fn create_note(
     app: AppHandle,
     state: State<'_, AppState>,
     input: CreateNoteInput,
-) -> Result<WorkspaceSnapshot, String> {
+) -> Result<WorkspaceResult, CommandError> {
     locked(state, || {
-        repository(&app)?.mutate(input.expected_revision, |ws| {
-            ws.create_note(input.project_id, input.parent_id, input.kind, input.title)?;
-            Ok(())
-        })
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::CreateNote {
+                project_id: input.project_id,
+                parent_id: input.parent_id,
+                kind: input.kind,
+                title: input.title,
+            },
+        )
     })
 }
+
 #[tauri::command]
 pub fn update_note(
     app: AppHandle,
     state: State<'_, AppState>,
     input: UpdateNoteInput,
-) -> Result<WorkspaceSnapshot, String> {
+) -> Result<WorkspaceResult, CommandError> {
     locked(state, || {
-        repository(&app)?.mutate(input.expected_revision, |ws| {
-            ws.update_note(&input.note_id, input.title, input.content)
-        })
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::UpdateNote {
+                note_id: input.note_id,
+                title: input.title,
+                content: input.content,
+            },
+        )
     })
 }
+
 #[tauri::command]
 pub fn create_goal(
     app: AppHandle,
     state: State<'_, AppState>,
     input: CreateGoalInput,
-) -> Result<WorkspaceSnapshot, String> {
+) -> Result<WorkspaceResult, CommandError> {
     locked(state, || {
-        repository(&app)?.mutate(input.expected_revision, |ws| {
-            ws.create_goal(
-                input.project_id,
-                input.title,
-                input.r#type,
-                input.current_value,
-                input.target_value,
-                input.unit,
-                input.deadline,
-                input.source_note_ids,
-            )?;
-            Ok(())
-        })
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::CreateGoal {
+                project_id: input.project_id,
+                title: input.title,
+                goal_type: input.r#type,
+                current_value: input.current_value,
+                target_value: input.target_value,
+                unit: input.unit,
+                deadline: input.deadline,
+                source_note_ids: input.source_note_ids,
+            },
+        )
     })
 }
+
 #[tauri::command]
 pub fn update_goal(
     app: AppHandle,
     state: State<'_, AppState>,
     input: UpdateGoalInput,
-) -> Result<WorkspaceSnapshot, String> {
+) -> Result<WorkspaceResult, CommandError> {
     locked(state, || {
-        repository(&app)?.mutate(input.expected_revision, |ws| {
-            ws.update_goal(
-                &input.goal_id,
-                input.title,
-                input.current_value,
-                input.target_value,
-                input.unit,
-                input.deadline,
-                input.status,
-                input.source_note_ids,
-            )
-        })
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::UpdateGoal {
+                goal_id: input.goal_id,
+                title: input.title,
+                current_value: input.current_value,
+                target_value: input.target_value,
+                unit: input.unit,
+                deadline: input.deadline,
+                status: input.status,
+                source_note_ids: input.source_note_ids,
+            },
+        )
     })
 }
+
 #[tauri::command]
 pub fn create_action(
     app: AppHandle,
     state: State<'_, AppState>,
     input: CreateActionInput,
-) -> Result<WorkspaceSnapshot, String> {
+) -> Result<WorkspaceResult, CommandError> {
     locked(state, || {
-        repository(&app)?.mutate(input.expected_revision, |ws| {
-            ws.create_action(
-                input.project_id,
-                input.goal_id,
-                input.title,
-                input.source_note_ids,
-            )?;
-            Ok(())
-        })
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::CreateAction {
+                project_id: input.project_id,
+                goal_id: input.goal_id,
+                title: input.title,
+                source_note_ids: input.source_note_ids,
+            },
+        )
     })
 }
+
 #[tauri::command]
 pub fn set_action_status(
     app: AppHandle,
     state: State<'_, AppState>,
     input: SetActionStatusInput,
-) -> Result<WorkspaceSnapshot, String> {
+) -> Result<WorkspaceResult, CommandError> {
     locked(state, || {
-        repository(&app)?.mutate(input.expected_revision, |ws| {
-            ws.set_action_status(&input.action_id, input.status)
-        })
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::SetActionStatus {
+                action_id: input.action_id,
+                status: input.status,
+            },
+        )
     })
 }
+
 #[tauri::command]
 pub fn restore_latest_backup(
     app: AppHandle,
     state: State<'_, AppState>,
     input: RestoreLatestBackupInput,
-) -> Result<WorkspaceSnapshot, String> {
+) -> Result<WorkspaceResult, CommandError> {
     locked(state, || {
-        repository(&app)?.restore_latest_backup(input.expected_revision)
+        repository(&app)?
+            .restore_latest_backup(input.expected_token)
+            .map(WorkspaceResult::from)
+            .map_err(Into::into)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::{
+        connection::{ConnectionSnapshot, StorageConnection},
+        router::RepositoryRouter,
+    };
+
+    #[test]
+    fn workspace_result_serialization_hides_connection_details() {
+        let result = WorkspaceResult::from(LoadedWorkspace {
+            snapshot: WorkspaceSnapshot::default(),
+            connection: ConnectionSnapshot {
+                generation: 9,
+                connection: StorageConnection::VaultActive {
+                    migration_txid: "migration-secret".into(),
+                    vault_path: "/secret/vault/path".into(),
+                    workspace_id: "workspace".into(),
+                    source_sha256: "source".into(),
+                    connection_sha256: "connection".into(),
+                    managed_generation_sha256: "managed".into(),
+                    normalized_snapshot_sha256: "snapshot".into(),
+                },
+            },
+            token: StoreToken {
+                workspace_revision: 4,
+                generation_sha256: "generation".into(),
+            },
+            notices: vec![StoreNotice::CommittedPendingCleanup {
+                txid: "tx-1".into(),
+                warning: "清理将在下次启动继续".into(),
+            }],
+        });
+
+        let value = serde_json::to_value(result).unwrap();
+        assert!(value.get("connection").is_none());
+        assert!(!value.to_string().contains("/secret/vault/path"));
+        assert_eq!(value["token"]["workspaceRevision"], 4);
+        assert_eq!(value["token"]["generationSha256"], "generation");
+        assert_eq!(value["notices"][0]["kind"], "committedPendingCleanup");
+        assert_eq!(value["notices"][0]["txid"], "tx-1");
+        assert_eq!(value["notices"][0]["message"], "清理将在下次启动继续");
+    }
+
+    #[test]
+    fn store_errors_have_structured_stable_classification_without_secret_paths() {
+        let conflict = CommandError::from(StoreError::RevisionConflict {
+            expected: 2,
+            actual: 3,
+        });
+        assert_eq!(conflict.code, "revisionConflict");
+        assert!(conflict.retryable);
+        assert!(conflict.requires_reload);
+
+        let locked = CommandError::from(StoreError::WriteLocked(Box::new(
+            StorageConnection::MigrationLocked {
+                txid: "secret-tx".into(),
+                vault_path: "/secret/vault/path".into(),
+            },
+        )));
+        let value = serde_json::to_value(locked).unwrap();
+        assert_eq!(value["code"], "writeLocked");
+        assert_eq!(value["retryable"], true);
+        assert_eq!(value["requiresReload"], true);
+        assert_eq!(value["canRestoreBackup"], false);
+        assert!(!value.to_string().contains("/secret/vault/path"));
+        assert!(!value.to_string().contains("secret-tx"));
+
+        let vault_repository_error = CommandError::from(StoreError::Repository(
+            "Vault managed document is invalid".into(),
+        ));
+        assert_eq!(vault_repository_error.code, "repository");
+        assert!(!vault_repository_error.can_restore_backup);
+    }
+
+    #[test]
+    fn command_helpers_use_router_and_enforce_full_store_token_cas() {
+        let directory = tempfile::tempdir().unwrap();
+        let router = RepositoryRouter::new(directory.path());
+        let initial = load_store(&router).unwrap();
+        let stale = initial.token.clone();
+        let saved = mutate_store(
+            &router,
+            initial.token,
+            DomainMutation::CreateProject {
+                name: "命令路由项目".into(),
+                description: "通过 Router 写入".into(),
+            },
+        )
+        .unwrap();
+
+        assert_eq!(saved.snapshot.projects[0].name, "命令路由项目");
+        assert_eq!(saved.token.workspace_revision, 1);
+        let error = mutate_store(
+            &router,
+            stale,
+            DomainMutation::CreateProject {
+                name: "过期写入".into(),
+                description: String::new(),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "revisionConflict");
+        assert!(error.requires_reload);
+    }
+
+    #[test]
+    fn validation_never_offers_backup_restore_even_when_json_backup_exists() {
+        let directory = tempfile::tempdir().unwrap();
+        let router = RepositoryRouter::new(directory.path());
+        let initial = load_store(&router).unwrap();
+        let first = mutate_store(
+            &router,
+            initial.token,
+            DomainMutation::CreateProject {
+                name: "第一个项目".into(),
+                description: String::new(),
+            },
+        )
+        .unwrap();
+        let second = mutate_store(
+            &router,
+            first.token,
+            DomainMutation::CreateProject {
+                name: "第二个项目".into(),
+                description: String::new(),
+            },
+        )
+        .unwrap();
+        assert!(!router.can_restore_json_backup());
+
+        let error = mutate_store(
+            &router,
+            second.token,
+            DomainMutation::CreateProject {
+                name: String::new(),
+                description: String::new(),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "validation");
+        assert_eq!(error.message, "项目名称不能为空");
+        assert!(!error.can_restore_backup);
+    }
+
+    #[test]
+    fn corrupt_json_load_offers_restore_only_when_a_valid_backup_exists() {
+        let directory = tempfile::tempdir().unwrap();
+        let router = RepositoryRouter::new(directory.path());
+        let initial = load_store(&router).unwrap();
+        let first = mutate_store(
+            &router,
+            initial.token,
+            DomainMutation::CreateProject {
+                name: "第一个项目".into(),
+                description: String::new(),
+            },
+        )
+        .unwrap();
+        mutate_store(
+            &router,
+            first.token,
+            DomainMutation::CreateProject {
+                name: "第二个项目".into(),
+                description: String::new(),
+            },
+        )
+        .unwrap();
+        std::fs::write(
+            directory.path().join("lifeos/workspace-v1.json"),
+            b"corrupt current workspace",
+        )
+        .unwrap();
+
+        let error = load_store(&router).unwrap_err();
+        assert_eq!(error.code, "repository");
+        assert!(error.can_restore_backup);
+
+        let restored = router.restore_latest_backup(None).unwrap();
+        assert_eq!(restored.snapshot.projects.len(), 1);
+
+        std::fs::write(
+            directory.path().join("lifeos/workspace-v1.json"),
+            b"corrupt current workspace again",
+        )
+        .unwrap();
+        std::fs::write(
+            directory.path().join("lifeos/workspace-v1.json.backup.1"),
+            b"corrupt backup",
+        )
+        .unwrap();
+        let error = load_store(&router).unwrap_err();
+        assert_eq!(error.code, "repository");
+        assert!(!error.can_restore_backup);
+    }
+
+    #[test]
+    fn stale_tokenless_restore_cannot_overwrite_data_written_after_recovery() {
+        let directory = tempfile::tempdir().unwrap();
+        let router = RepositoryRouter::new(directory.path());
+        let initial = router.load().unwrap();
+        let first = router
+            .mutate(
+                initial.token,
+                DomainMutation::CreateProject {
+                    name: "备份中的项目".into(),
+                    description: String::new(),
+                },
+            )
+            .unwrap();
+        router
+            .mutate(
+                first.token,
+                DomainMutation::CreateProject {
+                    name: "损坏前的项目".into(),
+                    description: String::new(),
+                },
+            )
+            .unwrap();
+        let workspace_path = directory.path().join("lifeos/workspace-v1.json");
+        let corrupt_evidence = b"A observed corrupt current";
+        std::fs::write(&workspace_path, corrupt_evidence).unwrap();
+
+        let a_error = load_store(&router).unwrap_err();
+        assert!(a_error.can_restore_backup);
+        let recovered = router.restore_latest_backup(None).unwrap();
+        let preserved = std::fs::read_dir(directory.path().join("lifeos"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .find(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("workspace-v1.pre-restore.")
+            })
+            .unwrap();
+        assert_eq!(std::fs::read(preserved.path()).unwrap(), corrupt_evidence);
+
+        let written_by_b = router
+            .mutate(
+                recovered.token,
+                DomainMutation::CreateProject {
+                    name: "B 的新数据".into(),
+                    description: String::new(),
+                },
+            )
+            .unwrap();
+        let bytes_after_b = std::fs::read(&workspace_path).unwrap();
+        assert!(!router.can_restore_json_backup());
+
+        let stale_a = router.restore_latest_backup(None).unwrap_err();
+        assert_eq!(stale_a, StoreError::RestoreConfirmationRequired);
+        let command_error = CommandError::from(stale_a);
+        assert_eq!(command_error.code, "restoreConfirmationRequired");
+        assert!(command_error.requires_reload);
+        assert!(!command_error.can_restore_backup);
+        assert_eq!(std::fs::read(&workspace_path).unwrap(), bytes_after_b);
+
+        let loaded = router.load().unwrap();
+        assert_eq!(loaded.token, written_by_b.token);
+        assert!(loaded
+            .snapshot
+            .projects
+            .iter()
+            .any(|project| project.name == "B 的新数据"));
+    }
 }

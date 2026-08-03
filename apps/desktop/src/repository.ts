@@ -3,55 +3,287 @@ import type { ActionStatus, GoalStatus, NoteKind, WorkspaceSnapshot } from "./ty
 
 export type GoalDraft = { projectId: string; title: string; currentValue: number | null; targetValue: number | null; unit: string | null; deadline: string | null; sourceNoteIds: string[] };
 export type GoalUpdate = Omit<GoalDraft, "projectId"> & { goalId: string; status: GoalStatus };
+export type StoreToken = { workspaceRevision: number; generationSha256: string };
+export type StoreNotice = { kind: "committedPendingCleanup"; txid: string; message: string };
+export type WorkspaceResult = { snapshot: WorkspaceSnapshot; token: StoreToken; notices: StoreNotice[] };
+export type CommandError = {
+  code: string;
+  message: string;
+  retryable: boolean;
+  requiresReload: boolean;
+  canRestoreBackup: boolean;
+};
 
 export interface WorkspaceRepository {
-  load(): Promise<WorkspaceSnapshot>;
-  restoreLatestBackup(expectedRevision?: number): Promise<WorkspaceSnapshot>;
-  createProject(expectedRevision: number, name: string, description: string): Promise<WorkspaceSnapshot>;
-  createNote(expectedRevision: number, input: { projectId: string; parentId: string | null; kind: NoteKind; title: string }): Promise<WorkspaceSnapshot>;
-  updateNote(expectedRevision: number, input: { noteId: string; title: string; content: string }): Promise<WorkspaceSnapshot>;
-  createGoal(expectedRevision: number, input: GoalDraft): Promise<WorkspaceSnapshot>;
-  updateGoal(expectedRevision: number, input: GoalUpdate): Promise<WorkspaceSnapshot>;
-  createAction(expectedRevision: number, input: { projectId: string; goalId: string | null; title: string; sourceNoteIds: string[] }): Promise<WorkspaceSnapshot>;
-  setActionStatus(expectedRevision: number, actionId: string, status: ActionStatus): Promise<WorkspaceSnapshot>;
+  load(): Promise<WorkspaceResult>;
+  restoreLatestBackup(expectedToken?: StoreToken): Promise<WorkspaceResult>;
+  createProject(expectedToken: StoreToken, name: string, description: string): Promise<WorkspaceResult>;
+  createNote(expectedToken: StoreToken, input: { projectId: string; parentId: string | null; kind: NoteKind; title: string }): Promise<WorkspaceResult>;
+  updateNote(expectedToken: StoreToken, input: { noteId: string; title: string; content: string }): Promise<WorkspaceResult>;
+  createGoal(expectedToken: StoreToken, input: GoalDraft): Promise<WorkspaceResult>;
+  updateGoal(expectedToken: StoreToken, input: GoalUpdate): Promise<WorkspaceResult>;
+  createAction(expectedToken: StoreToken, input: { projectId: string; goalId: string | null; title: string; sourceNoteIds: string[] }): Promise<WorkspaceResult>;
+  setActionStatus(expectedToken: StoreToken, actionId: string, status: ActionStatus): Promise<WorkspaceResult>;
 }
 
 class TauriWorkspaceRepository implements WorkspaceRepository {
-  load = async () => normalize(await invoke<WorkspaceSnapshot>("load_workspace"));
-  restoreLatestBackup = async (expectedRevision?: number) => normalize(await invoke<WorkspaceSnapshot>("restore_latest_backup", { input: { expectedRevision: expectedRevision ?? null } }));
-  createProject = (expectedRevision: number, name: string, description: string) => invoke<WorkspaceSnapshot>("create_project", { input: { expectedRevision, name, description } });
-  createNote = (expectedRevision: number, input: { projectId: string; parentId: string | null; kind: NoteKind; title: string }) => invoke<WorkspaceSnapshot>("create_note", { input: { expectedRevision, ...input } });
-  updateNote = (expectedRevision: number, input: { noteId: string; title: string; content: string }) => invoke<WorkspaceSnapshot>("update_note", { input: { expectedRevision, ...input } });
-  createGoal = (expectedRevision: number, input: GoalDraft) => invoke<WorkspaceSnapshot>("create_goal", { input: { expectedRevision, type: "numeric", ...input } });
-  updateGoal = (expectedRevision: number, input: GoalUpdate) => invoke<WorkspaceSnapshot>("update_goal", { input: { expectedRevision, ...input } });
-  createAction = (expectedRevision: number, input: { projectId: string; goalId: string | null; title: string; sourceNoteIds: string[] }) => invoke<WorkspaceSnapshot>("create_action", { input: { expectedRevision, ...input } });
-  setActionStatus = (expectedRevision: number, actionId: string, status: ActionStatus) => invoke<WorkspaceSnapshot>("set_action_status", { input: { expectedRevision, actionId, status } });
+  load = async () => normalizeResult(await invoke<WorkspaceResult>("load_workspace"));
+  restoreLatestBackup = async (expectedToken?: StoreToken) => normalizeResult(await invoke<WorkspaceResult>("restore_latest_backup", { input: { expectedToken: expectedToken ?? null } }));
+  createProject = async (expectedToken: StoreToken, name: string, description: string) => normalizeResult(await invoke<WorkspaceResult>("create_project", { input: { expectedToken, name, description } }));
+  createNote = async (expectedToken: StoreToken, input: { projectId: string; parentId: string | null; kind: NoteKind; title: string }) => normalizeResult(await invoke<WorkspaceResult>("create_note", { input: { expectedToken, ...input } }));
+  updateNote = async (expectedToken: StoreToken, input: { noteId: string; title: string; content: string }) => normalizeResult(await invoke<WorkspaceResult>("update_note", { input: { expectedToken, ...input } }));
+  createGoal = async (expectedToken: StoreToken, input: GoalDraft) => normalizeResult(await invoke<WorkspaceResult>("create_goal", { input: { expectedToken, type: "numeric", ...input } }));
+  updateGoal = async (expectedToken: StoreToken, input: GoalUpdate) => normalizeResult(await invoke<WorkspaceResult>("update_goal", { input: { expectedToken, ...input } }));
+  createAction = async (expectedToken: StoreToken, input: { projectId: string; goalId: string | null; title: string; sourceNoteIds: string[] }) => normalizeResult(await invoke<WorkspaceResult>("create_action", { input: { expectedToken, ...input } }));
+  setActionStatus = async (expectedToken: StoreToken, actionId: string, status: ActionStatus) => normalizeResult(await invoke<WorkspaceResult>("set_action_status", { input: { expectedToken, actionId, status } }));
 }
 
 const STORAGE_KEY = "lifeos-formal-workspace-v1";
 const BACKUP_KEY = `${STORAGE_KEY}-backup`;
+const LOCK_KEY = `${STORAGE_KEY}-write`;
 const now = () => new Date().toISOString();
 const id = (prefix: string) => `${prefix}_${crypto.randomUUID().replaceAll("-", "")}`;
 const emptyWorkspace = (): WorkspaceSnapshot => ({ schemaVersion: 1, id: id("ws"), name: "我的 LifeOS", revision: 0, projects: [], notes: [], goals: [], actions: [], createdAt: now(), updatedAt: now() });
 
-class BrowserDevelopmentRepository implements WorkspaceRepository {
-  async load() { const value = localStorage.getItem(STORAGE_KEY); return value ? normalize(JSON.parse(value) as WorkspaceSnapshot) : emptyWorkspace(); }
-  async restoreLatestBackup(expectedRevision?: number) { const value = localStorage.getItem(BACKUP_KEY); if (!value) throw new Error("没有可恢复的工作区备份"); const snapshot = normalize(JSON.parse(value) as WorkspaceSnapshot); let currentRevision = 0; try { currentRevision = (await this.load()).revision; } catch { /* Recovery must remain available when the current file is corrupt. */ } if (expectedRevision != null && currentRevision !== expectedRevision) throw new Error(`工作区已被其他窗口更新，请重新加载后再试（期望 revision ${expectedRevision}，当前 revision ${currentRevision}）`); return this.saveDirect({ ...snapshot, revision: Math.max(snapshot.revision, currentRevision) + 1, updatedAt: now() }); }
-  private async mutate(expectedRevision: number, operation: (snapshot: WorkspaceSnapshot) => WorkspaceSnapshot) { const ws = await this.load(); if (ws.revision !== expectedRevision) throw new Error(`工作区已被其他窗口更新，请重新加载后再试（期望 revision ${expectedRevision}，当前 revision ${ws.revision}）`); localStorage.setItem(BACKUP_KEY, JSON.stringify(ws)); return this.saveDirect({ ...operation(ws), revision: ws.revision + 1, updatedAt: now() }); }
-  private async saveDirect(snapshot: WorkspaceSnapshot) { localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot)); return snapshot; }
-  async createProject(expectedRevision: number, name: string, description: string) { return this.mutate(expectedRevision, (ws) => { const stamp = now(); return { ...ws, projects: [...ws.projects, { id: id("prj"), workspaceId: ws.id, name: required(name, "项目名称"), description: description.trim(), status: "active", createdAt: stamp, updatedAt: stamp }] }; }); }
-  async createNote(expectedRevision: number, input: { projectId: string; parentId: string | null; kind: NoteKind; title: string }) { return this.mutate(expectedRevision, (ws) => { const stamp = now(); if (!ws.projects.some((item) => item.id === input.projectId)) throw new Error("项目不存在"); if (input.parentId && !ws.notes.some((item) => item.id === input.parentId && item.projectId === input.projectId && item.kind === "folder")) throw new Error("父级必须是同一项目中的文件夹"); return { ...ws, notes: [...ws.notes, { id: id("note"), ...input, title: required(input.title, "笔记标题"), content: "", sortOrder: ws.notes.filter((item) => item.projectId === input.projectId && item.parentId === input.parentId).length, createdAt: stamp, updatedAt: stamp }] }; }); }
-  async updateNote(expectedRevision: number, input: { noteId: string; title: string; content: string }) { return this.mutate(expectedRevision, (ws) => { if (!ws.notes.some((item) => item.id === input.noteId)) throw new Error("笔记不存在"); return { ...ws, notes: ws.notes.map((item) => item.id === input.noteId ? { ...item, title: required(input.title, "笔记标题"), content: item.kind === "folder" ? "" : input.content, updatedAt: now() } : item) }; }); }
-  async createGoal(expectedRevision: number, input: GoalDraft) { return this.mutate(expectedRevision, (ws) => { validateSources(ws, input.projectId, input.sourceNoteIds); validateNumericGoal(input.currentValue, input.targetValue); validateDate(input.deadline); const stamp = now(); return { ...ws, goals: [...ws.goals, { id: id("goal"), ...input, type: "numeric", title: required(input.title, "目标名称"), status: "active", createdAt: stamp, updatedAt: stamp }] }; }); }
-  async updateGoal(expectedRevision: number, input: GoalUpdate) { return this.mutate(expectedRevision, (ws) => { const old = ws.goals.find((item) => item.id === input.goalId); if (!old) throw new Error("目标不存在"); if (old.type !== "numeric") throw new Error("阶段目标当前仅支持只读，不能编辑"); validateSources(ws, old.projectId, input.sourceNoteIds); validateNumericGoal(input.currentValue, input.targetValue); validateDate(input.deadline); const { goalId, ...changes } = input; return { ...ws, goals: ws.goals.map((item) => item.id === goalId ? { ...item, ...changes, title: required(changes.title, "目标名称"), updatedAt: now() } : item) }; }); }
-  async createAction(expectedRevision: number, input: { projectId: string; goalId: string | null; title: string; sourceNoteIds: string[] }) { return this.mutate(expectedRevision, (ws) => { validateSources(ws, input.projectId, input.sourceNoteIds); if (input.goalId && !ws.goals.some((item) => item.id === input.goalId && item.projectId === input.projectId)) throw new Error("目标不属于当前项目"); const stamp = now(); return { ...ws, actions: [...ws.actions, { id: id("act"), ...input, title: required(input.title, "行动名称"), status: "planned", priority: "normal", plannedDate: null, completedAt: null, createdAt: stamp, updatedAt: stamp }] }; }); }
-  async setActionStatus(expectedRevision: number, actionId: string, status: ActionStatus) { return this.mutate(expectedRevision, (ws) => { if (!ws.actions.some((item) => item.id === actionId)) throw new Error("行动不存在"); return { ...ws, actions: ws.actions.map((item) => item.id === actionId ? { ...item, status, completedAt: status === "completed" ? now() : null, updatedAt: now() } : item) }; }); }
+/** Front-end development adapter only. Formal desktop runs always use Tauri. */
+export class BrowserDevelopmentRepository implements WorkspaceRepository {
+  constructor(private readonly storage: Storage, private readonly locks: BrowserLockManager | null = browserLockManager()) {}
+
+  async load(): Promise<WorkspaceResult> {
+    try {
+      let raw = this.storage.getItem(STORAGE_KEY);
+      if (raw == null) {
+        return await this.withWriteLock(async () => {
+          const current = this.storage.getItem(STORAGE_KEY);
+          if (current != null) return this.resultFromRaw(current);
+          return this.saveDirect(emptyWorkspace());
+        });
+      }
+      return await this.resultFromRaw(raw);
+    } catch (reason) {
+      throw browserError("storageUnavailable", `无法读取浏览器开发工作区：${messageOf(reason)}`, false, false, this.hasBackup());
+    }
+  }
+
+  async restoreLatestBackup(expectedToken?: StoreToken): Promise<WorkspaceResult> {
+    return this.withWriteLock(async () => {
+      const backupRaw = this.storage.getItem(BACKUP_KEY);
+      if (!backupRaw) throw browserError("validation", "没有可恢复的工作区备份", false, false, false);
+      let snapshot: WorkspaceSnapshot;
+      try { snapshot = parseValidatedSnapshot(backupRaw); }
+      catch (reason) { throw browserError("storageUnavailable", `浏览器开发备份损坏：${messageOf(reason)}`); }
+
+      const currentRaw = this.storage.getItem(STORAGE_KEY);
+      let currentSnapshot: WorkspaceSnapshot | null = null;
+      if (currentRaw != null) {
+        try { currentSnapshot = parseValidatedSnapshot(currentRaw); }
+        catch { currentSnapshot = null; }
+      }
+      if (expectedToken) {
+        if (!currentSnapshot || currentRaw == null) throw browserError("storageUnavailable", "当前工作区无法校验，不能使用已有令牌恢复", false, false, true);
+        requireToken(expectedToken, { workspaceRevision: currentSnapshot.revision, generationSha256: await sha256(currentRaw) }, true);
+      } else if (currentSnapshot) {
+        throw browserError("validation", "当前工作区仍然有效，恢复备份必须提供最新令牌", false, false, true);
+      } else if (currentRaw == null) {
+        throw browserError("storageUnavailable", "当前工作区不存在，不能执行无令牌恢复", false, false, true);
+      }
+
+      const restored = { ...snapshot, revision: Math.max(snapshot.revision, currentSnapshot?.revision ?? snapshot.revision) + 1, updatedAt: now() };
+      return this.saveDirect(restored);
+    });
+  }
+
+  private async mutate(expectedToken: StoreToken, operation: (snapshot: WorkspaceSnapshot) => WorkspaceSnapshot) {
+    return this.withWriteLock(async () => {
+      const current = await this.loadCurrentUnlocked();
+      requireToken(expectedToken, current.token, this.hasBackup());
+      const prepared = await this.prepareResult({ ...operation(current.snapshot), revision: current.snapshot.revision + 1, updatedAt: now() });
+      this.storage.setItem(BACKUP_KEY, JSON.stringify(current.snapshot));
+      this.storage.setItem(STORAGE_KEY, prepared.raw);
+      return prepared.result;
+    });
+  }
+
+  private async saveDirect(snapshot: WorkspaceSnapshot) {
+    const prepared = await this.prepareResult(snapshot);
+    this.storage.setItem(STORAGE_KEY, prepared.raw);
+    return prepared.result;
+  }
+
+  private async prepareResult(snapshot: WorkspaceSnapshot) {
+    const normalized = normalize(snapshot);
+    validateSnapshot(normalized);
+    const raw = JSON.stringify(normalized);
+    const result: WorkspaceResult = { snapshot: normalized, token: { workspaceRevision: normalized.revision, generationSha256: await sha256(raw) }, notices: [] };
+    return { raw, result };
+  }
+
+  private async resultFromRaw(raw: string): Promise<WorkspaceResult> {
+    const snapshot = parseValidatedSnapshot(raw);
+    return { snapshot, token: { workspaceRevision: snapshot.revision, generationSha256: await sha256(raw) }, notices: [] };
+  }
+
+  private async loadCurrentUnlocked() {
+    const raw = this.storage.getItem(STORAGE_KEY);
+    if (raw == null) throw browserError("generationConflict", "工作区文件已被外部删除，请重新加载", true, true, this.hasBackup());
+    return this.resultFromRaw(raw);
+  }
+
+  private hasBackup() {
+    try {
+      const raw = this.storage.getItem(BACKUP_KEY);
+      if (raw == null) return false;
+      parseValidatedSnapshot(raw);
+      return true;
+    }
+    catch { return false; }
+  }
+
+  private withWriteLock<T>(operation: () => Promise<T>): Promise<T> {
+    if (!this.locks) return Promise.reject(browserError("storageLocked", "浏览器不支持 Web Locks，开发仓库已禁止写入", false, false, this.hasBackup()));
+    return this.locks.request(LOCK_KEY, operation);
+  }
+
+  createProject(expectedToken: StoreToken, name: string, description: string) { return this.mutate(expectedToken, (ws) => { const stamp = now(); return { ...ws, projects: [...ws.projects, { id: id("prj"), workspaceId: ws.id, name: required(name, "项目名称"), description: description.trim(), status: "active", createdAt: stamp, updatedAt: stamp }] }; }); }
+  createNote(expectedToken: StoreToken, input: { projectId: string; parentId: string | null; kind: NoteKind; title: string }) { return this.mutate(expectedToken, (ws) => { const stamp = now(); if (!ws.projects.some((item) => item.id === input.projectId)) throw browserError("validation", "项目不存在"); if (input.parentId && !ws.notes.some((item) => item.id === input.parentId && item.projectId === input.projectId && item.kind === "folder")) throw browserError("validation", "父级必须是同一项目中的文件夹"); return { ...ws, notes: [...ws.notes, { id: id("note"), ...input, title: required(input.title, "笔记标题"), content: "", sortOrder: ws.notes.filter((item) => item.projectId === input.projectId && item.parentId === input.parentId).length, createdAt: stamp, updatedAt: stamp }] }; }); }
+  updateNote(expectedToken: StoreToken, input: { noteId: string; title: string; content: string }) { return this.mutate(expectedToken, (ws) => { if (!ws.notes.some((item) => item.id === input.noteId)) throw browserError("validation", "笔记不存在"); return { ...ws, notes: ws.notes.map((item) => item.id === input.noteId ? { ...item, title: required(input.title, "笔记标题"), content: item.kind === "folder" ? "" : input.content, updatedAt: now() } : item) }; }); }
+  createGoal(expectedToken: StoreToken, input: GoalDraft) { return this.mutate(expectedToken, (ws) => { validateSources(ws, input.projectId, input.sourceNoteIds); validateNumericGoal(input.currentValue, input.targetValue); validateDate(input.deadline); const stamp = now(); return { ...ws, goals: [...ws.goals, { id: id("goal"), ...input, type: "numeric", title: required(input.title, "目标名称"), status: "active", createdAt: stamp, updatedAt: stamp }] }; }); }
+  updateGoal(expectedToken: StoreToken, input: GoalUpdate) { return this.mutate(expectedToken, (ws) => { const old = ws.goals.find((item) => item.id === input.goalId); if (!old) throw browserError("validation", "目标不存在"); if (old.type !== "numeric") throw browserError("validation", "阶段目标当前仅支持只读，不能编辑"); validateSources(ws, old.projectId, input.sourceNoteIds); validateNumericGoal(input.currentValue, input.targetValue); validateDate(input.deadline); const { goalId, ...changes } = input; return { ...ws, goals: ws.goals.map((item) => item.id === goalId ? { ...item, ...changes, title: required(changes.title, "目标名称"), updatedAt: now() } : item) }; }); }
+  createAction(expectedToken: StoreToken, input: { projectId: string; goalId: string | null; title: string; sourceNoteIds: string[] }) { return this.mutate(expectedToken, (ws) => { validateSources(ws, input.projectId, input.sourceNoteIds); if (input.goalId && !ws.goals.some((item) => item.id === input.goalId && item.projectId === input.projectId)) throw browserError("validation", "目标不属于当前项目"); const stamp = now(); return { ...ws, actions: [...ws.actions, { id: id("act"), ...input, title: required(input.title, "行动名称"), status: "planned", priority: "normal", plannedDate: null, completedAt: null, createdAt: stamp, updatedAt: stamp }] }; }); }
+  setActionStatus(expectedToken: StoreToken, actionId: string, status: ActionStatus) { return this.mutate(expectedToken, (ws) => { if (!ws.actions.some((item) => item.id === actionId)) throw browserError("validation", "行动不存在"); return { ...ws, actions: ws.actions.map((item) => item.id === actionId ? { ...item, status, completedAt: status === "completed" ? now() : null, updatedAt: now() } : item) }; }); }
 }
 
+export function commandErrorOf(reason: unknown): CommandError {
+  if (isCommandError(reason)) return reason;
+  if (reason instanceof Error && isCommandError(reason.cause)) return reason.cause;
+  return { code: "unknown", message: messageOf(reason), retryable: false, requiresReload: false, canRestoreBackup: false };
+}
+
+export function mergeStoreNotices(current: StoreNotice[], incoming: StoreNotice[]) {
+  const merged = new Map(current.map((notice) => [`${notice.kind}:${notice.txid}`, notice]));
+  incoming.forEach((notice) => merged.set(`${notice.kind}:${notice.txid}`, notice));
+  return [...merged.values()];
+}
+
+export interface BrowserLockManager {
+  request<T>(name: string, operation: () => Promise<T>): Promise<T>;
+}
+
+function normalizeResult(result: WorkspaceResult): WorkspaceResult { return { ...result, snapshot: normalize(result.snapshot), notices: result.notices ?? [] }; }
 function normalize(snapshot: WorkspaceSnapshot): WorkspaceSnapshot { return { ...snapshot, goals: snapshot.goals.map((goal) => ({ ...goal, sourceNoteIds: goal.sourceNoteIds ?? [] })), actions: snapshot.actions.map((action) => ({ ...action, sourceNoteIds: action.sourceNoteIds ?? [] })) }; }
-function validateSources(ws: WorkspaceSnapshot, projectId: string, sourceNoteIds: string[]) { if (new Set(sourceNoteIds).size !== sourceNoteIds.length || sourceNoteIds.some((noteId) => !ws.notes.some((note) => note.id === noteId && note.projectId === projectId && note.kind === "document"))) throw new Error("来源必须是当前项目中的文档"); }
-function validateNumericGoal(currentValue: number | null, targetValue: number | null) { if (targetValue == null || !Number.isFinite(targetValue) || targetValue <= (currentValue ?? 0)) throw new Error("目标值必须大于当前值"); }
-function validateDate(value: string | null) { if (value && !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new Error("截止日期必须是 YYYY-MM-DD"); }
-function required(value: string, label: string) { const result = value.trim(); if (!result) throw new Error(`${label}不能为空`); return result; }
+export function parseValidatedSnapshot(raw: string): WorkspaceSnapshot {
+  const parsed = JSON.parse(raw) as WorkspaceSnapshot;
+  const snapshot = normalize(parsed);
+  validateSnapshot(snapshot);
+  return snapshot;
+}
+
+function validateSnapshot(snapshot: WorkspaceSnapshot) {
+  if (!snapshot || typeof snapshot !== "object") throw new Error("工作区根结构无效");
+  requireString(snapshot.name, "工作区名称");
+  if (snapshot.schemaVersion !== 1) throw new Error("工作区版本无效");
+  if (!Number.isSafeInteger(snapshot.revision) || snapshot.revision < 0) throw new Error("工作区 revision 无效");
+  requireTimestamp(snapshot.createdAt, "工作区创建时间"); requireTimestamp(snapshot.updatedAt, "工作区更新时间");
+  if (!Array.isArray(snapshot.projects) || !Array.isArray(snapshot.notes) || !Array.isArray(snapshot.goals) || !Array.isArray(snapshot.actions)) throw new Error("工作区集合结构无效");
+
+  const ids = new Set<string>(); requireUniqueId(snapshot.id, ids);
+  const projects = new Map(snapshot.projects.map((project) => {
+    requireUniqueId(project.id, ids); requireString(project.name, "项目名称"); requireString(project.description, "项目说明", true);
+    if (project.workspaceId !== snapshot.id) throw new Error("项目不属于当前工作区");
+    requireEnum(project.status, ["active", "paused", "completed", "archived"], "项目状态");
+    requireTimestamp(project.createdAt, "项目创建时间"); requireTimestamp(project.updatedAt, "项目更新时间");
+    return [project.id, project] as const;
+  }));
+  const notes = new Map(snapshot.notes.map((note) => {
+    requireUniqueId(note.id, ids); if (!projects.has(note.projectId)) throw new Error("笔记项目不存在");
+    requireEnum(note.kind, ["folder", "document"], "笔记类型"); requireString(note.title, "笔记标题"); requireString(note.content, "笔记正文", true);
+    if (note.kind === "folder" && note.content.trim() !== "") throw new Error("文件夹正文必须为空");
+    if (!Number.isSafeInteger(note.sortOrder) || note.sortOrder < 0) throw new Error("笔记排序无效");
+    requireTimestamp(note.createdAt, "笔记创建时间"); requireTimestamp(note.updatedAt, "笔记更新时间");
+    return [note.id, note] as const;
+  }));
+  for (const note of notes.values()) {
+    if (!note.parentId) continue;
+    const parent = notes.get(note.parentId);
+    if (!parent || parent.kind !== "folder" || parent.projectId !== note.projectId) throw new Error("笔记父级无效");
+    const visited = new Set([note.id]); let current = parent; let depth = 2;
+    while (current.parentId) {
+      if (visited.has(current.id) || depth > 8) throw new Error("笔记层级存在环或超过 8 层");
+      visited.add(current.id); const next = notes.get(current.parentId);
+      if (!next || next.kind !== "folder" || next.projectId !== note.projectId) throw new Error("笔记祖先无效");
+      current = next; depth += 1;
+    }
+    if (depth > 8) throw new Error("笔记层级超过 8 层");
+  }
+  const goals = new Map(snapshot.goals.map((goal) => {
+    requireUniqueId(goal.id, ids); if (!projects.has(goal.projectId)) throw new Error("目标项目不存在");
+    requireString(goal.title, "目标名称"); requireEnum(goal.type, ["numeric", "staged"], "目标类型"); requireEnum(goal.status, ["active", "paused", "completed", "abandoned"], "目标状态");
+    if (goal.currentValue != null && !Number.isFinite(goal.currentValue)) throw new Error("目标当前值无效");
+    if (goal.type === "numeric") {
+      if (!Number.isFinite(goal.targetValue) || (goal.targetValue as number) <= (goal.currentValue ?? 0)) throw new Error("数值目标区间无效");
+    }
+    if (goal.unit != null) requireString(goal.unit, "目标单位"); if (goal.deadline != null) validateDate(goal.deadline);
+    validateSourceNotes(goal.sourceNoteIds, goal.projectId, notes); requireTimestamp(goal.createdAt, "目标创建时间"); requireTimestamp(goal.updatedAt, "目标更新时间");
+    return [goal.id, goal] as const;
+  }));
+  for (const action of snapshot.actions) {
+    requireUniqueId(action.id, ids); if (!projects.has(action.projectId)) throw new Error("行动项目不存在");
+    if (action.goalId) { const goal = goals.get(action.goalId); if (!goal || goal.projectId !== action.projectId) throw new Error("行动目标无效"); }
+    requireString(action.title, "行动名称"); requireEnum(action.status, ["inbox", "planned", "in_progress", "completed", "cancelled"], "行动状态"); requireEnum(action.priority, ["low", "normal", "high"], "行动优先级");
+    if (action.plannedDate != null) validateDate(action.plannedDate); if (action.completedAt != null) requireTimestamp(action.completedAt, "行动完成时间");
+    if (action.status === "completed" && action.completedAt == null) throw new Error("已完成行动缺少完成时间");
+    if (action.status !== "completed" && action.completedAt != null) throw new Error("未完成行动不能带完成时间");
+    validateSourceNotes(action.sourceNoteIds, action.projectId, notes); requireTimestamp(action.createdAt, "行动创建时间"); requireTimestamp(action.updatedAt, "行动更新时间");
+  }
+}
+
+function validateSourceNotes(sourceIds: string[], projectId: string, notes: Map<string, WorkspaceSnapshot["notes"][number]>) {
+  if (!Array.isArray(sourceIds) || new Set(sourceIds).size !== sourceIds.length) throw new Error("来源笔记列表无效");
+  if (sourceIds.some((id) => { const note = notes.get(id); return !note || note.kind !== "document" || note.projectId !== projectId; })) throw new Error("来源笔记无效");
+}
+function requireUniqueId(value: string, ids: Set<string>) { requireString(value, "稳定 ID"); if (ids.has(value)) throw new Error("稳定 ID 重复"); ids.add(value); }
+function requireString(value: unknown, label: string, allowEmpty = false): asserts value is string { if (typeof value !== "string" || (!allowEmpty && !value.trim())) throw new Error(`${label}无效`); }
+function requireTimestamp(value: unknown, label: string) {
+  requireString(value, label);
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|([+-])(\d{2}):(\d{2}))$/.exec(value);
+  if (!match) throw new Error(`${label}必须是 RFC 3339 时间`);
+  const year = Number(match[1]); const month = Number(match[2]); const day = Number(match[3]); const hour = Number(match[4]); const minute = Number(match[5]); const second = Number(match[6]);
+  const offsetHour = match[8] == null ? 0 : Number(match[8]); const offsetMinute = match[9] == null ? 0 : Number(match[9]);
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0); const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  if (month < 1 || month > 12 || day < 1 || day > days[month - 1] || hour > 23 || minute > 59 || second > 59 || offsetHour > 23 || offsetMinute > 59) throw new Error(`${label}必须是有效的 RFC 3339 时间`);
+}
+function requireEnum<T extends string>(value: unknown, allowed: readonly T[], label: string): asserts value is T { if (typeof value !== "string" || !allowed.includes(value as T)) throw new Error(`${label}无效`); }
+function browserLockManager(): BrowserLockManager | null {
+  if (typeof navigator === "undefined" || !navigator.locks) return null;
+  return { request: (name, operation) => navigator.locks.request(name, operation) as unknown as ReturnType<typeof operation> };
+}
+function requireToken(expected: StoreToken, actual: StoreToken, canRestoreBackup = false) {
+  if (expected.workspaceRevision !== actual.workspaceRevision) throw browserError("revisionConflict", `工作区 revision 冲突：期望 ${expected.workspaceRevision}，当前 ${actual.workspaceRevision}`, true, true, canRestoreBackup);
+  if (expected.generationSha256 !== actual.generationSha256) throw browserError("generationConflict", "工作区文件已在其他窗口发生变化", true, true, canRestoreBackup);
+}
+async function sha256(value: string) {
+  if (!globalThis.crypto?.subtle) throw browserError("storageUnavailable", "当前浏览器不支持 SHA-256，无法安全启用开发仓库");
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+function browserError(code: string, message: string, retryable = false, requiresReload = false, canRestoreBackup = false): CommandError { return { code, message, retryable, requiresReload, canRestoreBackup }; }
+function isCommandError(value: unknown): value is CommandError { if (!value || typeof value !== "object") return false; const item = value as Partial<CommandError>; return typeof item.code === "string" && typeof item.message === "string" && typeof item.retryable === "boolean" && typeof item.requiresReload === "boolean" && typeof item.canRestoreBackup === "boolean"; }
+function validateSources(ws: WorkspaceSnapshot, projectId: string, sourceNoteIds: string[]) { if (new Set(sourceNoteIds).size !== sourceNoteIds.length || sourceNoteIds.some((noteId) => !ws.notes.some((note) => note.id === noteId && note.projectId === projectId && note.kind === "document"))) throw browserError("validation", "来源必须是当前项目中的文档"); }
+function validateNumericGoal(currentValue: number | null, targetValue: number | null) { if ((currentValue != null && !Number.isFinite(currentValue)) || targetValue == null || !Number.isFinite(targetValue) || targetValue <= (currentValue ?? 0)) throw browserError("validation", "目标值必须大于当前值"); }
+function validateDate(value: string | null) {
+  if (!value) return;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) throw browserError("validation", "截止日期必须是有效的 YYYY-MM-DD 日期");
+  const year = Number(match[1]); const month = Number(match[2]); const day = Number(match[3]);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  if (parsed.getUTCFullYear() !== year || parsed.getUTCMonth() !== month - 1 || parsed.getUTCDate() !== day) throw browserError("validation", "截止日期必须是有效的 YYYY-MM-DD 日期");
+}
+function required(value: string, label: string) { const result = value.trim(); if (!result) throw browserError("validation", `${label}不能为空`); return result; }
+function messageOf(reason: unknown) { return reason instanceof Error ? reason.message : typeof reason === "string" ? reason : "发生未知错误"; }
+
 declare global { interface Window { __TAURI_INTERNALS__?: unknown } }
-export const repository: WorkspaceRepository = window.__TAURI_INTERNALS__ ? new TauriWorkspaceRepository() : new BrowserDevelopmentRepository();
+export const repository: WorkspaceRepository = typeof window === "undefined"
+  ? undefined as unknown as WorkspaceRepository
+  : window.__TAURI_INTERNALS__
+    ? new TauriWorkspaceRepository()
+    : new BrowserDevelopmentRepository(window.localStorage);

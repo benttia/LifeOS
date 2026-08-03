@@ -21,7 +21,9 @@ pub struct VersionedWorkspace {
 pub enum VersionedRepositoryError {
     RevisionConflict { expected: u64, actual: u64 },
     GenerationConflict { expected: String, actual: String },
-    Repository(String),
+    RestoreConfirmationRequired,
+    Operation(String),
+    Validation(String),
 }
 
 pub struct WorkspaceRepository {
@@ -61,9 +63,9 @@ impl WorkspaceRepository {
     pub fn load_versioned(&self) -> Result<VersionedWorkspace, VersionedRepositoryError> {
         let _lock = self
             .acquire_lock()
-            .map_err(VersionedRepositoryError::Repository)?;
+            .map_err(VersionedRepositoryError::Operation)?;
         self.read_current_versioned_unlocked()
-            .map_err(VersionedRepositoryError::Repository)
+            .map_err(VersionedRepositoryError::Operation)
     }
 
     pub fn mutate_versioned<F>(
@@ -77,21 +79,21 @@ impl WorkspaceRepository {
     {
         let _lock = self
             .acquire_lock()
-            .map_err(VersionedRepositoryError::Repository)?;
+            .map_err(VersionedRepositoryError::Operation)?;
         let mut current = self
             .read_current_versioned_unlocked()
-            .map_err(VersionedRepositoryError::Repository)?;
+            .map_err(VersionedRepositoryError::Operation)?;
         validate_versioned_expectation(&current, expected_revision, expected_generation)?;
-        operation(&mut current.snapshot).map_err(VersionedRepositoryError::Repository)?;
+        operation(&mut current.snapshot).map_err(VersionedRepositoryError::Validation)?;
         touch(&mut current.snapshot);
         current
             .snapshot
             .validate()
-            .map_err(VersionedRepositoryError::Repository)?;
+            .map_err(VersionedRepositoryError::Validation)?;
         self.save(&current.snapshot)
-            .map_err(VersionedRepositoryError::Repository)?;
+            .map_err(VersionedRepositoryError::Operation)?;
         self.read_current_versioned_unlocked()
-            .map_err(VersionedRepositoryError::Repository)
+            .map_err(VersionedRepositoryError::Operation)
     }
 
     pub fn restore_latest_backup_versioned(
@@ -100,13 +102,21 @@ impl WorkspaceRepository {
     ) -> Result<VersionedWorkspace, VersionedRepositoryError> {
         let _lock = self
             .acquire_lock()
-            .map_err(VersionedRepositoryError::Repository)?;
-        let current = self
-            .read_current_versioned_unlocked()
-            .map_err(VersionedRepositoryError::Repository)?;
-        if let Some((revision, generation)) = expected {
-            validate_versioned_expectation(&current, revision, generation)?;
-        }
+            .map_err(VersionedRepositoryError::Operation)?;
+        let current = self.read_current_versioned_unlocked();
+        let current_revision = match (&current, expected) {
+            (Ok(current), Some((revision, generation))) => {
+                validate_versioned_expectation(current, revision, generation)?;
+                current.snapshot.revision
+            }
+            (Ok(_), None) => {
+                return Err(VersionedRepositoryError::RestoreConfirmationRequired);
+            }
+            (Err(error), Some(_)) => {
+                return Err(VersionedRepositoryError::Operation(error.clone()));
+            }
+            (Err(_), None) => self.read_revision_without_validation().unwrap_or(0),
+        };
         let mut errors = Vec::new();
         for slot in 1..=BACKUP_COUNT {
             let backup = self.backup_path(slot);
@@ -115,27 +125,59 @@ impl WorkspaceRepository {
             }
             match self.read_snapshot(&backup) {
                 Ok(mut snapshot) => {
-                    snapshot.revision = current.snapshot.revision.max(snapshot.revision) + 1;
+                    snapshot.revision = current_revision.max(snapshot.revision) + 1;
                     snapshot.updated_at = chrono::Utc::now().to_rfc3339();
                     snapshot
                         .validate()
-                        .map_err(VersionedRepositoryError::Repository)?;
+                        .map_err(VersionedRepositoryError::Validation)?;
                     self.preserve_current_before_restore()
-                        .map_err(VersionedRepositoryError::Repository)?;
+                        .map_err(VersionedRepositoryError::Operation)?;
                     self.write_atomic(&snapshot)
-                        .map_err(VersionedRepositoryError::Repository)?;
+                        .map_err(VersionedRepositoryError::Operation)?;
                     return self
                         .read_current_versioned_unlocked()
-                        .map_err(VersionedRepositoryError::Repository);
+                        .map_err(VersionedRepositoryError::Operation);
                 }
                 Err(error) => errors.push(format!("{}：{error}", backup.display())),
             }
         }
-        Err(VersionedRepositoryError::Repository(if errors.is_empty() {
+        Err(VersionedRepositoryError::Operation(if errors.is_empty() {
             "没有可恢复的工作区备份".into()
         } else {
             format!("没有有效的工作区备份：{}", errors.join("；"))
         }))
+    }
+
+    /// Best-effort recovery capability probe. It coordinates with repository
+    /// writers but never rotates, creates, replaces, or deletes workspace data.
+    pub(crate) fn has_valid_backup(&self) -> bool {
+        if self.path.parent().is_none_or(|parent| !parent.exists()) {
+            return false;
+        }
+        let Ok(_lock) = self.acquire_lock() else {
+            return false;
+        };
+        self.has_valid_backup_unlocked()
+    }
+
+    /// Token-less restore is a narrow break-glass path. The current document
+    /// and backup capability are checked while holding the same repository
+    /// lock used by restore, so a recovered/current writer closes this path.
+    pub(crate) fn can_restore_unreadable_current(&self) -> bool {
+        if self.path.parent().is_none_or(|parent| !parent.exists()) {
+            return false;
+        }
+        let Ok(_lock) = self.acquire_lock() else {
+            return false;
+        };
+        self.read_current_versioned_unlocked().is_err() && self.has_valid_backup_unlocked()
+    }
+
+    fn has_valid_backup_unlocked(&self) -> bool {
+        (1..=BACKUP_COUNT).any(|slot| {
+            let backup = self.backup_path(slot);
+            backup.exists() && self.read_snapshot(&backup).is_ok()
+        })
     }
 
     pub fn mutate<F>(
@@ -496,6 +538,43 @@ mod tests {
         ));
         assert!(!operation_called.get());
         assert_eq!(repository.load().unwrap().revision, saved.snapshot.revision);
+    }
+
+    #[test]
+    fn versioned_mutation_classifies_domain_errors_as_validation() {
+        let directory = tempfile::tempdir().unwrap();
+        let repository = WorkspaceRepository::new(directory.path());
+        let initial = repository.load_versioned().unwrap();
+        let error = repository
+            .mutate_versioned(
+                initial.snapshot.revision,
+                &initial.generation_sha256,
+                |workspace| {
+                    workspace.create_project(String::new(), String::new())?;
+                    Ok(())
+                },
+            )
+            .unwrap_err();
+
+        assert_eq!(
+            error,
+            VersionedRepositoryError::Validation("项目名称不能为空".into())
+        );
+    }
+
+    #[test]
+    fn valid_backup_probe_is_read_only_and_ignores_corrupt_backups() {
+        let directory = tempfile::tempdir().unwrap();
+        let repository = WorkspaceRepository::new(directory.path());
+        repository.mutate(0, |_| Ok(())).unwrap();
+        assert!(!repository.has_valid_backup());
+        repository.mutate(1, |_| Ok(())).unwrap();
+        assert!(repository.has_valid_backup());
+
+        let current_before = fs::read(&repository.path).unwrap();
+        fs::write(repository.backup_path(1), b"invalid json").unwrap();
+        assert!(!repository.has_valid_backup());
+        assert_eq!(fs::read(&repository.path).unwrap(), current_before);
     }
 
     #[test]
