@@ -1,6 +1,7 @@
 mod commands;
 mod domain;
 mod repository;
+pub mod vault;
 
 use std::sync::Mutex;
 
