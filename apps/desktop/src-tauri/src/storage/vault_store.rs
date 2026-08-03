@@ -115,6 +115,8 @@ impl VaultWorkspaceStore {
                 Ok(())
             }
             state @ (StorageConnection::MigrationLocked { .. }
+            | StorageConnection::ContinueInProgress { .. }
+            | StorageConnection::RollbackInProgress { .. }
             | StorageConnection::VaultReady { .. }) => {
                 Err(StoreError::WriteLocked(Box::new(state.clone())))
             }
@@ -659,27 +661,32 @@ mod tests {
                 },
             )
             .unwrap();
+        let claimed = connection.claim_migration_continue(1, "tx_1").unwrap();
         connection
             .compare_and_swap(
-                1,
+                claimed.generation,
                 StorageConnection::VaultReady {
                     txid: "tx_1".into(),
                     vault_path: vault_path.clone(),
                     workspace_id: workspace_id.into(),
                     source_sha256: "source".into(),
                     connection_sha256: "connection".into(),
+                    managed_generation_sha256: "managed".into(),
+                    normalized_snapshot_sha256: "snapshot".into(),
                 },
             )
             .unwrap();
         connection
             .complete_vault_activation(
-                2,
+                3,
                 "tx_1",
                 VerifiedVaultActivation {
                     vault_path,
                     workspace_id: workspace_id.into(),
                     source_sha256: "source".into(),
                     connection_sha256: "connection".into(),
+                    managed_generation_sha256: "managed".into(),
+                    normalized_snapshot_sha256: "snapshot".into(),
                 },
             )
             .unwrap();

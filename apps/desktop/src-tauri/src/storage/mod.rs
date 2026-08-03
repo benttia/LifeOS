@@ -1,6 +1,8 @@
 pub mod connection;
 pub mod document;
 pub mod json_store;
+pub mod migration;
+pub mod router;
 pub mod transaction;
 pub mod vault_store;
 

@@ -45,6 +45,12 @@ impl WorkspaceRepository {
         }
     }
 
+    /// Canonical source artifact used by the one-way JSON -> Vault migration.
+    /// Migration callers must treat this path as read-only.
+    pub(crate) fn source_path(&self) -> &Path {
+        &self.path
+    }
+
     pub fn load(&self) -> Result<WorkspaceSnapshot, String> {
         if !self.path.exists() {
             return Ok(WorkspaceSnapshot::default());

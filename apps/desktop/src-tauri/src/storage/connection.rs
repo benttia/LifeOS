@@ -1,4 +1,5 @@
 use super::StoreError;
+use crate::vault::VerifiedRollback;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, OpenOptions},
@@ -8,6 +9,9 @@ use std::{
 };
 use ulid::Ulid;
 
+// This migration layer is not exposed by released Commands yet. Schema v1
+// JsonActive is the only legacy state an installed app could have emitted.
+// Proof-less legacy VaultReady/VaultActive is intentionally fail-closed.
 const CONNECTION_SCHEMA_VERSION: u32 = 1;
 const CONNECTION_FILE: &str = "storage-connection-v1.json";
 const INITIALIZED_MARKER: &str = "storage-initialized-v1";
@@ -22,18 +26,31 @@ pub enum StorageConnection {
         txid: String,
         vault_path: String,
     },
+    ContinueInProgress {
+        txid: String,
+        vault_path: String,
+    },
+    RollbackInProgress {
+        txid: String,
+        vault_path: String,
+    },
     VaultReady {
         txid: String,
         vault_path: String,
         workspace_id: String,
         source_sha256: String,
         connection_sha256: String,
+        managed_generation_sha256: String,
+        normalized_snapshot_sha256: String,
     },
     VaultActive {
+        migration_txid: String,
         vault_path: String,
         workspace_id: String,
         source_sha256: String,
         connection_sha256: String,
+        managed_generation_sha256: String,
+        normalized_snapshot_sha256: String,
     },
     RecoveryRequired {
         txid: String,
@@ -48,11 +65,19 @@ pub enum RecoveryContext {
     MigrationLocked {
         vault_path: String,
     },
+    ContinueInProgress {
+        vault_path: String,
+    },
+    RollbackInProgress {
+        vault_path: String,
+    },
     VaultReady {
         vault_path: String,
         workspace_id: String,
         source_sha256: String,
         connection_sha256: String,
+        managed_generation_sha256: String,
+        normalized_snapshot_sha256: String,
     },
 }
 
@@ -62,6 +87,8 @@ pub struct VerifiedVaultActivation {
     pub workspace_id: String,
     pub source_sha256: String,
     pub connection_sha256: String,
+    pub managed_generation_sha256: String,
+    pub normalized_snapshot_sha256: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,12 +140,18 @@ impl ConnectionStore {
         expected_generation: u64,
         next: StorageConnection,
     ) -> Result<ConnectionSnapshot, StoreError> {
-        self.with_exclusive(|store| {
-            let current = store.load_unlocked()?;
-            check_generation(&current, expected_generation)?;
-            validate_transition(&current.connection, &next)?;
-            store.persist_next_unlocked(&current, next)
-        })
+        self.with_exclusive(|store| store.compare_and_swap_unlocked(expected_generation, next))
+    }
+
+    pub(crate) fn compare_and_swap_unlocked(
+        &self,
+        expected_generation: u64,
+        next: StorageConnection,
+    ) -> Result<ConnectionSnapshot, StoreError> {
+        let current = self.load_unlocked()?;
+        check_generation(&current, expected_generation)?;
+        validate_transition(&current.connection, &next)?;
+        self.persist_next_unlocked(&current, next)
     }
 
     pub fn mark_recovery_required(
@@ -143,25 +176,90 @@ impl ConnectionStore {
         })
     }
 
-    /// The caller must first verify that the Vault transaction itself rolled back.
-    pub fn complete_migration_rollback(
+    pub fn claim_migration_continue(
         &self,
         expected_generation: u64,
         txid: &str,
     ) -> Result<ConnectionSnapshot, StoreError> {
+        self.claim_migration_intent(expected_generation, txid, true)
+    }
+
+    pub fn claim_migration_rollback(
+        &self,
+        expected_generation: u64,
+        txid: &str,
+    ) -> Result<ConnectionSnapshot, StoreError> {
+        self.claim_migration_intent(expected_generation, txid, false)
+    }
+
+    fn claim_migration_intent(
+        &self,
+        expected_generation: u64,
+        txid: &str,
+        continuing: bool,
+    ) -> Result<ConnectionSnapshot, StoreError> {
         self.with_exclusive(|store| {
             let current = store.load_unlocked()?;
             check_generation(&current, expected_generation)?;
-            let matches = match &current.connection {
-                StorageConnection::MigrationLocked { txid: current, .. }
-                | StorageConnection::RecoveryRequired { txid: current, .. } => current == txid,
-                _ => false,
+            let vault_path = match &current.connection {
+                StorageConnection::MigrationLocked {
+                    txid: current_txid,
+                    vault_path,
+                } if current_txid == txid => vault_path.clone(),
+                _ => {
+                    return Err(invalid_transition(
+                        &current.connection,
+                        "migration intent claim",
+                    ))
+                }
             };
-            if !matches || txid.trim().is_empty() {
-                return Err(invalid_transition(&current.connection, "JsonActive"));
-            }
-            store.persist_next_unlocked(&current, StorageConnection::JsonActive)
+            let next = if continuing {
+                StorageConnection::ContinueInProgress {
+                    txid: txid.into(),
+                    vault_path,
+                }
+            } else {
+                StorageConnection::RollbackInProgress {
+                    txid: txid.into(),
+                    vault_path,
+                }
+            };
+            store.persist_next_unlocked(&current, next)
         })
+    }
+
+    /// The caller must first verify that the Vault transaction itself rolled back.
+    pub fn complete_migration_rollback(
+        &self,
+        expected_generation: u64,
+        verified: VerifiedRollback,
+    ) -> Result<ConnectionSnapshot, StoreError> {
+        self.with_exclusive(|store| {
+            store.complete_migration_rollback_unlocked(expected_generation, verified)
+        })
+    }
+
+    pub(crate) fn complete_migration_rollback_unlocked(
+        &self,
+        expected_generation: u64,
+        verified: VerifiedRollback,
+    ) -> Result<ConnectionSnapshot, StoreError> {
+        let txid = verified.txid();
+        let current = self.load_unlocked()?;
+        check_generation(&current, expected_generation)?;
+        let matches = match &current.connection {
+            StorageConnection::RollbackInProgress { txid: current, .. }
+            | StorageConnection::RecoveryRequired {
+                txid: current,
+                context: RecoveryContext::RollbackInProgress { .. },
+                ..
+            } => current == txid,
+            _ => false,
+        };
+        if !matches || txid.trim().is_empty() {
+            return Err(invalid_transition(&current.connection, "JsonActive"));
+        }
+        self.persist_next_unlocked(&current, StorageConnection::JsonActive)
     }
 
     pub fn resume_migration(
@@ -183,13 +281,31 @@ impl ConnectionStore {
             if txid.trim().is_empty() {
                 return Err(invalid_transition(&current.connection, "MigrationLocked"));
             }
-            store.persist_next_unlocked(
-                &current,
-                StorageConnection::MigrationLocked {
+            let next = match &current.connection {
+                StorageConnection::RecoveryRequired {
+                    context: RecoveryContext::MigrationLocked { .. },
+                    ..
+                } => StorageConnection::MigrationLocked {
                     txid: txid.to_owned(),
                     vault_path,
                 },
-            )
+                StorageConnection::RecoveryRequired {
+                    context: RecoveryContext::ContinueInProgress { .. },
+                    ..
+                } => StorageConnection::ContinueInProgress {
+                    txid: txid.to_owned(),
+                    vault_path,
+                },
+                StorageConnection::RecoveryRequired {
+                    context: RecoveryContext::RollbackInProgress { .. },
+                    ..
+                } => StorageConnection::RollbackInProgress {
+                    txid: txid.to_owned(),
+                    vault_path,
+                },
+                _ => return Err(invalid_transition(&current.connection, "resume intent")),
+            };
+            store.persist_next_unlocked(&current, next)
         })
     }
 
@@ -200,61 +316,91 @@ impl ConnectionStore {
         verified: VerifiedVaultActivation,
     ) -> Result<ConnectionSnapshot, StoreError> {
         self.with_exclusive(|store| {
-            let current = store.load_unlocked()?;
-            check_generation(&current, expected_generation)?;
-            let expected = match &current.connection {
-                StorageConnection::VaultReady {
-                    txid: current_txid,
-                    vault_path,
-                    workspace_id,
-                    source_sha256,
-                    connection_sha256,
-                } if current_txid == txid => {
-                    Some((vault_path, workspace_id, source_sha256, connection_sha256))
-                }
-                StorageConnection::RecoveryRequired {
-                    txid: current_txid,
-                    context:
-                        RecoveryContext::VaultReady {
-                            vault_path,
-                            workspace_id,
-                            source_sha256,
-                            connection_sha256,
-                        },
-                    ..
-                } if current_txid == txid => {
-                    Some((vault_path, workspace_id, source_sha256, connection_sha256))
-                }
-                _ => None,
-            };
-            let verified_matches = expected.is_some_and(|expected| {
-                expected
-                    == (
-                        &verified.vault_path,
-                        &verified.workspace_id,
-                        &verified.source_sha256,
-                        &verified.connection_sha256,
-                    )
-            });
-            if txid.trim().is_empty()
-                || !verified_matches
-                || verified.vault_path.trim().is_empty()
-                || verified.workspace_id.trim().is_empty()
-                || verified.source_sha256.trim().is_empty()
-                || verified.connection_sha256.trim().is_empty()
-            {
-                return Err(invalid_transition(&current.connection, "VaultActive"));
-            }
-            store.persist_next_unlocked(
-                &current,
-                StorageConnection::VaultActive {
-                    vault_path: verified.vault_path,
-                    workspace_id: verified.workspace_id,
-                    source_sha256: verified.source_sha256,
-                    connection_sha256: verified.connection_sha256,
-                },
-            )
+            store.complete_vault_activation_unlocked(expected_generation, txid, verified)
         })
+    }
+
+    pub(crate) fn complete_vault_activation_unlocked(
+        &self,
+        expected_generation: u64,
+        txid: &str,
+        verified: VerifiedVaultActivation,
+    ) -> Result<ConnectionSnapshot, StoreError> {
+        let current = self.load_unlocked()?;
+        check_generation(&current, expected_generation)?;
+        let expected = match &current.connection {
+            StorageConnection::VaultReady {
+                txid: current_txid,
+                vault_path,
+                workspace_id,
+                source_sha256,
+                connection_sha256,
+                managed_generation_sha256,
+                normalized_snapshot_sha256,
+            } if current_txid == txid => Some((
+                vault_path,
+                workspace_id,
+                source_sha256,
+                connection_sha256,
+                managed_generation_sha256,
+                normalized_snapshot_sha256,
+            )),
+            StorageConnection::RecoveryRequired {
+                txid: current_txid,
+                context:
+                    RecoveryContext::VaultReady {
+                        vault_path,
+                        workspace_id,
+                        source_sha256,
+                        connection_sha256,
+                        managed_generation_sha256,
+                        normalized_snapshot_sha256,
+                    },
+                ..
+            } if current_txid == txid => Some((
+                vault_path,
+                workspace_id,
+                source_sha256,
+                connection_sha256,
+                managed_generation_sha256,
+                normalized_snapshot_sha256,
+            )),
+            _ => None,
+        };
+        let verified_matches = expected.is_some_and(|expected| {
+            expected
+                == (
+                    &verified.vault_path,
+                    &verified.workspace_id,
+                    &verified.source_sha256,
+                    &verified.connection_sha256,
+                    &verified.managed_generation_sha256,
+                    &verified.normalized_snapshot_sha256,
+                )
+        });
+        if txid.trim().is_empty()
+            || !verified_matches
+            || verified.vault_path.trim().is_empty()
+            || verified.workspace_id.trim().is_empty()
+            || verified.source_sha256.trim().is_empty()
+            || verified.connection_sha256.trim().is_empty()
+            || verified.managed_generation_sha256.trim().is_empty()
+            || verified.normalized_snapshot_sha256.trim().is_empty()
+        {
+            return Err(invalid_transition(&current.connection, "VaultActive"));
+        }
+        self.persist_next_unlocked(
+            &current,
+            StorageConnection::VaultActive {
+                migration_txid: txid.to_owned(),
+                vault_path: verified.vault_path,
+                workspace_id: verified.workspace_id,
+                source_sha256: verified.source_sha256,
+                connection_sha256: verified.connection_sha256,
+                managed_generation_sha256: verified.managed_generation_sha256,
+                normalized_snapshot_sha256: verified.normalized_snapshot_sha256,
+            },
+        )
     }
 
     pub(crate) fn with_exclusive<T>(
@@ -399,6 +545,20 @@ fn validate_transition(
                 txid: current_txid,
                 vault_path: current_vault,
             },
+            StorageConnection::ContinueInProgress {
+                txid: next_txid,
+                vault_path: next_vault,
+            }
+            | StorageConnection::RollbackInProgress {
+                txid: next_txid,
+                vault_path: next_vault,
+            },
+        ) => current_txid == next_txid && current_vault == next_vault,
+        (
+            StorageConnection::ContinueInProgress {
+                txid: current_txid,
+                vault_path: current_vault,
+            },
             StorageConnection::VaultReady {
                 txid: next_txid,
                 vault_path: next_vault,
@@ -423,29 +583,43 @@ fn connection_fields_are_complete(connection: &StorageConnection) -> bool {
         StorageConnection::MigrationLocked { txid, vault_path } => {
             !txid.trim().is_empty() && !vault_path.trim().is_empty()
         }
+        StorageConnection::ContinueInProgress { txid, vault_path }
+        | StorageConnection::RollbackInProgress { txid, vault_path } => {
+            !txid.trim().is_empty() && !vault_path.trim().is_empty()
+        }
         StorageConnection::VaultReady {
             txid,
             vault_path,
             workspace_id,
             source_sha256,
             connection_sha256,
+            managed_generation_sha256,
+            normalized_snapshot_sha256,
         } => {
             !txid.trim().is_empty()
                 && !vault_path.trim().is_empty()
                 && !workspace_id.trim().is_empty()
                 && !source_sha256.trim().is_empty()
                 && !connection_sha256.trim().is_empty()
+                && !managed_generation_sha256.trim().is_empty()
+                && !normalized_snapshot_sha256.trim().is_empty()
         }
         StorageConnection::VaultActive {
+            migration_txid,
             vault_path,
             workspace_id,
             source_sha256,
             connection_sha256,
+            managed_generation_sha256,
+            normalized_snapshot_sha256,
         } => {
-            !vault_path.trim().is_empty()
+            !migration_txid.trim().is_empty()
+                && !vault_path.trim().is_empty()
                 && !workspace_id.trim().is_empty()
                 && !source_sha256.trim().is_empty()
                 && !connection_sha256.trim().is_empty()
+                && !managed_generation_sha256.trim().is_empty()
+                && !normalized_snapshot_sha256.trim().is_empty()
         }
         StorageConnection::RecoveryRequired {
             txid,
@@ -458,16 +632,24 @@ fn connection_fields_are_complete(connection: &StorageConnection) -> bool {
                     RecoveryContext::MigrationLocked { vault_path } => {
                         !vault_path.trim().is_empty()
                     }
+                    RecoveryContext::ContinueInProgress { vault_path }
+                    | RecoveryContext::RollbackInProgress { vault_path } => {
+                        !vault_path.trim().is_empty()
+                    }
                     RecoveryContext::VaultReady {
                         vault_path,
                         workspace_id,
                         source_sha256,
                         connection_sha256,
+                        managed_generation_sha256,
+                        normalized_snapshot_sha256,
                     } => {
                         !vault_path.trim().is_empty()
                             && !workspace_id.trim().is_empty()
                             && !source_sha256.trim().is_empty()
                             && !connection_sha256.trim().is_empty()
+                            && !managed_generation_sha256.trim().is_empty()
+                            && !normalized_snapshot_sha256.trim().is_empty()
                     }
                 }
         }
@@ -503,12 +685,26 @@ fn recovery_context_from(connection: &StorageConnection) -> Option<(String, Reco
                 vault_path: vault_path.clone(),
             },
         )),
+        StorageConnection::ContinueInProgress { txid, vault_path } => Some((
+            txid.clone(),
+            RecoveryContext::ContinueInProgress {
+                vault_path: vault_path.clone(),
+            },
+        )),
+        StorageConnection::RollbackInProgress { txid, vault_path } => Some((
+            txid.clone(),
+            RecoveryContext::RollbackInProgress {
+                vault_path: vault_path.clone(),
+            },
+        )),
         StorageConnection::VaultReady {
             txid,
             vault_path,
             workspace_id,
             source_sha256,
             connection_sha256,
+            managed_generation_sha256,
+            normalized_snapshot_sha256,
         } => Some((
             txid.clone(),
             RecoveryContext::VaultReady {
@@ -516,6 +712,8 @@ fn recovery_context_from(connection: &StorageConnection) -> Option<(String, Reco
                 workspace_id: workspace_id.clone(),
                 source_sha256: source_sha256.clone(),
                 connection_sha256: connection_sha256.clone(),
+                managed_generation_sha256: managed_generation_sha256.clone(),
+                normalized_snapshot_sha256: normalized_snapshot_sha256.clone(),
             },
         )),
         _ => None,
@@ -525,6 +723,8 @@ fn recovery_context_from(connection: &StorageConnection) -> Option<(String, Reco
 fn recovery_vault_path(context: &RecoveryContext) -> &str {
     match context {
         RecoveryContext::MigrationLocked { vault_path }
+        | RecoveryContext::ContinueInProgress { vault_path }
+        | RecoveryContext::RollbackInProgress { vault_path }
         | RecoveryContext::VaultReady { vault_path, .. } => vault_path,
     }
 }
@@ -605,6 +805,8 @@ mod tests {
             workspace_id: "workspace_1".into(),
             source_sha256: "source_hash".into(),
             connection_sha256: "connection_hash".into(),
+            managed_generation_sha256: "managed_hash".into(),
+            normalized_snapshot_sha256: "snapshot_hash".into(),
         }
     }
 
@@ -614,6 +816,8 @@ mod tests {
             workspace_id: "workspace_1".into(),
             source_sha256: "source_hash".into(),
             connection_sha256: "connection_hash".into(),
+            managed_generation_sha256: "managed_hash".into(),
+            normalized_snapshot_sha256: "snapshot_hash".into(),
         }
     }
 
@@ -627,6 +831,38 @@ mod tests {
                 connection: StorageConnection::JsonActive,
             }
         );
+    }
+
+    #[test]
+    fn legacy_v1_json_active_loads_but_proofless_vault_active_fails_closed() {
+        let json = tempfile::tempdir().unwrap();
+        let store = ConnectionStore::new(json.path());
+        fs::write(&store.marker_path, b"lifeos-storage-initialized-v1\n").unwrap();
+        fs::write(
+            &store.path,
+            br#"{"schemaVersion":1,"generation":7,"connection":{"state":"json_active"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            store.load().unwrap(),
+            ConnectionSnapshot {
+                generation: 7,
+                connection: StorageConnection::JsonActive,
+            }
+        );
+
+        let vault = tempfile::tempdir().unwrap();
+        let store = ConnectionStore::new(vault.path());
+        fs::write(&store.marker_path, b"lifeos-storage-initialized-v1\n").unwrap();
+        fs::write(
+            &store.path,
+            br#"{"schemaVersion":1,"generation":7,"connection":{"state":"vault_active","vaultPath":"/tmp/Vault","workspaceId":"ws","sourceSha256":"source","connectionSha256":"connection"}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            store.load(),
+            Err(StoreError::CorruptConnection(_))
+        ));
     }
 
     #[test]
@@ -697,6 +933,8 @@ mod tests {
                     workspace_id: "workspace_1".into(),
                     source_sha256: "hash".into(),
                     connection_sha256: "connection_hash".into(),
+                    managed_generation_sha256: "managed_hash".into(),
+                    normalized_snapshot_sha256: "snapshot_hash".into(),
                 }
             ),
             Err(StoreError::InvalidConnectionTransition { .. })
@@ -745,11 +983,17 @@ mod tests {
             } if txid == "tx_1" && vault_path == "/tmp/Vault"
         ));
         assert!(matches!(
-            store.complete_migration_rollback(2, "wrong_tx"),
+            store.complete_migration_rollback(2, VerifiedRollback::for_test("wrong_tx")),
             Err(StoreError::InvalidConnectionTransition { .. })
         ));
-        let active = store.complete_migration_rollback(2, "tx_1").unwrap();
-        assert_eq!(active.generation, 3);
+        let locked = store.resume_migration(2, "tx_1").unwrap();
+        let claimed = store
+            .claim_migration_rollback(locked.generation, "tx_1")
+            .unwrap();
+        let active = store
+            .complete_migration_rollback(claimed.generation, VerifiedRollback::for_test("tx_1"))
+            .unwrap();
+        assert_eq!(active.generation, 5);
         assert_eq!(active.connection, StorageConnection::JsonActive);
     }
 
@@ -772,31 +1016,34 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let store = ConnectionStore::new(directory.path());
         store.compare_and_swap(0, locked("tx_1")).unwrap();
-        store.compare_and_swap(1, ready("tx_1")).unwrap();
+        let claimed = store.claim_migration_continue(1, "tx_1").unwrap();
         store
-            .mark_recovery_required(2, "激活确认中断".into())
+            .compare_and_swap(claimed.generation, ready("tx_1"))
+            .unwrap();
+        store
+            .mark_recovery_required(3, "激活确认中断".into())
             .unwrap();
 
         let mut wrong_path = verified();
         wrong_path.vault_path = "/tmp/OtherVault".into();
         assert!(matches!(
-            store.complete_vault_activation(3, "tx_1", wrong_path),
+            store.complete_vault_activation(4, "tx_1", wrong_path),
             Err(StoreError::InvalidConnectionTransition { .. })
         ));
         assert!(matches!(
-            store.complete_vault_activation(3, "wrong_tx", verified()),
+            store.complete_vault_activation(4, "wrong_tx", verified()),
             Err(StoreError::InvalidConnectionTransition { .. })
         ));
         let mut wrong_source = verified();
         wrong_source.source_sha256 = "other_source_hash".into();
         assert!(matches!(
-            store.complete_vault_activation(3, "tx_1", wrong_source),
+            store.complete_vault_activation(4, "tx_1", wrong_source),
             Err(StoreError::InvalidConnectionTransition { .. })
         ));
         let activated = store
-            .complete_vault_activation(3, "tx_1", verified())
+            .complete_vault_activation(4, "tx_1", verified())
             .unwrap();
-        assert_eq!(activated.generation, 4);
+        assert_eq!(activated.generation, 5);
         assert!(matches!(
             activated.connection,
             StorageConnection::VaultActive {
@@ -804,6 +1051,7 @@ mod tests {
                 ref workspace_id,
                 ref source_sha256,
                 ref connection_sha256,
+                ..
             } if vault_path == "/tmp/Vault"
                 && workspace_id == "workspace_1"
                 && source_sha256 == "source_hash"

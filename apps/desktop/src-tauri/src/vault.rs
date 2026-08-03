@@ -3,7 +3,10 @@
 //! This module is deliberately independent from Tauri commands. It owns path
 //! confinement, the Markdown contract, migration planning, and verified writes.
 
-use crate::domain::{Action, Goal, Note, Project, WorkspaceSnapshot};
+use crate::{
+    domain::{Action, Goal, Note, Project, WorkspaceSnapshot},
+    storage::transaction::{with_guard, VaultTransactionGuard},
+};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -19,6 +22,7 @@ use yaml_serde::Value as YamlValue;
 
 const WORKSPACE_PATH: &str = "00-系统/LifeOS/workspace.md";
 const PROJECTS_PATH: &str = "02-项目";
+const ACTIVATION_SEAL: &str = ".lifeos/activation-seal.json";
 
 #[derive(Debug, Clone)]
 pub struct VaultRoot {
@@ -67,6 +71,88 @@ pub struct MigrationReport {
     pub conflicts: Vec<VaultConflict>,
     pub warnings: Vec<String>,
     pub applied: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct VaultActivationSeal {
+    pub txid: String,
+    pub vault_path: String,
+    pub workspace_id: String,
+    pub source_sha256: String,
+    pub connection_sha256: String,
+    pub managed_generation_sha256: String,
+    pub normalized_snapshot_sha256: String,
+}
+
+/// Linear proof that the named migration was rolled back while holding the
+/// Vault guard and that no formal migration facts remain. Private fields make
+/// it impossible for another crate module to manufacture this capability.
+pub(crate) struct VerifiedRollback {
+    txid: String,
+}
+
+impl VerifiedRollback {
+    pub(crate) fn txid(&self) -> &str {
+        &self.txid
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(txid: &str) -> Self {
+        Self { txid: txid.into() }
+    }
+}
+
+pub(crate) fn write_activation_seal_guarded(
+    guard: &VaultTransactionGuard<'_>,
+    seal: &VaultActivationSeal,
+) -> Result<(), String> {
+    let path = guard.root().safe_path(Path::new(ACTIVATION_SEAL))?;
+    if path.exists() {
+        let current: VaultActivationSeal = serde_json::from_slice(
+            &fs::read(&path).map_err(|error| format!("无法读取 activation seal：{error}"))?,
+        )
+        .map_err(|error| format!("activation seal 损坏：{error}"))?;
+        return if current == *seal {
+            Ok(())
+        } else {
+            Err("Vault 已存在不同迁移的 activation seal".into())
+        };
+    }
+    atomic_write(
+        &path,
+        &serde_json::to_vec_pretty(seal)
+            .map_err(|error| format!("无法序列化 activation seal：{error}"))?,
+    )
+}
+
+pub(crate) fn read_activation_seal_guarded(
+    guard: &VaultTransactionGuard<'_>,
+) -> Result<Option<VaultActivationSeal>, String> {
+    let path = guard.root().safe_path(Path::new(ACTIVATION_SEAL))?;
+    if !path.exists() {
+        return Ok(None);
+    }
+    serde_json::from_slice(
+        &fs::read(path).map_err(|error| format!("无法读取 activation seal：{error}"))?,
+    )
+    .map(Some)
+    .map_err(|error| format!("activation seal 损坏：{error}"))
+}
+
+pub(crate) fn clear_activation_seal_guarded(
+    guard: &VaultTransactionGuard<'_>,
+    txid: &str,
+) -> Result<(), String> {
+    let Some(seal) = read_activation_seal_guarded(guard)? else {
+        return Ok(());
+    };
+    if seal.txid != txid {
+        return Err("activation seal txid 与当前迁移不一致".into());
+    }
+    let path = guard.root().safe_path(Path::new(ACTIVATION_SEAL))?;
+    fs::remove_file(&path).map_err(|error| format!("无法清理 activation seal：{error}"))?;
+    sync_directory(path.parent().ok_or("activation seal 路径无父级")?)
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -219,18 +305,57 @@ pub fn dry_run_json_to_vault(
 }
 
 pub fn apply_json_to_vault(root: &VaultRoot, json_path: &Path) -> Result<MigrationReport, String> {
-    let _lock = acquire_vault_lock(root)?;
+    apply_json_to_vault_with_txid(root, json_path, &Ulid::new().to_string())
+}
+
+pub(crate) fn apply_json_to_vault_with_txid(
+    root: &VaultRoot,
+    json_path: &Path,
+    txid: &str,
+) -> Result<MigrationReport, String> {
+    with_guard(root, |guard| {
+        apply_json_to_vault_guarded(guard, json_path, txid)
+    })?
+}
+
+pub(crate) fn apply_json_to_vault_guarded(
+    guard: &VaultTransactionGuard<'_>,
+    json_path: &Path,
+    txid: &str,
+) -> Result<MigrationReport, String> {
+    validate_migration_txid(txid)?;
+    let root = guard.root();
     ensure_no_unfinished_transaction(root)?;
-    apply_json_to_vault_unlocked(root, json_path)
+    apply_json_to_vault_unlocked(root, json_path, txid)
+}
+
+pub(crate) fn apply_json_bytes_to_vault_guarded(
+    guard: &VaultTransactionGuard<'_>,
+    source: &[u8],
+    txid: &str,
+) -> Result<MigrationReport, String> {
+    validate_migration_txid(txid)?;
+    let root = guard.root();
+    ensure_no_unfinished_transaction(root)?;
+    apply_json_bytes_to_vault_unlocked(root, source, txid)
 }
 
 fn apply_json_to_vault_unlocked(
     root: &VaultRoot,
     json_path: &Path,
+    txid: &str,
 ) -> Result<MigrationReport, String> {
     let source = fs::read(json_path).map_err(|error| format!("无法读取源 JSON：{error}"))?;
+    apply_json_bytes_to_vault_unlocked(root, &source, txid)
+}
+
+fn apply_json_bytes_to_vault_unlocked(
+    root: &VaultRoot,
+    source: &[u8],
+    txid: &str,
+) -> Result<MigrationReport, String> {
     let snapshot: WorkspaceSnapshot =
-        serde_json::from_slice(&source).map_err(|error| format!("无法解析源 JSON：{error}"))?;
+        serde_json::from_slice(source).map_err(|error| format!("无法解析源 JSON：{error}"))?;
     snapshot.validate()?;
     let files = plan_snapshot(&snapshot)?;
     let mut conflicts = Vec::new();
@@ -240,15 +365,14 @@ fn apply_json_to_vault_unlocked(
         return Err(format!("Vault 迁移存在 {} 个冲突，未写入", conflicts.len()));
     }
 
-    let txid = Ulid::new().to_string();
     if idempotent {
         let rebuilt = rebuild_workspace(root)?;
         if normalized_json(&snapshot)? != normalized_json(&rebuilt)? {
             return Err("现有 Vault 文件与源 JSON 映射相同但重建结果不一致".into());
         }
         return Ok(MigrationReport {
-            txid,
-            source_sha256: sha256_bytes(&source),
+            txid: txid.to_owned(),
+            source_sha256: sha256_bytes(source),
             expected_files: files.len(),
             mappings: files.into_iter().map(|file| file.mapping).collect(),
             conflicts,
@@ -256,7 +380,7 @@ fn apply_json_to_vault_unlocked(
             applied: true,
         });
     }
-    let import_relative = PathBuf::from(".lifeos-import").join(&txid);
+    let import_relative = PathBuf::from(".lifeos-import").join(txid);
     let import_root_path = root.safe_path(&import_relative)?;
     fs::create_dir_all(&import_root_path)
         .map_err(|error| format!("无法创建迁移临时树：{error}"))?;
@@ -276,12 +400,12 @@ fn apply_json_to_vault_unlocked(
         if normalized_json(&snapshot)? != normalized_json(&rebuilt)? {
             return Err("临时 Vault 重建结果与源 JSON 不一致".into());
         }
-        install_import_tree(root, &import_root, &txid, &source)?;
+        install_import_tree(root, &import_root, txid, source)?;
         Ok(())
     })();
 
     if let Err(error) = result {
-        let journal_exists = root.safe_path(&journal_relative(&txid))?.exists();
+        let journal_exists = root.safe_path(&journal_relative(txid))?.exists();
         if import_root_path.exists() && !journal_exists {
             fs::remove_dir_all(&import_root_path)
                 .map_err(|cleanup| format!("{error}；且无法清理迁移临时树：{cleanup}"))?;
@@ -290,8 +414,8 @@ fn apply_json_to_vault_unlocked(
     }
 
     Ok(MigrationReport {
-        txid,
-        source_sha256: sha256_bytes(&source),
+        txid: txid.to_owned(),
+        source_sha256: sha256_bytes(source),
         expected_files: files.len(),
         mappings: files.into_iter().map(|file| file.mapping).collect(),
         conflicts,
@@ -1209,7 +1333,88 @@ pub fn recover_vault_transactions(
     action: RecoveryAction,
 ) -> Result<Vec<String>, String> {
     let _lock = acquire_vault_lock(root)?;
+    ensure_no_activation_seal(root)?;
     recover_vault_transactions_unlocked(root, action)
+}
+
+pub(crate) fn recover_vault_transaction_guarded(
+    guard: &VaultTransactionGuard<'_>,
+    txid: &str,
+    action: RecoveryAction,
+) -> Result<bool, String> {
+    let root = guard.root();
+    let journal_dir = root.safe_path(Path::new(".lifeos/journal"))?;
+    if !journal_dir.exists() {
+        return Ok(false);
+    }
+    let mut selected = None;
+    for entry in fs::read_dir(&journal_dir).map_err(|error| format!("无法读取 journal：{error}"))?
+    {
+        let path = entry
+            .map_err(|error| format!("无法读取 journal 条目：{error}"))?
+            .path();
+        if path.extension().is_none_or(|value| value != "json") {
+            continue;
+        }
+        let filename = path.file_stem().and_then(|value| value.to_str());
+        if filename != Some(txid) {
+            return Err(format!(
+                "Vault 存在不属于当前迁移 {txid} 的未完成 journal：{}",
+                path.display()
+            ));
+        }
+        selected = Some(path);
+    }
+    let Some(path) = selected else {
+        return Ok(false);
+    };
+    let mut journal: InstallJournal = serde_json::from_slice(
+        &fs::read(&path).map_err(|error| format!("无法读取 journal：{error}"))?,
+    )
+    .map_err(|error| format!("journal 损坏 {}：{error}", path.display()))?;
+    if journal.txid != txid {
+        return Err("migration journal 文件名与 txid 不一致".into());
+    }
+    match action {
+        RecoveryAction::Continue => {
+            continue_install(root, &mut journal)?;
+            if journal.state == InstallState::Committed
+                && root.safe_path(&journal_relative(&journal.txid))?.exists()
+            {
+                finish_committed(root, &journal)?;
+            }
+        }
+        RecoveryAction::Rollback => rollback_install(root, &journal)?,
+    }
+    Ok(true)
+}
+
+pub(crate) fn rollback_migration_guarded(
+    guard: &VaultTransactionGuard<'_>,
+    txid: &str,
+) -> Result<VerifiedRollback, String> {
+    if read_activation_seal_guarded(guard)?.is_some() {
+        return Err("Vault 已写入 activation seal；禁止回滚，必须继续迁移".into());
+    }
+    recover_vault_transaction_guarded(guard, txid, RecoveryAction::Rollback)?;
+    let root = guard.root();
+    for relative in [WORKSPACE_PATH, ".lifeos/connection.json"] {
+        if root.safe_path(Path::new(relative))?.exists() {
+            return Err(format!("Vault rollback 后仍存在正式迁移事实：{relative}"));
+        }
+    }
+    for relative in ["00-系统", PROJECTS_PATH] {
+        let path = root.safe_path(Path::new(relative))?;
+        if path.exists()
+            && fs::read_dir(&path)
+                .map_err(|error| format!("无法检查 rollback 正式目录：{error}"))?
+                .next()
+                .is_some()
+        {
+            return Err(format!("Vault rollback 后正式目录仍非空：{relative}"));
+        }
+    }
+    Ok(VerifiedRollback { txid: txid.into() })
 }
 
 fn recover_vault_transactions_unlocked(
@@ -1484,6 +1689,9 @@ fn rollback_after_error(
 }
 
 fn rollback_install(root: &VaultRoot, journal: &InstallJournal) -> Result<(), String> {
+    if journal.state == InstallState::Committed {
+        return Err("迁移事务已 Committed；禁止回滚，必须 Continue 完成清理".into());
+    }
     let manifest_path = root.safe_path(Path::new(&journal.backup_manifest_relative))?;
     if journal.state == InstallState::Planned && !manifest_path.exists() {
         return rollback_unbacked_planned(root, journal);
@@ -1855,6 +2063,7 @@ fn vault_process_is_alive(_pid: u32) -> bool {
 }
 
 fn ensure_no_unfinished_transaction(root: &VaultRoot) -> Result<(), String> {
+    ensure_no_activation_seal(root)?;
     let directory = root.safe_path(Path::new(".lifeos/journal"))?;
     if !directory.exists() {
         return Ok(());
@@ -1872,14 +2081,24 @@ fn ensure_no_unfinished_transaction(root: &VaultRoot) -> Result<(), String> {
             &fs::read(&path).map_err(|error| format!("无法读取 journal：{error}"))?,
         )
         .map_err(|error| format!("journal 损坏 {}：{error}", path.display()))?;
-        if journal.state != InstallState::Committed {
-            return Err(format!(
-                "Vault 存在未完成事务 {}，必须先继续或回滚",
+        return Err(if journal.state == InstallState::Committed {
+            format!(
+                "Vault 存在 Committed 事务 {}，必须先 Continue 完成清理",
                 journal.txid
-            ));
-        }
+            )
+        } else {
+            format!("Vault 存在未完成事务 {}，必须先继续或回滚", journal.txid)
+        });
     }
     Ok(())
+}
+
+fn ensure_no_activation_seal(root: &VaultRoot) -> Result<(), String> {
+    if root.safe_path(Path::new(ACTIVATION_SEAL))?.exists() {
+        Err("Vault 存在待完成的 activation seal，禁止业务写入".into())
+    } else {
+        Ok(())
+    }
 }
 
 fn validate_relative_path(path: &Path) -> Result<(), String> {
@@ -1908,6 +2127,17 @@ fn validate_stable_id(id: &str) -> Result<(), String> {
     } else {
         Ok(())
     }
+}
+
+fn validate_migration_txid(txid: &str) -> Result<(), String> {
+    if txid.is_empty()
+        || !txid
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    {
+        return Err("迁移 txid 包含不安全字符".into());
+    }
+    Ok(())
 }
 
 fn nearest_existing_ancestor(path: &Path) -> Result<&Path, String> {
@@ -2285,8 +2515,15 @@ mod tests {
             let (_directory, root, source, _) = setup();
             apply_json_to_vault(&root, &source).unwrap();
             force_journal_state(&root, state);
-            recover_vault_transactions(&root, RecoveryAction::Rollback).unwrap();
-            assert!(!root.safe_path(Path::new(WORKSPACE_PATH)).unwrap().exists());
+            if state == InstallState::Committed {
+                assert!(recover_vault_transactions(&root, RecoveryAction::Rollback)
+                    .unwrap_err()
+                    .contains("Committed"));
+                assert!(root.safe_path(Path::new(WORKSPACE_PATH)).unwrap().exists());
+            } else {
+                recover_vault_transactions(&root, RecoveryAction::Rollback).unwrap();
+                assert!(!root.safe_path(Path::new(WORKSPACE_PATH)).unwrap().exists());
+            }
         }
     }
 
@@ -2302,6 +2539,23 @@ mod tests {
             .safe_path(Path::new(&format!(".lifeos-import/{}", report.txid)))
             .unwrap()
             .exists());
+    }
+
+    #[test]
+    fn committed_journal_rejects_rollback_under_vault_lock_and_only_continue_cleans_it() {
+        let (_directory, root, source, _) = setup();
+        apply_json_to_vault(&root, &source).unwrap();
+        seed_committed_journal(&root);
+        let (journal_path, _) = current_journal(&root);
+
+        let error = recover_vault_transactions(&root, RecoveryAction::Rollback).unwrap_err();
+        assert!(error.contains("Committed"));
+        assert!(journal_path.exists());
+        assert!(root.safe_path(Path::new(WORKSPACE_PATH)).unwrap().exists());
+
+        recover_vault_transactions(&root, RecoveryAction::Continue).unwrap();
+        assert!(!journal_path.exists());
+        assert!(root.safe_path(Path::new(WORKSPACE_PATH)).unwrap().exists());
     }
 
     #[test]
@@ -2543,7 +2797,7 @@ mod tests {
         .unwrap();
         assert!(recover_vault_transactions(&root, RecoveryAction::Rollback)
             .unwrap_err()
-            .contains("修改"));
+            .contains("Committed"));
         assert!(root.safe_path(Path::new(WORKSPACE_PATH)).unwrap().exists());
         assert!(root
             .safe_path(Path::new(&journal.staging_relative))

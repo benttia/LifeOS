@@ -23,6 +23,7 @@ const MUTATION_MANIFEST: &str = ".lifeos/mutation-manifests";
 const MUTATION_STAGING: &str = ".lifeos/mutation-staging";
 const MUTATION_BACKUP: &str = ".lifeos/mutation-backups";
 const WORKSPACE_DOCUMENT: &str = "00-系统/LifeOS/workspace.md";
+const ACTIVATION_SEAL: &str = ".lifeos/activation-seal.json";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileChange {
@@ -98,6 +99,12 @@ struct VaultMutationLock {
 pub(crate) struct VaultTransactionGuard<'a> {
     root: &'a VaultRoot,
     _lock: VaultMutationLock,
+}
+
+impl<'a> VaultTransactionGuard<'a> {
+    pub(crate) fn root(&self) -> &'a VaultRoot {
+        self.root
+    }
 }
 
 impl Drop for VaultMutationLock {
@@ -578,6 +585,9 @@ fn reject_unfinished_transactions(root: &VaultRoot) -> Result<(), String> {
 }
 
 fn reject_migration_journal(root: &VaultRoot) -> Result<(), String> {
+    if root.safe_path(Path::new(ACTIVATION_SEAL))?.exists() {
+        return Err("Vault 存在待完成的 activation seal，禁止业务写入".into());
+    }
     let directory = root.safe_path(Path::new(MIGRATION_JOURNAL))?;
     if directory.exists() && contains_json(&directory, "migration journal")? {
         return Err("Vault 存在 migration journal，必须先由迁移恢复器处理".into());

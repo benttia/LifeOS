@@ -115,6 +115,8 @@ fn require_json_active(snapshot: &ConnectionSnapshot) -> Result<(), StoreError> 
     match &snapshot.connection {
         StorageConnection::JsonActive => Ok(()),
         state @ (StorageConnection::MigrationLocked { .. }
+        | StorageConnection::ContinueInProgress { .. }
+        | StorageConnection::RollbackInProgress { .. }
         | StorageConnection::VaultReady { .. }) => {
             Err(StoreError::WriteLocked(Box::new(state.clone())))
         }
