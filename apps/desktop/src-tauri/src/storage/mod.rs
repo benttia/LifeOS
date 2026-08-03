@@ -60,17 +60,24 @@ pub enum DomainMutation {
 pub struct LoadedWorkspace {
     pub snapshot: WorkspaceSnapshot,
     pub connection: ConnectionSnapshot,
+    pub token: StoreToken,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoreToken {
+    pub workspace_revision: u64,
+    pub generation_sha256: String,
 }
 
 pub trait WorkspaceStore {
     fn load(&self) -> Result<LoadedWorkspace, StoreError>;
     fn restore_latest_backup(
         &self,
-        expected_revision: Option<u64>,
+        expected_token: Option<StoreToken>,
     ) -> Result<LoadedWorkspace, StoreError>;
     fn mutate(
         &self,
-        expected_revision: u64,
+        expected_token: StoreToken,
         mutation: DomainMutation,
     ) -> Result<LoadedWorkspace, StoreError>;
 }
@@ -82,6 +89,7 @@ pub enum StoreError {
     UnsupportedConnectionVersion(u32),
     WriteLocked(Box<StorageConnection>),
     RevisionConflict { expected: u64, actual: u64 },
+    GenerationConflict { expected: String, actual: String },
     ConnectionGenerationConflict { expected: u64, actual: u64 },
     InvalidConnectionTransition { from: String, to: String },
     RecoveryRequired(String),
@@ -104,6 +112,10 @@ impl fmt::Display for StoreError {
             Self::RevisionConflict { expected, actual } => write!(
                 formatter,
                 "工作区 revision 冲突：期望 {expected}，当前 {actual}"
+            ),
+            Self::GenerationConflict { expected, actual } => write!(
+                formatter,
+                "工作区 generation 冲突：期望 {expected}，当前 {actual}"
             ),
             Self::ConnectionGenerationConflict { expected, actual } => write!(
                 formatter,

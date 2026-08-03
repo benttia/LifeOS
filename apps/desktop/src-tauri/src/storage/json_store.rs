@@ -1,8 +1,8 @@
 use super::{
     connection::{ConnectionSnapshot, ConnectionStore, StorageConnection},
-    DomainMutation, LoadedWorkspace, StoreError, WorkspaceStore,
+    DomainMutation, LoadedWorkspace, StoreError, StoreToken, WorkspaceStore,
 };
-use crate::repository::WorkspaceRepository;
+use crate::repository::{VersionedRepositoryError, VersionedWorkspace, WorkspaceRepository};
 use std::path::Path;
 
 pub struct JsonWorkspaceStore {
@@ -24,79 +24,87 @@ impl WorkspaceStore for JsonWorkspaceStore {
         self.connection.with_exclusive(|connection_store| {
             let connection = connection_store.load_unlocked()?;
             require_json_active(&connection)?;
-            let snapshot = self.repository.load().map_err(StoreError::Repository)?;
+            let (snapshot, token) = into_loaded_parts(
+                self.repository
+                    .load_versioned()
+                    .map_err(map_versioned_error)?,
+            );
             Ok(LoadedWorkspace {
                 snapshot,
                 connection,
+                token,
             })
         })
     }
 
     fn restore_latest_backup(
         &self,
-        expected_revision: Option<u64>,
+        expected_token: Option<StoreToken>,
     ) -> Result<LoadedWorkspace, StoreError> {
         self.connection.with_exclusive(|connection_store| {
             let connection = connection_store.load_unlocked()?;
             require_json_active(&connection)?;
-            let snapshot = self
-                .repository
-                .restore_latest_backup(expected_revision)
-                .map_err(|error| {
-                    map_repository_error(&self.repository, expected_revision, error)
-                })?;
+            let (snapshot, token) =
+                into_loaded_parts(
+                    self.repository
+                        .restore_latest_backup_versioned(expected_token.as_ref().map(|token| {
+                            (token.workspace_revision, token.generation_sha256.as_str())
+                        }))
+                        .map_err(map_versioned_error)?,
+                );
             Ok(LoadedWorkspace {
                 snapshot,
                 connection,
+                token,
             })
         })
     }
 
     fn mutate(
         &self,
-        expected_revision: u64,
+        expected_token: StoreToken,
         mutation: DomainMutation,
     ) -> Result<LoadedWorkspace, StoreError> {
         self.connection.with_exclusive(|connection_store| {
             let connection = connection_store.load_unlocked()?;
             require_json_active(&connection)?;
-            let before = self.repository.load().map_err(StoreError::Repository)?;
-            if before.revision != expected_revision {
-                return Err(StoreError::RevisionConflict {
-                    expected: expected_revision,
-                    actual: before.revision,
-                });
-            }
-            let snapshot = self
-                .repository
-                .mutate(expected_revision, move |workspace| {
-                    apply_mutation(workspace, mutation)
-                })
-                .map_err(|error| {
-                    map_repository_error(&self.repository, Some(expected_revision), error)
-                })?;
+            let (snapshot, token) = into_loaded_parts(
+                self.repository
+                    .mutate_versioned(
+                        expected_token.workspace_revision,
+                        &expected_token.generation_sha256,
+                        move |workspace| apply_mutation(workspace, mutation),
+                    )
+                    .map_err(map_versioned_error)?,
+            );
             Ok(LoadedWorkspace {
                 snapshot,
                 connection,
+                token,
             })
         })
     }
 }
 
-fn map_repository_error(
-    repository: &WorkspaceRepository,
-    expected_revision: Option<u64>,
-    error: String,
-) -> StoreError {
-    match (error.contains("其他窗口更新"), expected_revision) {
-        (true, Some(expected)) => {
-            let actual = repository
-                .load()
-                .map(|snapshot| snapshot.revision)
-                .unwrap_or(expected);
+fn into_loaded_parts(
+    versioned: VersionedWorkspace,
+) -> (crate::domain::WorkspaceSnapshot, StoreToken) {
+    let token = StoreToken {
+        workspace_revision: versioned.snapshot.revision,
+        generation_sha256: versioned.generation_sha256,
+    };
+    (versioned.snapshot, token)
+}
+
+fn map_versioned_error(error: VersionedRepositoryError) -> StoreError {
+    match error {
+        VersionedRepositoryError::RevisionConflict { expected, actual } => {
             StoreError::RevisionConflict { expected, actual }
         }
-        _ => StoreError::Repository(error),
+        VersionedRepositoryError::GenerationConflict { expected, actual } => {
+            StoreError::GenerationConflict { expected, actual }
+        }
+        VersionedRepositoryError::Repository(message) => StoreError::Repository(message),
     }
 }
 
@@ -211,7 +219,10 @@ mod tests {
         let store = JsonWorkspaceStore::new(directory.path());
         assert!(matches!(
             store.mutate(
-                0,
+                StoreToken {
+                    workspace_revision: 0,
+                    generation_sha256: "json:0".into(),
+                },
                 DomainMutation::CreateProject {
                     name: "不得写入".into(),
                     description: String::new(),
@@ -236,9 +247,10 @@ mod tests {
     fn adapter_preserves_repository_compare_and_swap() {
         let directory = tempfile::tempdir().unwrap();
         let store = JsonWorkspaceStore::new(directory.path());
+        let initial = store.load().unwrap().token;
         let saved = store
             .mutate(
-                0,
+                initial.clone(),
                 DomainMutation::CreateProject {
                     name: "第一个项目".into(),
                     description: String::new(),
@@ -246,9 +258,10 @@ mod tests {
             )
             .unwrap();
         assert_eq!(saved.snapshot.revision, 1);
+        assert_eq!(saved.token.workspace_revision, 1);
         assert!(matches!(
             store.mutate(
-                0,
+                initial,
                 DomainMutation::CreateProject {
                     name: "陈旧写入".into(),
                     description: String::new(),
@@ -262,24 +275,26 @@ mod tests {
         let loaded = store.load().unwrap();
         assert_eq!(loaded.snapshot.revision, 1);
         assert_eq!(loaded.snapshot.projects.len(), 1);
+        assert_eq!(loaded.token, saved.token);
     }
 
     #[test]
     fn backup_restore_preserves_revision_compare_and_swap() {
         let directory = tempfile::tempdir().unwrap();
         let store = JsonWorkspaceStore::new(directory.path());
-        store
+        let initial = store.load().unwrap().token;
+        let first = store
             .mutate(
-                0,
+                initial,
                 DomainMutation::CreateProject {
                     name: "第一个项目".into(),
                     description: String::new(),
                 },
             )
             .unwrap();
-        store
+        let second = store
             .mutate(
-                1,
+                first.token,
                 DomainMutation::CreateProject {
                     name: "第二个项目".into(),
                     description: String::new(),
@@ -288,14 +303,41 @@ mod tests {
             .unwrap();
 
         assert!(matches!(
-            store.restore_latest_backup(Some(1)),
+            store.restore_latest_backup(Some(StoreToken {
+                workspace_revision: 1,
+                generation_sha256: second.token.generation_sha256.clone(),
+            })),
             Err(StoreError::RevisionConflict {
                 expected: 1,
                 actual: 2
             })
         ));
-        let restored = store.restore_latest_backup(Some(2)).unwrap();
+        let restored = store.restore_latest_backup(Some(second.token)).unwrap();
         assert_eq!(restored.snapshot.revision, 3);
+        assert_eq!(restored.token.workspace_revision, 3);
         assert_eq!(restored.snapshot.projects.len(), 1);
+    }
+
+    #[test]
+    fn same_revision_with_wrong_generation_is_rejected() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = JsonWorkspaceStore::new(directory.path());
+        let actual = store.load().unwrap().token;
+        let forged = StoreToken {
+            workspace_revision: actual.workspace_revision,
+            generation_sha256: "json-sha256:wrong".into(),
+        };
+        assert!(matches!(
+            store.mutate(
+                forged,
+                DomainMutation::CreateProject {
+                    name: "不得写入".into(),
+                    description: String::new(),
+                }
+            ),
+            Err(StoreError::GenerationConflict { expected, actual })
+                if expected == "json-sha256:wrong" && actual == "json:0"
+        ));
+        assert_eq!(store.load().unwrap().snapshot.revision, 0);
     }
 }

@@ -1,4 +1,5 @@
 use crate::domain::{touch, WorkspaceSnapshot};
+use sha2::{Digest, Sha256};
 use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
@@ -9,6 +10,19 @@ use ulid::Ulid;
 
 const BACKUP_COUNT: usize = 3;
 const STALE_LOCK_AFTER: Duration = Duration::from_secs(5 * 60);
+
+#[derive(Debug, Clone)]
+pub struct VersionedWorkspace {
+    pub snapshot: WorkspaceSnapshot,
+    pub generation_sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VersionedRepositoryError {
+    RevisionConflict { expected: u64, actual: u64 },
+    GenerationConflict { expected: String, actual: String },
+    Repository(String),
+}
 
 pub struct WorkspaceRepository {
     path: PathBuf,
@@ -36,6 +50,86 @@ impl WorkspaceRepository {
             return Ok(WorkspaceSnapshot::default());
         }
         self.read_snapshot(&self.path)
+    }
+
+    pub fn load_versioned(&self) -> Result<VersionedWorkspace, VersionedRepositoryError> {
+        let _lock = self
+            .acquire_lock()
+            .map_err(VersionedRepositoryError::Repository)?;
+        self.read_current_versioned_unlocked()
+            .map_err(VersionedRepositoryError::Repository)
+    }
+
+    pub fn mutate_versioned<F>(
+        &self,
+        expected_revision: u64,
+        expected_generation: &str,
+        operation: F,
+    ) -> Result<VersionedWorkspace, VersionedRepositoryError>
+    where
+        F: FnOnce(&mut WorkspaceSnapshot) -> Result<(), String>,
+    {
+        let _lock = self
+            .acquire_lock()
+            .map_err(VersionedRepositoryError::Repository)?;
+        let mut current = self
+            .read_current_versioned_unlocked()
+            .map_err(VersionedRepositoryError::Repository)?;
+        validate_versioned_expectation(&current, expected_revision, expected_generation)?;
+        operation(&mut current.snapshot).map_err(VersionedRepositoryError::Repository)?;
+        touch(&mut current.snapshot);
+        current
+            .snapshot
+            .validate()
+            .map_err(VersionedRepositoryError::Repository)?;
+        self.save(&current.snapshot)
+            .map_err(VersionedRepositoryError::Repository)?;
+        self.read_current_versioned_unlocked()
+            .map_err(VersionedRepositoryError::Repository)
+    }
+
+    pub fn restore_latest_backup_versioned(
+        &self,
+        expected: Option<(u64, &str)>,
+    ) -> Result<VersionedWorkspace, VersionedRepositoryError> {
+        let _lock = self
+            .acquire_lock()
+            .map_err(VersionedRepositoryError::Repository)?;
+        let current = self
+            .read_current_versioned_unlocked()
+            .map_err(VersionedRepositoryError::Repository)?;
+        if let Some((revision, generation)) = expected {
+            validate_versioned_expectation(&current, revision, generation)?;
+        }
+        let mut errors = Vec::new();
+        for slot in 1..=BACKUP_COUNT {
+            let backup = self.backup_path(slot);
+            if !backup.exists() {
+                continue;
+            }
+            match self.read_snapshot(&backup) {
+                Ok(mut snapshot) => {
+                    snapshot.revision = current.snapshot.revision.max(snapshot.revision) + 1;
+                    snapshot.updated_at = chrono::Utc::now().to_rfc3339();
+                    snapshot
+                        .validate()
+                        .map_err(VersionedRepositoryError::Repository)?;
+                    self.preserve_current_before_restore()
+                        .map_err(VersionedRepositoryError::Repository)?;
+                    self.write_atomic(&snapshot)
+                        .map_err(VersionedRepositoryError::Repository)?;
+                    return self
+                        .read_current_versioned_unlocked()
+                        .map_err(VersionedRepositoryError::Repository);
+                }
+                Err(error) => errors.push(format!("{}：{error}", backup.display())),
+            }
+        }
+        Err(VersionedRepositoryError::Repository(if errors.is_empty() {
+            "没有可恢复的工作区备份".into()
+        } else {
+            format!("没有有效的工作区备份：{}", errors.join("；"))
+        }))
     }
 
     pub fn mutate<F>(
@@ -101,8 +195,27 @@ impl WorkspaceRepository {
     }
 
     fn read_snapshot(&self, path: &Path) -> Result<WorkspaceSnapshot, String> {
-        let raw = fs::read_to_string(path).map_err(|error| format!("无法读取工作区：{error}"))?;
-        let snapshot: WorkspaceSnapshot = serde_json::from_str(&raw)
+        let raw = fs::read(path).map_err(|error| format!("无法读取工作区：{error}"))?;
+        Self::parse_snapshot_bytes(&raw)
+    }
+
+    fn read_current_versioned_unlocked(&self) -> Result<VersionedWorkspace, String> {
+        if !self.path.exists() {
+            return Ok(VersionedWorkspace {
+                snapshot: WorkspaceSnapshot::default(),
+                generation_sha256: "json:0".into(),
+            });
+        }
+        let raw = fs::read(&self.path).map_err(|error| format!("无法读取工作区：{error}"))?;
+        let snapshot = Self::parse_snapshot_bytes(&raw)?;
+        Ok(VersionedWorkspace {
+            snapshot,
+            generation_sha256: format!("json-sha256:{:x}", Sha256::digest(&raw)),
+        })
+    }
+
+    fn parse_snapshot_bytes(raw: &[u8]) -> Result<WorkspaceSnapshot, String> {
+        let snapshot: WorkspaceSnapshot = serde_json::from_slice(raw)
             .map_err(|error| format!("工作区数据损坏，原文件已保留：{error}"))?;
         if snapshot.schema_version != 1 {
             return Err(format!(
@@ -242,6 +355,26 @@ impl WorkspaceRepository {
     }
 }
 
+fn validate_versioned_expectation(
+    current: &VersionedWorkspace,
+    expected_revision: u64,
+    expected_generation: &str,
+) -> Result<(), VersionedRepositoryError> {
+    if current.snapshot.revision != expected_revision {
+        return Err(VersionedRepositoryError::RevisionConflict {
+            expected: expected_revision,
+            actual: current.snapshot.revision,
+        });
+    }
+    if current.generation_sha256 != expected_generation {
+        return Err(VersionedRepositoryError::GenerationConflict {
+            expected: expected_generation.into(),
+            actual: current.generation_sha256.clone(),
+        });
+    }
+    Ok(())
+}
+
 #[cfg(unix)]
 fn process_is_alive(pid: u32) -> bool {
     let Ok(pid) = libc::pid_t::try_from(pid) else {
@@ -260,6 +393,7 @@ fn process_is_alive(_pid: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
 
     #[test]
     fn persists_and_restores_workspace() {
@@ -299,6 +433,63 @@ mod tests {
         assert_eq!(current.revision, 1);
         assert_eq!(current.projects.len(), 1);
         assert_eq!(current.projects[0].name, "第一个项目");
+    }
+
+    #[test]
+    fn versioned_load_snapshot_and_generation_come_from_same_bytes() {
+        let directory = tempfile::tempdir().unwrap();
+        let repository = WorkspaceRepository::new(directory.path());
+        let initial = repository.load_versioned().unwrap();
+        repository
+            .mutate_versioned(
+                initial.snapshot.revision,
+                &initial.generation_sha256,
+                |workspace| {
+                    workspace.create_project("一致性项目".into(), String::new())?;
+                    Ok(())
+                },
+            )
+            .unwrap();
+
+        let loaded = repository.load_versioned().unwrap();
+        let raw = fs::read(&repository.path).unwrap();
+        let parsed: WorkspaceSnapshot = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(loaded.snapshot.revision, parsed.revision);
+        assert_eq!(loaded.snapshot.projects[0].name, parsed.projects[0].name);
+        assert_eq!(
+            loaded.generation_sha256,
+            format!("json-sha256:{:x}", Sha256::digest(raw))
+        );
+    }
+
+    #[test]
+    fn versioned_mutation_rejects_same_revision_different_bytes_before_operation() {
+        let directory = tempfile::tempdir().unwrap();
+        let repository = WorkspaceRepository::new(directory.path());
+        let initial = repository.load_versioned().unwrap();
+        let saved = repository
+            .mutate_versioned(
+                initial.snapshot.revision,
+                &initial.generation_sha256,
+                |_| Ok(()),
+            )
+            .unwrap();
+        let value: serde_json::Value =
+            serde_json::from_slice(&fs::read(&repository.path).unwrap()).unwrap();
+        fs::write(&repository.path, serde_json::to_vec(&value).unwrap()).unwrap();
+        let operation_called = Cell::new(false);
+        let error = repository
+            .mutate_versioned(saved.snapshot.revision, &saved.generation_sha256, |_| {
+                operation_called.set(true);
+                Ok(())
+            })
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            VersionedRepositoryError::GenerationConflict { .. }
+        ));
+        assert!(!operation_called.get());
+        assert_eq!(repository.load().unwrap().revision, saved.snapshot.revision);
     }
 
     #[test]
