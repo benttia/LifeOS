@@ -1,6 +1,8 @@
 mod commands;
 mod domain;
 mod repository;
+#[allow(dead_code)] // Wired into Tauri commands after the Vault store and router are complete.
+mod storage;
 pub mod vault;
 
 use std::sync::Mutex;

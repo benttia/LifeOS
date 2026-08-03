@@ -1,0 +1,121 @@
+pub mod connection;
+pub mod json_store;
+
+use crate::domain::WorkspaceSnapshot;
+use connection::{ConnectionSnapshot, StorageConnection};
+use std::{error::Error, fmt};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum DomainMutation {
+    CreateProject {
+        name: String,
+        description: String,
+    },
+    CreateNote {
+        project_id: String,
+        parent_id: Option<String>,
+        kind: String,
+        title: String,
+    },
+    UpdateNote {
+        note_id: String,
+        title: String,
+        content: String,
+    },
+    CreateGoal {
+        project_id: String,
+        title: String,
+        goal_type: String,
+        current_value: Option<f64>,
+        target_value: Option<f64>,
+        unit: Option<String>,
+        deadline: Option<String>,
+        source_note_ids: Vec<String>,
+    },
+    UpdateGoal {
+        goal_id: String,
+        title: String,
+        current_value: Option<f64>,
+        target_value: Option<f64>,
+        unit: Option<String>,
+        deadline: Option<String>,
+        status: String,
+        source_note_ids: Vec<String>,
+    },
+    CreateAction {
+        project_id: String,
+        goal_id: Option<String>,
+        title: String,
+        source_note_ids: Vec<String>,
+    },
+    SetActionStatus {
+        action_id: String,
+        status: String,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct LoadedWorkspace {
+    pub snapshot: WorkspaceSnapshot,
+    pub connection: ConnectionSnapshot,
+}
+
+pub trait WorkspaceStore {
+    fn load(&self) -> Result<LoadedWorkspace, StoreError>;
+    fn restore_latest_backup(
+        &self,
+        expected_revision: Option<u64>,
+    ) -> Result<LoadedWorkspace, StoreError>;
+    fn mutate(
+        &self,
+        expected_revision: u64,
+        mutation: DomainMutation,
+    ) -> Result<LoadedWorkspace, StoreError>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StoreError {
+    Io(String),
+    CorruptConnection(String),
+    UnsupportedConnectionVersion(u32),
+    WriteLocked(Box<StorageConnection>),
+    RevisionConflict { expected: u64, actual: u64 },
+    ConnectionGenerationConflict { expected: u64, actual: u64 },
+    InvalidConnectionTransition { from: String, to: String },
+    RecoveryRequired(String),
+    VaultUnavailable(String),
+    StorageLocked(String),
+    Repository(String),
+}
+
+impl fmt::Display for StoreError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(message) => write!(formatter, "存储 I/O 错误：{message}"),
+            Self::CorruptConnection(message) => {
+                write!(formatter, "存储连接配置损坏，原文件已保留：{message}")
+            }
+            Self::UnsupportedConnectionVersion(version) => {
+                write!(formatter, "不支持存储连接配置版本 {version}")
+            }
+            Self::WriteLocked(state) => write!(formatter, "当前存储状态禁止业务写入：{state:?}"),
+            Self::RevisionConflict { expected, actual } => write!(
+                formatter,
+                "工作区 revision 冲突：期望 {expected}，当前 {actual}"
+            ),
+            Self::ConnectionGenerationConflict { expected, actual } => write!(
+                formatter,
+                "连接 generation 冲突：期望 {expected}，当前 {actual}"
+            ),
+            Self::InvalidConnectionTransition { from, to } => {
+                write!(formatter, "非法存储状态转换：{from} -> {to}")
+            }
+            Self::RecoveryRequired(message) => write!(formatter, "存储需要恢复：{message}"),
+            Self::VaultUnavailable(message) => write!(formatter, "Vault 当前不可用：{message}"),
+            Self::StorageLocked(message) => write!(formatter, "storage lock 不可用：{message}"),
+            Self::Repository(message) => write!(formatter, "JSON 工作区错误：{message}"),
+        }
+    }
+}
+
+impl Error for StoreError {}
