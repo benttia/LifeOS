@@ -1,6 +1,7 @@
 pub mod connection;
 pub mod document;
 pub mod json_store;
+pub mod transaction;
 
 use crate::domain::WorkspaceSnapshot;
 use connection::{ConnectionSnapshot, StorageConnection};
