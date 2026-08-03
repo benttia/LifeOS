@@ -92,6 +92,57 @@ pub(crate) struct VerifiedRollback {
     txid: String,
 }
 
+/// Linear proof that an attempted Continue installed no migration-owned facts.
+/// It is constructible only while holding the Vault guard.
+pub(crate) struct VerifiedNoMigrationFacts {
+    txid: String,
+    vault_path: String,
+}
+
+impl VerifiedNoMigrationFacts {
+    pub(crate) fn txid(&self) -> &str {
+        &self.txid
+    }
+
+    pub(crate) fn vault_path(&self) -> &str {
+        &self.vault_path
+    }
+}
+
+pub(crate) fn verify_no_migration_facts_guarded(
+    guard: &VaultTransactionGuard<'_>,
+    txid: &str,
+) -> Result<VerifiedNoMigrationFacts, String> {
+    validate_migration_txid(txid)?;
+    let root = guard.root();
+    for relative in [ACTIVATION_SEAL, WORKSPACE_PATH, ".lifeos/connection.json"] {
+        if root.safe_path(Path::new(relative))?.exists() {
+            return Err(format!("迁移已存在正式事实：{relative}"));
+        }
+    }
+    let journal = root.safe_path(&journal_relative(txid))?;
+    if journal.exists() {
+        return Err("迁移已存在 journal".into());
+    }
+    let journal_dir = root.safe_path(Path::new(".lifeos/journal"))?;
+    if journal_dir.exists()
+        && fs::read_dir(&journal_dir)
+            .map_err(|error| format!("无法检查 journal：{error}"))?
+            .next()
+            .is_some()
+    {
+        return Err("Vault 存在迁移 journal，不能自动回退".into());
+    }
+    let import = root.safe_path(&PathBuf::from(".lifeos-import").join(txid))?;
+    if import.exists() {
+        return Err("迁移临时树仍存在，不能自动回退".into());
+    }
+    Ok(VerifiedNoMigrationFacts {
+        txid: txid.into(),
+        vault_path: root.path().to_string_lossy().into_owned(),
+    })
+}
+
 impl VerifiedRollback {
     pub(crate) fn txid(&self) -> &str {
         &self.txid
@@ -286,8 +337,15 @@ pub fn dry_run_json_to_vault(
     json_path: &Path,
 ) -> Result<MigrationReport, String> {
     let source = fs::read(json_path).map_err(|error| format!("无法读取源 JSON：{error}"))?;
+    dry_run_json_bytes_to_vault(root, &source)
+}
+
+pub(crate) fn dry_run_json_bytes_to_vault(
+    root: &VaultRoot,
+    source: &[u8],
+) -> Result<MigrationReport, String> {
     let snapshot: WorkspaceSnapshot =
-        serde_json::from_slice(&source).map_err(|error| format!("无法解析源 JSON：{error}"))?;
+        serde_json::from_slice(source).map_err(|error| format!("无法解析源 JSON：{error}"))?;
     snapshot.validate()?;
     let files = plan_snapshot(&snapshot)?;
     let mut conflicts = Vec::new();
@@ -295,7 +353,7 @@ pub fn dry_run_json_to_vault(
     let _ = detect_plan_collisions(root, &files, &mut conflicts, &mut warnings)?;
     Ok(MigrationReport {
         txid: Ulid::new().to_string(),
-        source_sha256: sha256_bytes(&source),
+        source_sha256: sha256_bytes(source),
         expected_files: files.len(),
         mappings: files.iter().map(|file| file.mapping.clone()).collect(),
         conflicts,

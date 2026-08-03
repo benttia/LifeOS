@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { commandErrorOf, mergeStoreNotices, repository, type CommandError, type GoalUpdate, type StoreNotice, type StoreToken, type WorkspaceResult } from "./repository";
+import { migrationResultOutcome, storageActionVisibility, storageSettingsApi, storageStateLabel, writeFailureRefreshOutcome, type MigrationSummary, type StorageMigrationResult, type StorageStatus } from "./storage-settings";
 import { buildNoteTree, goalProgress, type ActionStatus, type GoalStatus, type NoteKind, type NoteNode, type WorkspaceSnapshot } from "./types";
 
 type Tab = "notes" | "goals" | "actions";
@@ -12,6 +13,7 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<CommandError | null>(null);
   const [showProjectForm, setShowProjectForm] = useState(false);
+  const [showStorageSettings, setShowStorageSettings] = useState(false);
   const [noteDirty, setNoteDirty] = useState(false);
   const [notice, setNotice] = useState("");
   const [actionGoalFilter, setActionGoalFilter] = useState("");
@@ -20,6 +22,7 @@ export function App() {
   const busyRef = useRef(false);
   const requestRef = useRef(0);
   const workspace = store?.snapshot ?? null;
+  const desktop = Boolean(window.__TAURI_INTERNALS__);
 
   function applyResult(result: WorkspaceResult) {
     const next = { snapshot: result.snapshot, token: result.token, notices: mergeStoreNotices(storeRef.current?.notices ?? [], result.notices) };
@@ -89,20 +92,31 @@ export function App() {
     }
   }
 
+  async function executeStorage<T>(operation: () => Promise<T>): Promise<T | null> {
+    const requestId = beginRequest();
+    if (requestId == null) return null;
+    try {
+      return await operation();
+    } finally {
+      finishRequest(requestId);
+    }
+  }
+
   function confirmLeave() { return !noteDirty || window.confirm("当前笔记有未保存的修改。放弃修改并继续吗？"); }
   function openProjectForm() { if (confirmLeave()) setShowProjectForm(true); }
-  async function reload() {
-    if (!confirmLeave()) return;
+  async function reload(skipDirtyConfirm = false): Promise<boolean> {
+    if (!skipDirtyConfirm && !confirmLeave()) return false;
     const requestId = beginRequest();
-    if (requestId == null) return;
+    if (requestId == null) return false;
     setFailure(null);
     try {
       const result = await repository.load();
-      if (requestRef.current !== requestId) return;
+      if (requestRef.current !== requestId) return false;
       applyResult(result);
       setProjectId((current) => result.snapshot.projects.some((item) => item.id === current) ? current : result.snapshot.projects[0]?.id ?? null);
       setNoteDirty(false); setNotice("已重新加载本地工作区");
-    } catch (reason) { setFailure(commandErrorOf(reason)); }
+      return true;
+    } catch (reason) { setFailure(commandErrorOf(reason)); return false; }
     finally { finishRequest(requestId); }
   }
   async function restore() {
@@ -119,7 +133,7 @@ export function App() {
     finally { finishRequest(requestId); }
   }
 
-  if (!workspace) return <main className="boot"><span className="brand-orb">◒</span><h1>LifeOS</h1><p>{failure?.message || "正在打开你的本地工作区…"}</p>{failure?.canRestoreBackup && <button className="primary" disabled={busy} onClick={restore}>恢复最近备份</button>}</main>;
+  if (!workspace) return <><main className="boot"><span className="brand-orb">◒</span><h1>LifeOS</h1><p>{failure?.message || "正在打开你的本地工作区…"}</p>{failure && <button className="text-button boot-storage-button" disabled={busy} onClick={() => setShowStorageSettings(true)}>存储设置 / 恢复</button>}{failure?.canRestoreBackup && <button className="primary" disabled={busy} onClick={restore}>恢复最近备份</button>}</main>{showStorageSettings && <StorageSettingsModal desktop={desktop} busy={busy} execute={executeStorage} confirmDiscard={confirmLeave} onReload={() => reload(true)} onClose={() => setShowStorageSettings(false)} />}</>;
 
   return (
     <main className="shell">
@@ -129,16 +143,16 @@ export function App() {
         <nav className="project-nav">
           {workspace.projects.filter((item) => item.status !== "archived").map((item) => <button className={item.id === projectId ? "active" : ""} key={item.id} onClick={() => { if (!confirmLeave()) return; setNoteDirty(false); setActionGoalFilter(""); setProjectId(item.id); setTab("notes"); }}><span>◇</span><div><strong>{item.name}</strong><small>{workspace.notes.filter((note) => note.projectId === item.id && note.kind === "document").length} 篇笔记 · {workspace.actions.filter((action) => action.projectId === item.id && !["completed", "cancelled"].includes(action.status)).length} 项行动</small></div></button>)}
         </nav>
-        <footer><span>本地数据</span><b>Revision {workspace.revision}</b></footer>
+        <footer className="sidebar-footer"><div><span>本地数据</span><b>Revision {workspace.revision}</b></div><button className="storage-settings-button" disabled={busy} onClick={() => setShowStorageSettings(true)}>⚙ 存储设置</button></footer>
       </aside>
 
       <section className="workspace">
-        {failure && <div className="error-banner" role="alert"><span>{failure.message}{failure.requiresReload ? " 请重新加载后再试。" : ""}</span><div>{failure.canRestoreBackup && <button className="text-button" disabled={busy} onClick={restore}>恢复备份</button>}<button className="text-button" disabled={busy} onClick={reload}>重新加载</button><button onClick={() => setFailure(null)}>×</button></div></div>}
+        {failure && <div className="error-banner" role="alert"><span>{failure.message}{failure.requiresReload ? " 请重新加载后再试。" : ""}</span><div>{failure.canRestoreBackup && <button className="text-button" disabled={busy} onClick={restore}>恢复备份</button>}<button className="text-button" disabled={busy} onClick={() => void reload()}>重新加载</button><button onClick={() => setFailure(null)}>×</button></div></div>}
         {notice && <div className="success-banner" role="status">{notice}<button onClick={() => setNotice("")}>×</button></div>}
         {(store?.notices ?? []).map((item) => <div className="storage-warning" role="status" key={`${item.kind}:${item.txid}`}><div><strong>数据已保存，存储清理待完成</strong><span>{item.message}</span></div><button aria-label="关闭存储警告" onClick={() => setStore((current) => { if (!current) return current; const next = { ...current, notices: current.notices.filter((notice) => !(notice.kind === item.kind && notice.txid === item.txid)) }; storeRef.current = next; return next; })}>×</button></div>)}
         {!project ? <EmptyWorkspace onCreate={openProjectForm} /> : <>
           <header className="project-header"><div><span className="eyebrow">PROJECT WORKSPACE</span><h1>{project.name}</h1><p>{project.description || "在一个项目里连接资料、方向与下一步行动。"}</p></div><div className="header-stats"><span><b>{workspace.notes.filter((item) => item.projectId === project.id && item.kind === "document").length}</b> 笔记</span><span><b>{workspace.goals.filter((item) => item.projectId === project.id && item.status === "active").length}</b> 目标</span><span><b>{workspace.actions.filter((item) => item.projectId === project.id && !["completed", "cancelled"].includes(item.status)).length}</b> 待办</span></div></header>
-          <nav className="tabs" aria-label="项目内容"><button className={tab === "notes" ? "active" : ""} onClick={() => { if (tab === "notes") return; if (confirmLeave()) { setSourceContext(null); setNoteDirty(false); setTab("notes"); } }}>笔记</button><button className={tab === "goals" ? "active" : ""} onClick={() => { if (tab === "goals") return; if (confirmLeave()) { setSourceContext(null); setNoteDirty(false); setTab("goals"); } }}>目标</button><button className={tab === "actions" ? "active" : ""} onClick={() => { if (tab === "actions") return; if (confirmLeave()) { setSourceContext(null); setNoteDirty(false); setTab("actions"); } }}>行动</button><span className="tab-tools"><button disabled={busy} onClick={reload}>↻ 重新加载</button></span></nav>
+          <nav className="tabs" aria-label="项目内容"><button className={tab === "notes" ? "active" : ""} onClick={() => { if (tab === "notes") return; if (confirmLeave()) { setSourceContext(null); setNoteDirty(false); setTab("notes"); } }}>笔记</button><button className={tab === "goals" ? "active" : ""} onClick={() => { if (tab === "goals") return; if (confirmLeave()) { setSourceContext(null); setNoteDirty(false); setTab("goals"); } }}>目标</button><button className={tab === "actions" ? "active" : ""} onClick={() => { if (tab === "actions") return; if (confirmLeave()) { setSourceContext(null); setNoteDirty(false); setTab("actions"); } }}>行动</button><span className="tab-tools"><button disabled={busy} onClick={() => void reload()}>↻ 重新加载</button></span></nav>
           {tab === "notes" && <NotesWorkspace workspace={workspace} projectId={project.id} busy={busy} run={run} onDirtyChange={setNoteDirty} onCreateFromNote={(target, noteId) => { if (!confirmLeave()) return; setSourceContext({ target, noteId }); setNoteDirty(false); setTab(target); }} />}
           {tab === "goals" && <GoalsWorkspace workspace={workspace} projectId={project.id} busy={busy} run={run} initialSourceNoteId={sourceContext?.target === "goals" ? sourceContext.noteId : null} onShowActions={(goalId) => { setSourceContext(null); setActionGoalFilter(goalId); setTab("actions"); }} />}
           {tab === "actions" && <ActionsWorkspace workspace={workspace} projectId={project.id} busy={busy} run={run} initialSourceNoteId={sourceContext?.target === "actions" ? sourceContext.noteId : null} filterGoalId={actionGoalFilter} onFilterGoalId={setActionGoalFilter} />}
@@ -146,8 +160,125 @@ export function App() {
       </section>
 
       {showProjectForm && <ProjectDialog busy={busy} onClose={() => setShowProjectForm(false)} onSubmit={(name, description) => run((token) => repository.createProject(token, name, description), (next) => { setProjectId(next.projects.at(-1)?.id ?? null); setShowProjectForm(false); }, "项目已创建") } />}
+      {showStorageSettings && <StorageSettingsModal desktop={desktop} busy={busy} execute={executeStorage} confirmDiscard={confirmLeave} onReload={() => reload(true)} onClose={() => setShowStorageSettings(false)} />}
     </main>
   );
+}
+
+type ExecuteStorage = <T>(operation: () => Promise<T>) => Promise<T | null>;
+
+function StorageSettingsModal({ desktop, busy, execute, confirmDiscard, onReload, onClose }: { desktop: boolean; busy: boolean; execute: ExecuteStorage; confirmDiscard: () => boolean; onReload: () => Promise<boolean>; onClose: () => void }) {
+  const [status, setStatus] = useState<StorageStatus | null>(null);
+  const [selectedPath, setSelectedPath] = useState("");
+  const [preview, setPreview] = useState<MigrationSummary | null>(null);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const statusRequestedRef = useRef(false);
+  const visibility = storageActionVisibility(status, preview, desktop);
+  const cleanupPending = status?.state === "vaultActiveCleanupPending";
+
+  useEffect(() => {
+    if (!desktop || statusRequestedRef.current) return;
+    statusRequestedRef.current = true;
+    execute(storageSettingsApi.status).then((next) => { if (next) setStatus(next); }).catch((reason: unknown) => setError(errorMessage(reason)));
+  }, []);
+
+  async function chooseAndPreview() {
+    setError(""); setMessage("");
+    try {
+      const result = await execute(async () => {
+        const vaultPath = await storageSettingsApi.chooseDirectory();
+        if (!vaultPath) return null;
+        return { vaultPath, summary: await storageSettingsApi.preview(vaultPath) };
+      });
+      if (!result) return;
+      setSelectedPath(result.vaultPath); setPreview(result.summary);
+      setMessage(result.summary.conflicts.length ? "预检发现冲突，请处理后重新选择并预检。" : "预检完成，可以确认迁移。此时尚未写入 Vault。");
+    } catch (reason) { setError(errorMessage(reason)); }
+  }
+
+  async function applyMigrationResult(result: StorageMigrationResult) {
+    const outcome = migrationResultOutcome(result);
+    setStatus(result.status);
+    if (outcome.mustRepreview) {
+      setSelectedPath("");
+      setPreview(null);
+    } else {
+      setPreview(outcome.cleanupPending ? null : result.summary ?? preview);
+    }
+    setMessage(outcome.message);
+    if (outcome.shouldReload && await onReload()) onClose();
+  }
+
+  async function reconcileWriteFailure(reason: unknown) {
+    setError(errorMessage(reason));
+    try {
+      const refreshed = await execute(storageSettingsApi.status);
+      if (!refreshed) return;
+      const outcome = writeFailureRefreshOutcome(refreshed);
+      setStatus(refreshed);
+      setMessage(outcome.message);
+      if (outcome.mustRepreview) {
+        setSelectedPath("");
+        setPreview(null);
+      } else if (outcome.cleanupPending) {
+        setPreview(null);
+      }
+      if (outcome.shouldReload && await onReload()) onClose();
+    } catch {
+      // Best effort only: a failed status read must never trigger an automatic write retry.
+    }
+  }
+
+  async function startMigration() {
+    if (!status || !selectedPath || !visibility.startMigration) return;
+    if (!confirmDiscard()) return;
+    if (!window.confirm(`即将把当前 LifeOS 工作区迁移到：\n${selectedPath}\n\n迁移会写入所列文件。确定开始吗？`)) return;
+    setError(""); setMessage("");
+    try {
+      const result = await execute(() => storageSettingsApi.start(status.connectionGeneration, selectedPath));
+      if (!result) return;
+      await applyMigrationResult(result);
+    } catch (reason) { await reconcileWriteFailure(reason); }
+  }
+
+  async function resumeMigration() {
+    const transactionId = status?.transactionId;
+    if (!transactionId || !visibility.resume || !confirmDiscard()) return;
+    if (!window.confirm("继续上次未完成的存储迁移吗？")) return;
+    setError(""); setMessage("");
+    try {
+      const result = await execute(() => storageSettingsApi.resume(transactionId));
+      if (!result) return;
+      await applyMigrationResult(result);
+    } catch (reason) { await reconcileWriteFailure(reason); }
+  }
+
+  async function rollbackMigration() {
+    const transactionId = status?.transactionId;
+    if (!transactionId || !visibility.rollback || !confirmDiscard()) return;
+    if (!window.confirm("回滚会撤销上次未完成的迁移并恢复迁移前的存储状态。确定回滚吗？")) return;
+    setError(""); setMessage("");
+    try {
+      const next = await execute(() => storageSettingsApi.rollback(transactionId));
+      if (!next) return;
+      setStatus(next); setPreview(null); setMessage(next.message);
+      if (await onReload()) onClose();
+    } catch (reason) { await reconcileWriteFailure(reason); }
+  }
+
+  return <div className="dialog-backdrop" role="presentation"><section className="dialog storage-dialog" role="dialog" aria-modal="true" aria-labelledby="storage-settings-title"><button type="button" className="dialog-close" disabled={busy || cleanupPending} title={cleanupPending ? "请先继续迁移，完成旧存储清理" : undefined} onClick={onClose}>×</button><span className="eyebrow">LOCAL STORAGE</span><h2 id="storage-settings-title">存储设置与恢复</h2>{!desktop ? <div className="desktop-only-note"><strong>仅桌面 App 可用</strong><p>浏览器开发模式不会连接、扫描或模拟 Obsidian Vault。请在 LifeOS 桌面 App 中进行存储迁移。</p></div> : <>{!status && !error && <p className="storage-loading">正在读取当前存储状态…</p>}{status && <div className="storage-status-card"><div><span>当前状态</span><strong>{storageStateLabel(status.state)}</strong></div><p>{status.message || "本地存储连接正常。"}</p>{(selectedPath || status.vaultPath) && <div className="storage-path"><span>Vault 路径</span><code>{selectedPath || status.vaultPath}</code></div>}</div>}{preview && <MigrationPreview summary={preview} />}{error && <div className="storage-modal-error" role="alert">{error}</div>}{message && <div className="storage-modal-message" role="status">{message}</div>}<div className="storage-actions">{visibility.chooseDirectory && <button className="text-button storage-secondary" disabled={busy} onClick={chooseAndPreview}>{preview ? "重新选择并预检" : "选择 Vault 并预检"}</button>}{visibility.resume && <button className="primary" disabled={busy} onClick={resumeMigration}>继续迁移</button>}{visibility.rollback && <button className="storage-danger" disabled={busy} onClick={rollbackMigration}>回滚迁移</button>}{visibility.startMigration && <button className="primary" disabled={busy} onClick={startMigration}>确认并开始迁移</button>}</div></>}</section></div>;
+}
+
+function MigrationPreview({ summary }: { summary: MigrationSummary }) {
+  return <section className="storage-preview"><header><div><span className="eyebrow">MIGRATION PREVIEW</span><h3>迁移预检</h3></div><strong>{summary.expectedFiles} 个文件</strong></header>{summary.mappings.length > 0 && <div className="migration-section"><h4>预计写入</h4><ul className="migration-list">{summary.mappings.map((item, index) => <li key={`${item.objectType}:${item.relativePath}:${index}`}><span>{item.objectType}</span><code>{item.relativePath}</code></li>)}</ul></div>}{summary.conflicts.length > 0 && <div className="migration-section migration-conflicts"><h4>冲突（必须先处理）</h4><ul>{summary.conflicts.map((item, index) => <li key={`${item.relativePath}:${index}`}><code>{item.relativePath}</code><span>{item.reason}</span></li>)}</ul></div>}{summary.warnings.length > 0 && <div className="migration-section migration-warnings"><h4>提醒</h4><ul>{summary.warnings.map((item, index) => <li key={`${item}:${index}`}>{item}</li>)}</ul></div>}{summary.applied && <p className="migration-applied">该迁移预检已经应用，不能重复执行。</p>}</section>;
+}
+
+function errorMessage(reason: unknown) {
+  if (reason instanceof Error) return reason.message;
+  if (typeof reason === "string") return reason;
+  if (reason && typeof reason === "object" && "message" in reason && typeof reason.message === "string") return reason.message;
+  return "存储操作失败，请稍后重试。";
 }
 
 function EmptyWorkspace({ onCreate }: { onCreate: () => void }) {

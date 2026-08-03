@@ -1,12 +1,16 @@
 use crate::{
     domain::WorkspaceSnapshot,
     storage::{
-        router::RepositoryRouter, DomainMutation, LoadedWorkspace, StoreError, StoreNotice,
-        StoreToken, WorkspaceStore,
+        connection::{ConnectionSnapshot, RecoveryContext, StorageConnection},
+        migration::{MigrationCoordinator, MigrationOutcome},
+        router::RepositoryRouter,
+        DomainMutation, LoadedWorkspace, StoreError, StoreNotice, StoreToken, WorkspaceStore,
     },
+    vault::MigrationReport,
     AppState,
 };
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager, State};
 
 #[derive(Debug, Clone, Serialize)]
@@ -35,6 +39,50 @@ pub struct CommandError {
     can_restore_backup: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageStatus {
+    state: &'static str,
+    connection_generation: u64,
+    vault_path: Option<String>,
+    transaction_id: Option<String>,
+    message: String,
+    can_preview: bool,
+    can_resume: bool,
+    can_rollback: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MigrationMappingSummary {
+    object_type: String,
+    relative_path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MigrationConflictSummary {
+    relative_path: String,
+    reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MigrationSummary {
+    expected_files: usize,
+    mappings: Vec<MigrationMappingSummary>,
+    conflicts: Vec<MigrationConflictSummary>,
+    warnings: Vec<String>,
+    applied: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageMigrationResult {
+    status: StorageStatus,
+    summary: Option<MigrationSummary>,
+}
+
 impl From<LoadedWorkspace> for WorkspaceResult {
     fn from(loaded: LoadedWorkspace) -> Self {
         Self {
@@ -57,6 +105,194 @@ impl From<StoreNotice> for CommandNotice {
                 txid,
                 message: warning,
             },
+        }
+    }
+}
+
+impl From<ConnectionSnapshot> for StorageStatus {
+    fn from(snapshot: ConnectionSnapshot) -> Self {
+        let generation = snapshot.generation;
+        match snapshot.connection {
+            StorageConnection::JsonActive => Self::new(
+                "jsonActive",
+                generation,
+                None,
+                None,
+                "当前使用应用内 JSON 存储".into(),
+                true,
+                false,
+                false,
+            ),
+            StorageConnection::MigrationLocked { txid, vault_path } => Self::new(
+                "migrationLocked",
+                generation,
+                Some(vault_path),
+                Some(txid),
+                "迁移已锁定，等待继续或回滚".into(),
+                false,
+                true,
+                true,
+            ),
+            StorageConnection::ContinueInProgress { txid, vault_path } => Self::new(
+                "continueInProgress",
+                generation,
+                Some(vault_path),
+                Some(txid),
+                "迁移正在继续，只能恢复继续流程".into(),
+                false,
+                true,
+                false,
+            ),
+            StorageConnection::RollbackInProgress { txid, vault_path } => Self::new(
+                "rollbackInProgress",
+                generation,
+                Some(vault_path),
+                Some(txid),
+                "迁移正在回滚，只能恢复回滚流程".into(),
+                false,
+                false,
+                true,
+            ),
+            StorageConnection::VaultReady {
+                txid, vault_path, ..
+            } => Self::new(
+                "vaultReady",
+                generation,
+                Some(vault_path),
+                Some(txid),
+                "Vault 已验证，等待完成激活".into(),
+                false,
+                true,
+                false,
+            ),
+            StorageConnection::VaultActive { vault_path, .. } => Self::new(
+                "vaultActive",
+                generation,
+                Some(vault_path),
+                None,
+                "当前使用本地 Vault 存储".into(),
+                false,
+                false,
+                false,
+            ),
+            StorageConnection::RecoveryRequired { txid, context, .. } => {
+                Self::from_recovery(generation, txid, context)
+            }
+        }
+    }
+}
+
+impl StorageStatus {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        state: &'static str,
+        connection_generation: u64,
+        vault_path: Option<String>,
+        transaction_id: Option<String>,
+        message: String,
+        can_preview: bool,
+        can_resume: bool,
+        can_rollback: bool,
+    ) -> Self {
+        Self {
+            state,
+            connection_generation,
+            vault_path,
+            transaction_id,
+            message,
+            can_preview,
+            can_resume,
+            can_rollback,
+        }
+    }
+
+    fn from_recovery(generation: u64, txid: String, context: RecoveryContext) -> Self {
+        let (vault_path, message, can_resume, can_rollback) = match context {
+            RecoveryContext::MigrationLocked { vault_path } => (
+                vault_path,
+                "迁移在锁定阶段中断，可以继续或回滚".into(),
+                true,
+                true,
+            ),
+            RecoveryContext::ContinueInProgress { vault_path } => (
+                vault_path,
+                "迁移在继续阶段中断，只能恢复继续流程".into(),
+                true,
+                false,
+            ),
+            RecoveryContext::RollbackInProgress { vault_path } => (
+                vault_path,
+                "迁移在回滚阶段中断，只能恢复回滚流程".into(),
+                false,
+                true,
+            ),
+            RecoveryContext::VaultReady { vault_path, .. } => (
+                vault_path,
+                "迁移已验证但激活中断，只能继续完成激活".into(),
+                true,
+                false,
+            ),
+        };
+        Self::new(
+            "recoveryRequired",
+            generation,
+            Some(vault_path),
+            Some(txid),
+            message,
+            false,
+            can_resume,
+            can_rollback,
+        )
+    }
+
+    fn with_cleanup_pending(mut self, txid: String, warning: Option<String>) -> Self {
+        self.state = "vaultActiveCleanupPending";
+        self.transaction_id = Some(txid);
+        self.message =
+            warning.unwrap_or_else(|| "Vault 已激活，但迁移清理尚未完成，请继续清理".into());
+        self.can_preview = false;
+        self.can_resume = true;
+        self.can_rollback = false;
+        self
+    }
+}
+
+impl From<MigrationReport> for MigrationSummary {
+    fn from(report: MigrationReport) -> Self {
+        Self {
+            expected_files: report.expected_files,
+            mappings: report
+                .mappings
+                .into_iter()
+                .map(|mapping| MigrationMappingSummary {
+                    object_type: mapping.object_type,
+                    relative_path: mapping.relative_path,
+                })
+                .collect(),
+            conflicts: report
+                .conflicts
+                .into_iter()
+                .map(|conflict| MigrationConflictSummary {
+                    relative_path: conflict.relative_path,
+                    reason: conflict.reason,
+                })
+                .collect(),
+            warnings: report.warnings,
+            applied: report.applied,
+        }
+    }
+}
+
+impl From<MigrationOutcome> for StorageMigrationResult {
+    fn from(outcome: MigrationOutcome) -> Self {
+        let status = StorageStatus::from(outcome.connection);
+        Self {
+            status: if outcome.cleanup_pending {
+                status.with_cleanup_pending(outcome.txid, outcome.warning)
+            } else {
+                status
+            },
+            summary: outcome.report.map(MigrationSummary::from),
         }
     }
 }
@@ -266,13 +502,35 @@ pub struct RestoreLatestBackupInput {
     expected_token: Option<StoreToken>,
 }
 
-fn repository(app: &AppHandle) -> Result<RepositoryRouter, CommandError> {
-    let path = app.path().app_data_dir().map_err(|_| {
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewVaultMigrationInput {
+    vault_path: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartVaultMigrationInput {
+    expected_connection_generation: u64,
+    vault_path: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MigrationTransactionInput {
+    txid: String,
+}
+
+fn app_data_dir(app: &AppHandle) -> Result<PathBuf, CommandError> {
+    app.path().app_data_dir().map_err(|_| {
         CommandError::from(StoreError::Io(
             "application data directory unavailable".into(),
         ))
-    })?;
-    Ok(RepositoryRouter::new(&path))
+    })
+}
+
+fn repository(app: &AppHandle) -> Result<RepositoryRouter, CommandError> {
+    Ok(RepositoryRouter::new(&app_data_dir(app)?))
 }
 
 fn locked<T>(
@@ -304,6 +562,92 @@ fn mutate_store(
         .mutate(expected_token, mutation)
         .map(WorkspaceResult::from)
         .map_err(Into::into)
+}
+
+fn storage_status_at(app_data: &Path) -> Result<StorageStatus, CommandError> {
+    MigrationCoordinator::new(app_data)
+        .connection_status()
+        .map(|migration| {
+            let status = StorageStatus::from(migration.connection.clone());
+            if migration.cleanup_pending {
+                let txid = match migration.connection.connection {
+                    StorageConnection::VaultActive { migration_txid, .. } => migration_txid,
+                    _ => unreachable!("cleanup pending requires VaultActive"),
+                };
+                status.with_cleanup_pending(txid, None)
+            } else {
+                status
+            }
+        })
+        .map_err(Into::into)
+}
+
+fn preview_migration_at(
+    app_data: &Path,
+    vault_path: &Path,
+) -> Result<MigrationSummary, CommandError> {
+    MigrationCoordinator::new(app_data)
+        .dry_run(vault_path)
+        .map(MigrationSummary::from)
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub fn get_storage_status(app: AppHandle) -> Result<StorageStatus, CommandError> {
+    storage_status_at(&app_data_dir(&app)?)
+}
+
+#[tauri::command]
+pub fn preview_vault_migration(
+    app: AppHandle,
+    input: PreviewVaultMigrationInput,
+) -> Result<MigrationSummary, CommandError> {
+    preview_migration_at(&app_data_dir(&app)?, Path::new(&input.vault_path))
+}
+
+#[tauri::command]
+pub fn start_vault_migration(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: StartVaultMigrationInput,
+) -> Result<StorageMigrationResult, CommandError> {
+    locked(state, || {
+        MigrationCoordinator::new(&app_data_dir(&app)?)
+            .start(
+                input.expected_connection_generation,
+                Path::new(&input.vault_path),
+            )
+            .map(StorageMigrationResult::from)
+            .map_err(Into::into)
+    })
+}
+
+#[tauri::command]
+pub fn resume_vault_migration(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: MigrationTransactionInput,
+) -> Result<StorageMigrationResult, CommandError> {
+    locked(state, || {
+        MigrationCoordinator::new(&app_data_dir(&app)?)
+            .resume(&input.txid)
+            .map(StorageMigrationResult::from)
+            .map_err(Into::into)
+    })
+}
+
+#[tauri::command]
+pub fn rollback_vault_migration(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: MigrationTransactionInput,
+) -> Result<StorageStatus, CommandError> {
+    locked(state, || {
+        MigrationCoordinator::new(&app_data_dir(&app)?)
+            .rollback(&input.txid)
+            .map(StorageStatus::from)
+            .map_err(Into::into)
+    })
 }
 
 #[tauri::command]
@@ -475,6 +819,7 @@ mod tests {
         connection::{ConnectionSnapshot, StorageConnection},
         router::RepositoryRouter,
     };
+    use crate::vault::{MigrationMapping, VaultConflict};
 
     #[test]
     fn workspace_result_serialization_hides_connection_details() {
@@ -510,6 +855,145 @@ mod tests {
         assert_eq!(value["notices"][0]["kind"], "committedPendingCleanup");
         assert_eq!(value["notices"][0]["txid"], "tx-1");
         assert_eq!(value["notices"][0]["message"], "清理将在下次启动继续");
+    }
+
+    #[test]
+    fn storage_status_recovery_direction_comes_only_from_recovery_context() {
+        let cases = [
+            (
+                RecoveryContext::MigrationLocked {
+                    vault_path: "/vault/locked".into(),
+                },
+                true,
+                true,
+            ),
+            (
+                RecoveryContext::ContinueInProgress {
+                    vault_path: "/vault/continue".into(),
+                },
+                true,
+                false,
+            ),
+            (
+                RecoveryContext::RollbackInProgress {
+                    vault_path: "/vault/rollback".into(),
+                },
+                false,
+                true,
+            ),
+            (
+                RecoveryContext::VaultReady {
+                    vault_path: "/vault/ready".into(),
+                    workspace_id: "secret-workspace".into(),
+                    source_sha256: "secret-source-hash".into(),
+                    connection_sha256: "secret-connection-hash".into(),
+                    managed_generation_sha256: "secret-generation-hash".into(),
+                    normalized_snapshot_sha256: "secret-snapshot-hash".into(),
+                },
+                true,
+                false,
+            ),
+        ];
+
+        for (context, can_resume, can_rollback) in cases {
+            let status = StorageStatus::from(ConnectionSnapshot {
+                generation: 7,
+                connection: StorageConnection::RecoveryRequired {
+                    txid: "tx-safe".into(),
+                    context,
+                    reason: "internal proof /secret/path secret-source-hash".into(),
+                },
+            });
+            assert_eq!(status.state, "recoveryRequired");
+            assert_eq!(status.connection_generation, 7);
+            assert_eq!(status.transaction_id.as_deref(), Some("tx-safe"));
+            assert_eq!(status.can_resume, can_resume);
+            assert_eq!(status.can_rollback, can_rollback);
+            assert!(!status.can_preview);
+            let serialized = serde_json::to_string(&status).unwrap();
+            assert!(!serialized.contains("secret-source-hash"));
+            assert!(!serialized.contains("internal proof"));
+        }
+    }
+
+    #[test]
+    fn migration_summary_serializes_only_the_public_whitelist() {
+        let summary = MigrationSummary::from(MigrationReport {
+            txid: "secret-txid".into(),
+            source_sha256: "secret-source-hash".into(),
+            expected_files: 2,
+            mappings: vec![MigrationMapping {
+                object_type: "project".into(),
+                lifeos_id: "secret-object-id".into(),
+                relative_path: "02-项目/project.md".into(),
+            }],
+            conflicts: vec![VaultConflict {
+                relative_path: "02-项目/project.md".into(),
+                reason: "目标文件已存在".into(),
+                baseline_content: "secret-baseline-content".into(),
+                vault_content: "secret-vault-content".into(),
+                pending_content: "secret-pending-content".into(),
+                baseline_sha256: "secret-baseline-hash".into(),
+                vault_sha256: "secret-vault-hash".into(),
+                pending_sha256: "secret-pending-hash".into(),
+            }],
+            warnings: vec!["安全提示".into()],
+            applied: false,
+        });
+
+        let value = serde_json::to_value(summary).unwrap();
+        assert_eq!(value["expectedFiles"], 2);
+        assert_eq!(value["mappings"][0]["objectType"], "project");
+        assert_eq!(value["mappings"][0]["relativePath"], "02-项目/project.md");
+        assert_eq!(value["conflicts"][0]["reason"], "目标文件已存在");
+        let serialized = value.to_string();
+        for secret in [
+            "secret-txid",
+            "secret-source-hash",
+            "secret-object-id",
+            "secret-baseline-content",
+            "secret-vault-content",
+            "secret-pending-content",
+            "secret-baseline-hash",
+            "secret-vault-hash",
+            "secret-pending-hash",
+        ] {
+            assert!(!serialized.contains(secret));
+        }
+    }
+
+    #[test]
+    fn committed_cleanup_pending_is_expressed_only_by_storage_status() {
+        let result = StorageMigrationResult::from(MigrationOutcome {
+            connection: ConnectionSnapshot {
+                generation: 5,
+                connection: StorageConnection::VaultActive {
+                    migration_txid: "tx-cleanup".into(),
+                    vault_path: "/safe/vault".into(),
+                    workspace_id: "secret-workspace".into(),
+                    source_sha256: "secret-source".into(),
+                    connection_sha256: "secret-connection".into(),
+                    managed_generation_sha256: "secret-managed".into(),
+                    normalized_snapshot_sha256: "secret-snapshot".into(),
+                },
+            },
+            report: None,
+            cleanup_pending: true,
+            warning: Some("Vault 已激活，但迁移清理尚未完成".into()),
+            txid: "tx-cleanup".into(),
+        });
+        let value = serde_json::to_value(result).unwrap();
+        assert_eq!(value["status"]["state"], "vaultActiveCleanupPending");
+        assert_eq!(value["status"]["transactionId"], "tx-cleanup");
+        assert_eq!(value["status"]["canResume"], true);
+        assert_eq!(value["status"]["canRollback"], false);
+        assert!(value.get("cleanupPending").is_none());
+        assert!(value.get("warning").is_none());
+        let serialized = value.to_string();
+        assert!(!serialized.contains("secret-source"));
+        assert!(!serialized.contains("secret-connection"));
+        assert!(!serialized.contains("secret-managed"));
+        assert!(!serialized.contains("secret-snapshot"));
     }
 
     #[test]

@@ -3,7 +3,8 @@ mod domain;
 #[allow(dead_code)]
 // Legacy direct APIs remain available to the JSON store adapter only by versioned methods.
 mod repository;
-#[allow(dead_code)] // Migration is intentionally not exposed through released Tauri commands.
+#[allow(dead_code)]
+// Storage contains internal recovery primitives beyond the public command surface.
 mod storage;
 pub mod vault;
 
@@ -16,10 +17,16 @@ pub struct AppState {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
             write_lock: Mutex::new(()),
         })
         .invoke_handler(tauri::generate_handler![
+            commands::get_storage_status,
+            commands::preview_vault_migration,
+            commands::start_vault_migration,
+            commands::resume_vault_migration,
+            commands::rollback_vault_migration,
             commands::load_workspace,
             commands::restore_latest_backup,
             commands::create_project,

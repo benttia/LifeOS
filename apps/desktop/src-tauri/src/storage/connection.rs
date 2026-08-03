@@ -1,5 +1,5 @@
 use super::StoreError;
-use crate::vault::VerifiedRollback;
+use crate::vault::{VerifiedNoMigrationFacts, VerifiedRollback};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, OpenOptions},
@@ -262,6 +262,30 @@ impl ConnectionStore {
         self.persist_next_unlocked(&current, StorageConnection::JsonActive)
     }
 
+    /// Dedicated auto-abort for a Continue attempt that proved, while holding
+    /// the Vault guard, that it installed no durable migration facts.
+    pub(crate) fn abort_empty_continue_unlocked(
+        &self,
+        expected_generation: u64,
+        verified: VerifiedNoMigrationFacts,
+    ) -> Result<ConnectionSnapshot, StoreError> {
+        let current = self.load_unlocked()?;
+        check_generation(&current, expected_generation)?;
+        let StorageConnection::ContinueInProgress { txid, vault_path } = &current.connection else {
+            return Err(invalid_transition(
+                &current.connection,
+                "JsonActive auto-abort",
+            ));
+        };
+        if txid != verified.txid() || vault_path != verified.vault_path() {
+            return Err(invalid_transition(
+                &current.connection,
+                "JsonActive auto-abort",
+            ));
+        }
+        self.persist_next_unlocked(&current, StorageConnection::JsonActive)
+    }
+
     pub fn resume_migration(
         &self,
         expected_generation: u64,
@@ -426,11 +450,10 @@ impl ConnectionStore {
                     "初始化 marker 已存在，但连接配置缺失".into(),
                 ));
             }
-            (false, true) => {
-                return Err(StoreError::CorruptConnection(
-                    "连接配置存在但初始化 marker 缺失".into(),
-                ));
-            }
+            // Config is the authority. This is the only possible first-write
+            // crash window in config-first initialization; repair the marker
+            // best-effort after validating the document below.
+            (false, true) => {}
             (true, true) => {}
         }
         let bytes = fs::read(&self.path).map_err(|error| StoreError::Io(error.to_string()))?;
@@ -441,10 +464,16 @@ impl ConnectionStore {
                 document.schema_version,
             ));
         }
-        Ok(ConnectionSnapshot {
+        let snapshot = ConnectionSnapshot {
             generation: document.generation,
             connection: document.connection,
-        })
+        };
+        if !marker_exists {
+            if let Some(parent) = self.path.parent() {
+                let _ = self.ensure_marker(parent);
+            }
+        }
+        Ok(snapshot)
     }
 
     fn persist_unlocked(&self, snapshot: &ConnectionSnapshot) -> Result<(), StoreError> {
@@ -453,14 +482,14 @@ impl ConnectionStore {
             .parent()
             .ok_or_else(|| StoreError::Io("连接配置路径无效".into()))?;
         fs::create_dir_all(parent).map_err(|error| StoreError::Io(error.to_string()))?;
-        self.ensure_marker(parent)?;
         let bytes = serde_json::to_vec_pretty(&ConnectionDocument {
             schema_version: CONNECTION_SCHEMA_VERSION,
             generation: snapshot.generation,
             connection: snapshot.connection.clone(),
         })
         .map_err(|error| StoreError::CorruptConnection(error.to_string()))?;
-        atomic_replace(&self.path, &bytes)
+        atomic_replace(&self.path, &bytes)?;
+        self.ensure_marker(parent)
     }
 
     fn persist_next_unlocked(
@@ -884,6 +913,24 @@ mod tests {
     }
 
     #[test]
+    fn config_first_crash_window_loads_authoritative_state_and_repairs_marker() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = ConnectionStore::new(directory.path());
+        fs::write(
+            &store.path,
+            br#"{"schemaVersion":1,"generation":1,"connection":{"state":"migration_locked","txid":"tx_config_first","vault_path":"/tmp/Vault"}}"#,
+        )
+        .unwrap();
+        assert!(!store.marker_path.exists());
+
+        let loaded = store.load().unwrap();
+        assert_eq!(loaded.generation, 1);
+        assert_eq!(loaded.connection, locked("tx_config_first"));
+        assert!(store.marker_path.exists());
+        assert_eq!(store.load().unwrap(), loaded);
+    }
+
+    #[test]
     fn corrupt_configuration_is_rejected_and_preserved() {
         let directory = tempfile::tempdir().unwrap();
         let store = ConnectionStore::new(directory.path());
@@ -901,6 +948,9 @@ mod tests {
 
     #[test]
     fn marker_without_configuration_requires_recovery() {
+        // Compatibility note: released migration commands now persist config
+        // before marker, so this legacy marker-only shape cannot be produced by
+        // the command path; it remains fail-closed for deletion evidence.
         let directory = tempfile::tempdir().unwrap();
         fs::write(directory.path().join(INITIALIZED_MARKER), b"initialized").unwrap();
         assert!(matches!(

@@ -53,6 +53,54 @@ impl WorkspaceRepository {
         &self.path
     }
 
+    /// Captures the exact migration source under the repository lock. Preview
+    /// uses an in-memory default for a fresh workspace; apply materializes that
+    /// exact default so crash recovery and later proof checks see stable bytes.
+    pub(crate) fn migration_source_bytes(
+        &self,
+        materialize_fresh_source: bool,
+    ) -> Result<Vec<u8>, VersionedRepositoryError> {
+        // Preview callers hold the connection lock, which excludes every
+        // supported JSON writer. Avoid creating the repository directory just
+        // to lock a source that does not exist yet.
+        if !materialize_fresh_source && !self.path.exists() {
+            return Self::default_migration_source_bytes();
+        }
+        let _lock = self
+            .acquire_lock()
+            .map_err(VersionedRepositoryError::Operation)?;
+        if self.path.exists() {
+            let bytes = fs::read(&self.path).map_err(|error| {
+                VersionedRepositoryError::Operation(format!("无法读取工作区：{error}"))
+            })?;
+            Self::parse_snapshot_bytes(&bytes).map_err(VersionedRepositoryError::Operation)?;
+            return Ok(bytes);
+        }
+
+        let bytes = Self::default_migration_source_bytes()?;
+        let snapshot: WorkspaceSnapshot = serde_json::from_slice(&bytes).map_err(|error| {
+            VersionedRepositoryError::Operation(format!("无法解析默认工作区：{error}"))
+        })?;
+        if materialize_fresh_source {
+            self.write_atomic(&snapshot)
+                .map_err(VersionedRepositoryError::Operation)?;
+            return fs::read(&self.path).map_err(|error| {
+                VersionedRepositoryError::Operation(format!("无法读取工作区：{error}"))
+            });
+        }
+        Ok(bytes)
+    }
+
+    fn default_migration_source_bytes() -> Result<Vec<u8>, VersionedRepositoryError> {
+        let snapshot = WorkspaceSnapshot::default();
+        snapshot
+            .validate()
+            .map_err(VersionedRepositoryError::Validation)?;
+        serde_json::to_vec_pretty(&snapshot).map_err(|error| {
+            VersionedRepositoryError::Operation(format!("无法序列化默认工作区：{error}"))
+        })
+    }
+
     pub fn load(&self) -> Result<WorkspaceSnapshot, String> {
         if !self.path.exists() {
             return Ok(WorkspaceSnapshot::default());

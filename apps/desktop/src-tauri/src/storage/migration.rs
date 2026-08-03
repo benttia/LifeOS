@@ -8,35 +8,55 @@ use super::{
 };
 use crate::{
     domain::WorkspaceSnapshot,
-    repository::WorkspaceRepository,
+    repository::{VersionedRepositoryError, WorkspaceRepository},
     vault::{
-        apply_json_bytes_to_vault_guarded, clear_activation_seal_guarded, dry_run_json_to_vault,
-        read_activation_seal_guarded, rebuild_workspace, recover_vault_transaction_guarded,
-        rollback_migration_guarded, write_activation_seal_guarded, MigrationReport, RecoveryAction,
-        VaultActivationSeal, VaultRoot, VerifiedRollback,
+        apply_json_bytes_to_vault_guarded, clear_activation_seal_guarded,
+        dry_run_json_bytes_to_vault, read_activation_seal_guarded, rebuild_workspace,
+        recover_vault_transaction_guarded, rollback_migration_guarded,
+        verify_no_migration_facts_guarded, write_activation_seal_guarded, MigrationReport,
+        RecoveryAction, VaultActivationSeal, VaultRoot, VerifiedRollback,
     },
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+#[cfg(test)]
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Barrier,
+};
 use std::{fs, path::Path};
 use ulid::Ulid;
 
 const VAULT_CONNECTION: &str = ".lifeos/connection.json";
 const VAULT_WORKSPACE: &str = "00-系统/LifeOS/workspace.md";
+const VAULT_ACTIVATION_SEAL: &str = ".lifeos/activation-seal.json";
 
 #[derive(Debug, Clone)]
 pub struct MigrationOutcome {
     pub connection: ConnectionSnapshot,
     pub report: Option<MigrationReport>,
+    pub cleanup_pending: bool,
+    pub warning: Option<String>,
+    pub txid: String,
+}
+
+pub struct MigrationConnectionStatus {
+    pub connection: ConnectionSnapshot,
+    pub cleanup_pending: bool,
 }
 
 pub struct MigrationCoordinator {
     connection: ConnectionStore,
     repository: WorkspaceRepository,
+    #[cfg(test)]
+    fail_next_active_seal_cleanup: AtomicBool,
+    #[cfg(test)]
+    before_authoritative_check: Option<(Arc<Barrier>, Arc<Barrier>)>,
+    #[cfg(test)]
+    before_ready_commit: Option<(Arc<Barrier>, Arc<Barrier>)>,
 }
 
 struct PreparedContinue {
-    vault_path: String,
     verified: VerifiedVaultActivation,
     report: Option<MigrationReport>,
 }
@@ -46,18 +66,87 @@ impl MigrationCoordinator {
         Self {
             connection: ConnectionStore::new(app_data_dir),
             repository: WorkspaceRepository::new(app_data_dir),
+            #[cfg(test)]
+            fail_next_active_seal_cleanup: AtomicBool::new(false),
+            #[cfg(test)]
+            before_authoritative_check: None,
+            #[cfg(test)]
+            before_ready_commit: None,
         }
+    }
+
+    #[cfg(test)]
+    fn inject_next_active_seal_cleanup_failure(&self) {
+        self.fail_next_active_seal_cleanup
+            .store(true, Ordering::SeqCst);
+    }
+
+    #[cfg(test)]
+    fn with_before_authoritative_check(
+        mut self,
+        arrived: Arc<Barrier>,
+        release: Arc<Barrier>,
+    ) -> Self {
+        self.before_authoritative_check = Some((arrived, release));
+        self
+    }
+
+    #[cfg(test)]
+    fn with_before_ready_commit(mut self, arrived: Arc<Barrier>, release: Arc<Barrier>) -> Self {
+        self.before_ready_commit = Some((arrived, release));
+        self
+    }
+
+    pub fn connection_status(&self) -> Result<MigrationConnectionStatus, StoreError> {
+        let connection = self.connection.load()?;
+        let cleanup_pending = match &connection.connection {
+            StorageConnection::VaultActive {
+                migration_txid,
+                vault_path,
+                ..
+            } => {
+                let expected = active_activation(&connection.connection, migration_txid)?;
+                let root =
+                    VaultRoot::open(Path::new(vault_path)).map_err(StoreError::VaultUnavailable)?;
+                with_guard(&root, |guard| {
+                    let Some(seal) =
+                        read_activation_seal_guarded(guard).map_err(StoreError::Repository)?
+                    else {
+                        return Ok(false);
+                    };
+                    if seal.txid != *migration_txid || activation_from_seal(&seal) != expected {
+                        return Err(StoreError::RecoveryRequired(
+                            "VaultActive cleanup seal 身份不一致".into(),
+                        ));
+                    }
+                    verify_seal_guarded(guard, &seal)?;
+                    Ok(true)
+                })
+                .map_err(StoreError::StorageLocked)??
+            }
+            _ => false,
+        };
+        Ok(MigrationConnectionStatus {
+            connection,
+            cleanup_pending,
+        })
     }
 
     /// Planning is deliberately read-only: it neither initializes connection
     /// state nor creates any file in the target Vault.
     pub fn dry_run(&self, vault_path: &Path) -> Result<MigrationReport, StoreError> {
-        let state = self.connection.load()?;
-        if state.connection != StorageConnection::JsonActive {
-            return Err(route_blocked(state.connection));
-        }
-        let root = VaultRoot::open(vault_path).map_err(StoreError::VaultUnavailable)?;
-        dry_run_json_to_vault(&root, self.repository.source_path()).map_err(StoreError::Repository)
+        self.connection.with_exclusive(|connection_store| {
+            let state = connection_store.load_unlocked()?;
+            if state.connection != StorageConnection::JsonActive {
+                return Err(route_blocked(state.connection));
+            }
+            let root = VaultRoot::open(vault_path).map_err(StoreError::VaultUnavailable)?;
+            let source = self
+                .repository
+                .migration_source_bytes(false)
+                .map_err(map_source_error)?;
+            dry_run_json_bytes_to_vault(&root, &source).map_err(StoreError::Repository)
+        })
     }
 
     /// Begins the one-way cutover. The durable MigrationLocked CAS always
@@ -232,92 +321,184 @@ impl MigrationCoordinator {
         txid: &str,
         locked: ConnectionSnapshot,
     ) -> Result<MigrationOutcome, StoreError> {
+        let expected_generation = locked.generation;
+        let vault_path = match &locked.connection {
+            StorageConnection::ContinueInProgress { vault_path, .. } => vault_path.clone(),
+            _ => String::new(),
+        };
         let operation = (|| {
-            let prepared = self.prepare_continue_vault_phase(txid, &locked)?;
-            self.complete_continue_phase(txid, locked, prepared)
+            let (ready, report) = self.prepare_and_commit_ready(txid, &locked)?;
+            let mut outcome = self.activate_ready(txid, ready)?;
+            outcome.report = report;
+            Ok(outcome)
         })();
-        operation.map_err(|error| self.record_failure(txid, error))
+        operation.map_err(|error| {
+            if self
+                .try_abort_empty_continue(txid, expected_generation, &vault_path)
+                .is_ok()
+            {
+                error
+            } else {
+                self.record_failure(txid, error)
+            }
+        })
     }
 
-    fn prepare_continue_vault_phase(
+    fn try_abort_empty_continue(
         &self,
         txid: &str,
-        locked: &ConnectionSnapshot,
-    ) -> Result<PreparedContinue, StoreError> {
-        let vault_path = match &locked.connection {
-            StorageConnection::ContinueInProgress {
-                txid: current_txid,
-                vault_path,
-            } if current_txid == txid => vault_path.clone(),
-            _ => {
-                return Err(StoreError::InvalidConnectionTransition {
-                    from: format!("{:?}", locked.connection),
-                    to: "advance_locked".into(),
+        expected_generation: u64,
+        vault_path: &str,
+    ) -> Result<ConnectionSnapshot, StoreError> {
+        self.connection.with_exclusive(|connection_store| {
+            let current = connection_store.load_unlocked()?;
+            if current.generation != expected_generation {
+                return Err(StoreError::ConnectionGenerationConflict {
+                    expected: expected_generation,
+                    actual: current.generation,
                 });
             }
-        };
-
-        let root = VaultRoot::open(Path::new(&vault_path)).map_err(StoreError::VaultUnavailable)?;
-        let source = fs::read(self.repository.source_path())
-            .map_err(|error| StoreError::Io(error.to_string()))?;
-        let (verified, report) = with_guard(&root, |guard| {
-            if let Some(seal) =
-                read_activation_seal_guarded(guard).map_err(StoreError::Repository)?
-            {
-                if seal.txid != txid || seal.source_sha256 != sha256(&source) {
-                    return Err(StoreError::RecoveryRequired(
-                        "activation seal 与当前迁移或源 JSON 不一致".into(),
-                    ));
-                }
-                verify_seal_guarded(guard, &seal)?;
-                return Ok((activation_from_seal(&seal), None));
+            if !matches!(
+                &current.connection,
+                StorageConnection::ContinueInProgress {
+                    txid: current_txid,
+                    vault_path: current_vault,
+                } if current_txid == txid && current_vault == vault_path
+            ) {
+                return Err(StoreError::InvalidConnectionTransition {
+                    from: format!("{:?}", current.connection),
+                    to: "JsonActive auto-abort".into(),
+                });
             }
-            let recovered =
-                recover_vault_transaction_guarded(guard, txid, RecoveryAction::Continue)
-                    .map_err(StoreError::Repository)?;
-            let mut report = None;
-            let seal = match proof_from_source_guarded(guard, &source, txid) {
-                Ok(seal) => seal,
-                Err(_) if !recovered => {
-                    let applied = apply_json_bytes_to_vault_guarded(guard, &source, txid)
-                        .map_err(StoreError::Repository)?;
-                    report = Some(applied);
-                    proof_from_source_guarded(guard, &source, txid)?
-                }
-                Err(error) => return Err(error),
-            };
-            write_activation_seal_guarded(guard, &seal).map_err(StoreError::Repository)?;
-            Ok((activation_from_seal(&seal), report))
-        })
-        .map_err(StoreError::StorageLocked)??;
-        Ok(PreparedContinue {
-            vault_path,
-            verified,
-            report,
+            let root =
+                VaultRoot::open(Path::new(vault_path)).map_err(StoreError::VaultUnavailable)?;
+            let verified = with_guard(&root, |guard| {
+                verify_no_migration_facts_guarded(guard, txid).map_err(StoreError::Repository)
+            })
+            .map_err(StoreError::StorageLocked)??;
+            connection_store.abort_empty_continue_unlocked(expected_generation, verified)
         })
     }
 
-    fn complete_continue_phase(
+    fn prepare_and_commit_ready(
         &self,
         txid: &str,
-        locked: ConnectionSnapshot,
-        prepared: PreparedContinue,
-    ) -> Result<MigrationOutcome, StoreError> {
-        let ready = self.connection.compare_and_swap(
-            locked.generation,
-            StorageConnection::VaultReady {
-                txid: txid.to_owned(),
-                vault_path: prepared.vault_path,
-                workspace_id: prepared.verified.workspace_id.clone(),
-                source_sha256: prepared.verified.source_sha256.clone(),
-                connection_sha256: prepared.verified.connection_sha256.clone(),
-                managed_generation_sha256: prepared.verified.managed_generation_sha256.clone(),
-                normalized_snapshot_sha256: prepared.verified.normalized_snapshot_sha256.clone(),
-            },
-        )?;
-        let mut outcome = self.activate_ready(txid, ready)?;
-        outcome.report = prepared.report;
-        Ok(outcome)
+        claimed: &ConnectionSnapshot,
+    ) -> Result<(ConnectionSnapshot, Option<MigrationReport>), StoreError> {
+        #[cfg(test)]
+        if let Some((arrived, release)) = &self.before_authoritative_check {
+            arrived.wait();
+            release.wait();
+        }
+        self.connection.with_exclusive(|connection_store| {
+            let authoritative = connection_store.load_unlocked()?;
+            if authoritative.generation != claimed.generation {
+                return Err(StoreError::ConnectionGenerationConflict {
+                    expected: claimed.generation,
+                    actual: authoritative.generation,
+                });
+            }
+            let vault_path = match (&authoritative.connection, &claimed.connection) {
+                (
+                    StorageConnection::ContinueInProgress {
+                        txid: authoritative_txid,
+                        vault_path: authoritative_vault,
+                    },
+                    StorageConnection::ContinueInProgress {
+                        txid: claimed_txid,
+                        vault_path: claimed_vault,
+                    },
+                ) if authoritative_txid == txid
+                    && claimed_txid == txid
+                    && authoritative_vault == claimed_vault =>
+                {
+                    authoritative_vault.clone()
+                }
+                _ => {
+                    return Err(StoreError::InvalidConnectionTransition {
+                        from: format!("{:?}", authoritative.connection),
+                        to: format!("authoritative Continue({txid})"),
+                    });
+                }
+            };
+            let root =
+                VaultRoot::open(Path::new(&vault_path)).map_err(StoreError::VaultUnavailable)?;
+            if root.path().to_string_lossy() != vault_path {
+                return Err(StoreError::RecoveryRequired(
+                    "Continue Vault canonical path 与持久化路径不一致".into(),
+                ));
+            }
+            let source = self
+                .repository
+                .migration_source_bytes(true)
+                .map_err(map_source_error)?;
+            with_guard(&root, |guard| {
+                let prepared = self.prepare_continue_guarded(txid, &source, guard)?;
+                #[cfg(test)]
+                if let Some((arrived, release)) = &self.before_ready_commit {
+                    arrived.wait();
+                    release.wait();
+                }
+                let ready = connection_store.compare_and_swap_unlocked(
+                    authoritative.generation,
+                    StorageConnection::VaultReady {
+                        txid: txid.to_owned(),
+                        vault_path,
+                        workspace_id: prepared.verified.workspace_id.clone(),
+                        source_sha256: prepared.verified.source_sha256.clone(),
+                        connection_sha256: prepared.verified.connection_sha256.clone(),
+                        managed_generation_sha256: prepared
+                            .verified
+                            .managed_generation_sha256
+                            .clone(),
+                        normalized_snapshot_sha256: prepared
+                            .verified
+                            .normalized_snapshot_sha256
+                            .clone(),
+                    },
+                )?;
+                Ok((ready, prepared.report))
+            })
+            .map_err(StoreError::StorageLocked)?
+        })
+    }
+
+    fn prepare_continue_guarded(
+        &self,
+        txid: &str,
+        source: &[u8],
+        guard: &VaultTransactionGuard<'_>,
+    ) -> Result<PreparedContinue, StoreError> {
+        if let Some(seal) = read_activation_seal_guarded(guard).map_err(StoreError::Repository)? {
+            if seal.txid != txid || seal.source_sha256 != sha256(source) {
+                return Err(StoreError::RecoveryRequired(
+                    "activation seal 与当前迁移或源 JSON 不一致".into(),
+                ));
+            }
+            verify_seal_guarded(guard, &seal)?;
+            return Ok(PreparedContinue {
+                verified: activation_from_seal(&seal),
+                report: None,
+            });
+        }
+        let recovered = recover_vault_transaction_guarded(guard, txid, RecoveryAction::Continue)
+            .map_err(StoreError::Repository)?;
+        let mut report = None;
+        let seal = match proof_from_source_guarded(guard, source, txid) {
+            Ok(seal) => seal,
+            Err(_) if !recovered => {
+                let applied = apply_json_bytes_to_vault_guarded(guard, source, txid)
+                    .map_err(StoreError::Repository)?;
+                report = Some(applied);
+                proof_from_source_guarded(guard, source, txid)?
+            }
+            Err(error) => return Err(error),
+        };
+        write_activation_seal_guarded(guard, &seal).map_err(StoreError::Repository)?;
+        Ok(PreparedContinue {
+            verified: activation_from_seal(&seal),
+            report,
+        })
     }
 
     fn activate_ready(
@@ -327,8 +508,10 @@ impl MigrationCoordinator {
     ) -> Result<MigrationOutcome, StoreError> {
         let expected = ready_activation(&ready.connection, txid)?;
         let operation = (|| {
-            let current_source = fs::read(self.repository.source_path())
-                .map_err(|error| StoreError::Io(error.to_string()))?;
+            let current_source = self
+                .repository
+                .migration_source_bytes(true)
+                .map_err(map_source_error)?;
             if sha256(&current_source) != expected.source_sha256 {
                 return Err(StoreError::RecoveryRequired(
                     "VaultReady 后源 JSON 已变化，拒绝使用旧 proof 激活".into(),
@@ -353,10 +536,14 @@ impl MigrationCoordinator {
                 txid,
                 expected.clone(),
             )?;
-            self.clear_active_seal(txid, &active, &expected)?;
+            let cleanup_error = self.clear_active_seal(txid, &active, &expected).err();
             Ok(MigrationOutcome {
                 connection: active,
                 report: None,
+                cleanup_pending: cleanup_error.is_some(),
+                warning: cleanup_error
+                    .map(|_| "Vault 已激活，但迁移清理尚未完成，请稍后继续清理".into()),
+                txid: txid.into(),
             })
         })();
         operation.map_err(|error| self.record_failure(txid, error))
@@ -372,6 +559,9 @@ impl MigrationCoordinator {
         Ok(MigrationOutcome {
             connection: active,
             report: None,
+            cleanup_pending: false,
+            warning: None,
+            txid: txid.into(),
         })
     }
 
@@ -381,6 +571,15 @@ impl MigrationCoordinator {
         active: &ConnectionSnapshot,
         expected: &VerifiedVaultActivation,
     ) -> Result<(), StoreError> {
+        #[cfg(test)]
+        if self
+            .fail_next_active_seal_cleanup
+            .swap(false, Ordering::SeqCst)
+        {
+            return Err(StoreError::Io(
+                "injected activation seal cleanup failure".into(),
+            ));
+        }
         if active_activation(&active.connection, txid)? != *expected {
             return Err(StoreError::RecoveryRequired(
                 "VaultActive facts 与待清理 seal 不一致".into(),
@@ -655,6 +854,22 @@ fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+fn map_source_error(error: VersionedRepositoryError) -> StoreError {
+    match error {
+        VersionedRepositoryError::RevisionConflict { expected, actual } => {
+            StoreError::RevisionConflict { expected, actual }
+        }
+        VersionedRepositoryError::GenerationConflict { expected, actual } => {
+            StoreError::GenerationConflict { expected, actual }
+        }
+        VersionedRepositoryError::RestoreConfirmationRequired => {
+            StoreError::RestoreConfirmationRequired
+        }
+        VersionedRepositoryError::Operation(message) => StoreError::Repository(message),
+        VersionedRepositoryError::Validation(message) => StoreError::Validation(message),
+    }
+}
+
 fn route_blocked(connection: StorageConnection) -> StoreError {
     match connection {
         state @ (StorageConnection::MigrationLocked { .. }
@@ -782,6 +997,147 @@ mod tests {
             coordinator.dry_run(&fixture.vault_path),
             Err(StoreError::WriteLocked(_))
         ));
+    }
+
+    #[test]
+    fn fresh_workspace_preview_is_zero_write_and_start_materializes_stable_source() {
+        let directory = tempfile::tempdir().unwrap();
+        let app_data = directory.path().join("AppData");
+        let vault_path = directory.path().join("Vault");
+        fs::create_dir(&app_data).unwrap();
+        fs::create_dir(&vault_path).unwrap();
+        let app_before = directory_entries(&app_data);
+        let vault_before = directory_entries(&vault_path);
+        let coordinator = MigrationCoordinator::new(&app_data);
+
+        let preview = coordinator.dry_run(&vault_path).unwrap();
+        assert!(!preview.applied);
+        assert_eq!(preview.expected_files, 1);
+        assert_eq!(directory_entries(&app_data), app_before);
+        assert_eq!(directory_entries(&vault_path), vault_before);
+
+        let outcome = coordinator.start(0, &vault_path).unwrap();
+        let source = fs::read(WorkspaceRepository::new(&app_data).source_path()).unwrap();
+        let snapshot: WorkspaceSnapshot = serde_json::from_slice(&source).unwrap();
+        assert!(snapshot.projects.is_empty());
+        assert!(snapshot.notes.is_empty());
+        assert!(snapshot.goals.is_empty());
+        assert!(snapshot.actions.is_empty());
+        let StorageConnection::VaultActive { source_sha256, .. } = outcome.connection.connection
+        else {
+            panic!("fresh migration must activate Vault")
+        };
+        assert_eq!(source_sha256, sha256(&source));
+        assert!(outcome.report.is_some_and(|report| report.applied));
+
+        let loaded = RepositoryRouter::new(&app_data).load().unwrap();
+        assert_eq!(loaded.snapshot.id, snapshot.id);
+        assert!(loaded.snapshot.projects.is_empty());
+    }
+
+    #[test]
+    fn conflict_inserted_after_preview_auto_aborts_empty_continue_to_json() {
+        let fixture = fixture();
+        let coordinator = MigrationCoordinator::new(&fixture.app_data);
+        let preview = coordinator.dry_run(&fixture.vault_path).unwrap();
+        let conflict = preview
+            .mappings
+            .iter()
+            .find(|mapping| mapping.object_type == "project")
+            .unwrap()
+            .relative_path
+            .clone();
+        let root = VaultRoot::open(&fixture.vault_path).unwrap();
+        let conflict_path = root.safe_path(Path::new(&conflict)).unwrap();
+        fs::create_dir_all(conflict_path.parent().unwrap()).unwrap();
+        fs::write(&conflict_path, b"user file inserted after preview").unwrap();
+
+        assert!(coordinator.start(0, &fixture.vault_path).is_err());
+        assert_eq!(
+            ConnectionStore::new(&fixture.app_data)
+                .load()
+                .unwrap()
+                .connection,
+            StorageConnection::JsonActive
+        );
+        for relative in [VAULT_ACTIVATION_SEAL, VAULT_WORKSPACE, VAULT_CONNECTION] {
+            assert!(!root.safe_path(Path::new(relative)).unwrap().exists());
+        }
+        assert_eq!(
+            fs::read(conflict_path).unwrap(),
+            b"user file inserted after preview"
+        );
+    }
+
+    #[test]
+    fn concurrent_resumes_cannot_cross_empty_continue_abort() {
+        let fixture = fixture();
+        let root = VaultRoot::open(&fixture.vault_path).unwrap();
+        let locked = lock_migration(&fixture, "tx_abort_race");
+        let claimed = ConnectionStore::new(&fixture.app_data)
+            .claim_migration_continue(locked.generation, "tx_abort_race")
+            .unwrap();
+        let vault_path = match &claimed.connection {
+            StorageConnection::ContinueInProgress { vault_path, .. } => vault_path.clone(),
+            _ => unreachable!(),
+        };
+        let arrived = Arc::new(Barrier::new(2));
+        let release = Arc::new(Barrier::new(2));
+        let worker_arrived = Arc::clone(&arrived);
+        let worker_release = Arc::clone(&release);
+        let app_data = fixture.app_data.clone();
+        let stale_claim = claimed.clone();
+        let worker = thread::spawn(move || {
+            MigrationCoordinator::new(&app_data)
+                .with_before_authoritative_check(worker_arrived, worker_release)
+                .advance_locked("tx_abort_race", stale_claim)
+        });
+        arrived.wait();
+        MigrationCoordinator::new(&fixture.app_data)
+            .try_abort_empty_continue("tx_abort_race", claimed.generation, &vault_path)
+            .unwrap();
+        release.wait();
+        assert!(worker.join().unwrap().is_err());
+
+        assert_eq!(
+            ConnectionStore::new(&fixture.app_data)
+                .load()
+                .unwrap()
+                .connection,
+            StorageConnection::JsonActive
+        );
+        assert!(MigrationCoordinator::new(&fixture.app_data)
+            .resume("tx_abort_race")
+            .is_err());
+        for relative in [VAULT_ACTIVATION_SEAL, VAULT_WORKSPACE, VAULT_CONNECTION] {
+            assert!(!root.safe_path(Path::new(relative)).unwrap().exists());
+        }
+    }
+
+    #[test]
+    fn active_cleanup_failure_is_committed_pending_and_resume_clears_it() {
+        let fixture = fixture();
+        let coordinator = MigrationCoordinator::new(&fixture.app_data);
+        coordinator.inject_next_active_seal_cleanup_failure();
+        let outcome = coordinator.start(0, &fixture.vault_path).unwrap();
+        assert!(outcome.cleanup_pending);
+        assert!(outcome.warning.is_some());
+        let txid = outcome.txid.clone();
+        assert!(matches!(
+            outcome.connection.connection,
+            StorageConnection::VaultActive { .. }
+        ));
+        assert!(coordinator.connection_status().unwrap().cleanup_pending);
+
+        let resumed = coordinator.resume(&txid).unwrap();
+        assert!(!resumed.cleanup_pending);
+        assert!(resumed.warning.is_none());
+        assert!(!coordinator.connection_status().unwrap().cleanup_pending);
+        let root = VaultRoot::open(&fixture.vault_path).unwrap();
+        assert!(!root
+            .safe_path(Path::new(VAULT_ACTIVATION_SEAL))
+            .unwrap()
+            .exists());
     }
 
     #[test]
@@ -1055,15 +1411,16 @@ mod tests {
         let thread_phase = phase_done.clone();
         let thread_release = release.clone();
         let continue_thread = thread::spawn(move || {
-            let coordinator = MigrationCoordinator::new(&app_data);
-            let prepared = coordinator
-                .prepare_continue_vault_phase("tx_barrier_continue", &claimed)
+            let coordinator = MigrationCoordinator::new(&app_data)
+                .with_before_ready_commit(thread_phase, thread_release);
+            let (ready, report) = coordinator
+                .prepare_and_commit_ready("tx_barrier_continue", &claimed)
                 .unwrap();
-            thread_phase.wait();
-            thread_release.wait();
-            coordinator
-                .complete_continue_phase("tx_barrier_continue", claimed, prepared)
-                .unwrap()
+            let mut outcome = coordinator
+                .activate_ready("tx_barrier_continue", ready)
+                .unwrap();
+            outcome.report = report;
+            outcome
         });
         phase_done.wait();
         let root = VaultRoot::open(&vault_path).unwrap();
@@ -1074,7 +1431,7 @@ mod tests {
             .exists());
         assert!(matches!(
             MigrationCoordinator::new(&continue_wins.app_data).rollback("tx_barrier_continue"),
-            Err(StoreError::RecoveryRequired(_))
+            Err(StoreError::StorageLocked(_))
         ));
         release.wait();
         let completed = continue_thread.join().unwrap();
