@@ -2,6 +2,7 @@ pub mod connection;
 pub mod document;
 pub mod json_store;
 pub mod transaction;
+pub mod vault_store;
 
 use crate::domain::WorkspaceSnapshot;
 use connection::{ConnectionSnapshot, StorageConnection};
@@ -61,6 +62,14 @@ pub struct LoadedWorkspace {
     pub snapshot: WorkspaceSnapshot,
     pub connection: ConnectionSnapshot,
     pub token: StoreToken,
+    pub notices: Vec<StoreNotice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StoreNotice {
+    /// The domain mutation is durable and must not be reported as failed, but
+    /// the next command/router layer must surface the warning and recovery need.
+    CommittedPendingCleanup { txid: String, warning: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,6 +103,7 @@ pub enum StoreError {
     InvalidConnectionTransition { from: String, to: String },
     RecoveryRequired(String),
     VaultUnavailable(String),
+    UnsupportedOperation(String),
     StorageLocked(String),
     Repository(String),
 }
@@ -126,6 +136,7 @@ impl fmt::Display for StoreError {
             }
             Self::RecoveryRequired(message) => write!(formatter, "存储需要恢复：{message}"),
             Self::VaultUnavailable(message) => write!(formatter, "Vault 当前不可用：{message}"),
+            Self::UnsupportedOperation(message) => write!(formatter, "不支持的存储操作：{message}"),
             Self::StorageLocked(message) => write!(formatter, "storage lock 不可用：{message}"),
             Self::Repository(message) => write!(formatter, "JSON 工作区错误：{message}"),
         }

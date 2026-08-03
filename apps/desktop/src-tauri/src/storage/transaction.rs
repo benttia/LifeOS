@@ -90,6 +90,16 @@ struct VaultMutationLock {
     path: PathBuf,
 }
 
+/// Capability proving that the caller owns the per-Vault transaction lock.
+///
+/// The fields stay private so guarded transaction operations cannot be called
+/// with a synthetic token. `VaultWorkspaceStore` acquires this only after its
+/// storage connection lock, preserving the global storage -> Vault lock order.
+pub(crate) struct VaultTransactionGuard<'a> {
+    root: &'a VaultRoot,
+    _lock: VaultMutationLock,
+}
+
 impl Drop for VaultMutationLock {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.path);
@@ -122,12 +132,54 @@ pub fn managed_generation(root: &VaultRoot) -> Result<String, String> {
     Ok(format!("{:x}", generation.finalize()))
 }
 
+pub fn managed_document_paths(root: &VaultRoot) -> Result<Vec<String>, String> {
+    let mut managed = Vec::new();
+    collect_markdown(root.path(), root.path(), &mut managed)?;
+    managed.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(managed.into_iter().map(|(path, _)| path).collect())
+}
+
+pub fn ensure_no_unfinished_transactions(root: &VaultRoot) -> Result<(), String> {
+    reject_migration_journal(root)?;
+    validate_journal_directory(root)?;
+    let mutation = root.safe_path(Path::new(MUTATION_JOURNAL))?;
+    if mutation.exists() && contains_json(&mutation, "mutation journal")? {
+        return Err("Vault 存在未完成 mutation journal，必须先恢复".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn ensure_no_unfinished_transactions_guarded(
+    guard: &VaultTransactionGuard<'_>,
+) -> Result<(), String> {
+    ensure_no_unfinished_transactions(guard.root)
+}
+
+pub(crate) fn with_guard<T>(
+    root: &VaultRoot,
+    operation: impl FnOnce(&VaultTransactionGuard<'_>) -> T,
+) -> Result<T, String> {
+    let lock = acquire_lock(root)?;
+    let guard = VaultTransactionGuard { root, _lock: lock };
+    Ok(operation(&guard))
+}
+
 pub fn apply_file_transaction(
     root: &VaultRoot,
     expected_generation: &str,
     changes: Vec<FileChange>,
 ) -> Result<MutationResult, String> {
-    apply_with_fault(root, expected_generation, changes, |_, _| Ok(()))
+    with_guard(root, |guard| {
+        apply_file_transaction_guarded(guard, expected_generation, changes)
+    })?
+}
+
+pub(crate) fn apply_file_transaction_guarded(
+    guard: &VaultTransactionGuard<'_>,
+    expected_generation: &str,
+    changes: Vec<FileChange>,
+) -> Result<MutationResult, String> {
+    apply_with_fault_guarded(guard, expected_generation, changes, |_, _| Ok(()))
 }
 
 pub fn recover_file_transactions(
@@ -204,7 +256,18 @@ fn apply_with_fault(
     changes: Vec<FileChange>,
     mut fault: impl FnMut(FaultPoint, &str) -> Result<(), String>,
 ) -> Result<MutationResult, String> {
-    let _lock = acquire_lock(root)?;
+    with_guard(root, |guard| {
+        apply_with_fault_guarded(guard, expected_generation, changes, &mut fault)
+    })?
+}
+
+fn apply_with_fault_guarded(
+    guard: &VaultTransactionGuard<'_>,
+    expected_generation: &str,
+    changes: Vec<FileChange>,
+    mut fault: impl FnMut(FaultPoint, &str) -> Result<(), String>,
+) -> Result<MutationResult, String> {
+    let root = guard.root;
     validate_journal_directory(root)?;
     garbage_collect_orphan_manifests(root)?;
     reject_unfinished_transactions(root)?;

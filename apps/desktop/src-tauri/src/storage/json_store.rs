@@ -33,6 +33,7 @@ impl WorkspaceStore for JsonWorkspaceStore {
                 snapshot,
                 connection,
                 token,
+                notices: Vec::new(),
             })
         })
     }
@@ -56,6 +57,7 @@ impl WorkspaceStore for JsonWorkspaceStore {
                 snapshot,
                 connection,
                 token,
+                notices: Vec::new(),
             })
         })
     }
@@ -73,7 +75,7 @@ impl WorkspaceStore for JsonWorkspaceStore {
                     .mutate_versioned(
                         expected_token.workspace_revision,
                         &expected_token.generation_sha256,
-                        move |workspace| apply_mutation(workspace, mutation),
+                        move |workspace| apply_domain_mutation(workspace, mutation),
                     )
                     .map_err(map_versioned_error)?,
             );
@@ -81,6 +83,7 @@ impl WorkspaceStore for JsonWorkspaceStore {
                 snapshot,
                 connection,
                 token,
+                notices: Vec::new(),
             })
         })
     }
@@ -124,7 +127,7 @@ fn require_json_active(snapshot: &ConnectionSnapshot) -> Result<(), StoreError> 
     }
 }
 
-fn apply_mutation(
+pub(crate) fn apply_domain_mutation(
     workspace: &mut crate::domain::WorkspaceSnapshot,
     mutation: DomainMutation,
 ) -> Result<(), String> {
@@ -247,7 +250,9 @@ mod tests {
     fn adapter_preserves_repository_compare_and_swap() {
         let directory = tempfile::tempdir().unwrap();
         let store = JsonWorkspaceStore::new(directory.path());
-        let initial = store.load().unwrap().token;
+        let initial_loaded = store.load().unwrap();
+        assert!(initial_loaded.notices.is_empty());
+        let initial = initial_loaded.token;
         let saved = store
             .mutate(
                 initial.clone(),
@@ -257,6 +262,7 @@ mod tests {
                 },
             )
             .unwrap();
+        assert!(saved.notices.is_empty());
         assert_eq!(saved.snapshot.revision, 1);
         assert_eq!(saved.token.workspace_revision, 1);
         assert!(matches!(
@@ -273,6 +279,7 @@ mod tests {
             })
         ));
         let loaded = store.load().unwrap();
+        assert!(loaded.notices.is_empty());
         assert_eq!(loaded.snapshot.revision, 1);
         assert_eq!(loaded.snapshot.projects.len(), 1);
         assert_eq!(loaded.token, saved.token);
