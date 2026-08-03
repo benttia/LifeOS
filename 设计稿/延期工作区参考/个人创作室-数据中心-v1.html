@@ -1,0 +1,794 @@
+<div id="lifeos-selfmedia-data-center-v1">
+  <style>
+    #lifeos-selfmedia-data-center-v1 {
+      color: var(--foreground);
+      background:
+        radial-gradient(circle at 12% 8%, color-mix(in srgb, var(--viz-series-4) 9%, transparent), transparent 26%),
+        linear-gradient(145deg, color-mix(in srgb, var(--background) 94%, var(--accent)), var(--background));
+      font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      padding: 18px;
+    }
+
+    #lifeos-selfmedia-data-center-v1 * { box-sizing: border-box; }
+
+    #lifeos-selfmedia-data-center-v1 .shell {
+      display: grid;
+      grid-template-columns: 208px minmax(0, 1fr);
+      min-height: 1240px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      background: var(--background);
+      box-shadow: 0 24px 60px color-mix(in srgb, var(--foreground) 8%, transparent);
+    }
+
+    #lifeos-selfmedia-data-center-v1 .sidebar {
+      padding: 24px 16px;
+      border-right: 1px solid var(--border);
+      background:
+        linear-gradient(180deg,
+          color-mix(in srgb, var(--viz-series-1) 10%, var(--background)),
+          color-mix(in srgb, var(--card) 78%, var(--background)));
+    }
+
+    #lifeos-selfmedia-data-center-v1 .brand,
+    #lifeos-selfmedia-data-center-v1 .topbar,
+    #lifeos-selfmedia-data-center-v1 .page-title,
+    #lifeos-selfmedia-data-center-v1 .top-actions,
+    #lifeos-selfmedia-data-center-v1 .section-title,
+    #lifeos-selfmedia-data-center-v1 .filter-row,
+    #lifeos-selfmedia-data-center-v1 .metric-line,
+    #lifeos-selfmedia-data-center-v1 .platform-head,
+    #lifeos-selfmedia-data-center-v1 .health-item,
+    #lifeos-selfmedia-data-center-v1 .insight-item,
+    #lifeos-selfmedia-data-center-v1 .import-item {
+      display: flex;
+      align-items: center;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .brand {
+      gap: 10px;
+      margin: 0 8px 26px;
+      font-family: "Songti SC", "STSong", Georgia, serif;
+      font-size: 18px;
+      font-weight: 500;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .brand-mark,
+    #lifeos-selfmedia-data-center-v1 .title-mark,
+    #lifeos-selfmedia-data-center-v1 .mini-icon {
+      display: grid;
+      place-items: center;
+      flex: 0 0 auto;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .brand-mark {
+      width: 36px;
+      height: 36px;
+      border-radius: 12px;
+      color: var(--primary-foreground);
+      background: var(--primary);
+    }
+
+    #lifeos-selfmedia-data-center-v1 .nav-label {
+      margin: 20px 10px 7px;
+      color: var(--muted-foreground);
+      font-size: 11px;
+      letter-spacing: .08em;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .nav-list {
+      display: grid;
+      gap: 4px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .nav-item {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 10px 11px;
+      border-radius: 11px;
+      color: var(--foreground);
+      font-size: 13px;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .nav-item.is-active {
+      color: var(--primary-foreground);
+      background: var(--primary);
+    }
+
+    #lifeos-selfmedia-data-center-v1 .nav-item svg,
+    #lifeos-selfmedia-data-center-v1 .brand-mark svg,
+    #lifeos-selfmedia-data-center-v1 .title-mark svg,
+    #lifeos-selfmedia-data-center-v1 .mini-icon svg {
+      width: 16px;
+      height: 16px;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .main {
+      min-width: 0;
+      padding: 24px 26px 28px;
+      background-image:
+        radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--foreground) 4%, transparent) 1px, transparent 0);
+      background-size: 24px 24px;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .topbar {
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .page-title { gap: 12px; }
+    #lifeos-selfmedia-data-center-v1 .title-mark {
+      width: 44px;
+      height: 44px;
+      border-radius: 15px;
+      color: var(--primary-foreground);
+      background: var(--primary);
+      box-shadow: 0 8px 18px color-mix(in srgb, var(--primary) 22%, transparent);
+    }
+
+    #lifeos-selfmedia-data-center-v1 h1,
+    #lifeos-selfmedia-data-center-v1 h2,
+    #lifeos-selfmedia-data-center-v1 p { margin: 0; }
+
+    #lifeos-selfmedia-data-center-v1 h1,
+    #lifeos-selfmedia-data-center-v1 h2 {
+      font-family: "Songti SC", "STSong", Georgia, serif;
+      font-weight: 500;
+    }
+
+    #lifeos-selfmedia-data-center-v1 h1 { font-size: 23px; }
+    #lifeos-selfmedia-data-center-v1 h2 { font-size: 17px; }
+    #lifeos-selfmedia-data-center-v1 .subtitle,
+    #lifeos-selfmedia-data-center-v1 .caption { color: var(--muted-foreground); }
+    #lifeos-selfmedia-data-center-v1 .subtitle { margin-top: 3px; }
+    #lifeos-selfmedia-data-center-v1 .caption { font-size: 11px; }
+    #lifeos-selfmedia-data-center-v1 .top-actions { gap: 8px; }
+
+    #lifeos-selfmedia-data-center-v1 .workspace-tabs {
+      display: flex;
+      gap: 22px;
+      margin-top: 22px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    #lifeos-selfmedia-data-center-v1 .workspace-tab {
+      position: relative;
+      color: var(--muted-foreground);
+      font-size: 13px;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .workspace-tab.is-active {
+      color: var(--foreground);
+      font-weight: 500;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .workspace-tab.is-active::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: -13px;
+      height: 3px;
+      border-radius: 3px;
+      background: var(--primary);
+    }
+
+    #lifeos-selfmedia-data-center-v1 .filter-card { margin-top: 16px; }
+    #lifeos-selfmedia-data-center-v1 .filter-row {
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .filters {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .summary-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 14px;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .summary-card { min-height: 112px; }
+    #lifeos-selfmedia-data-center-v1 .summary-label {
+      color: var(--muted-foreground);
+      font-size: 11px;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .metric-lines {
+      display: grid;
+      gap: 7px;
+      margin-top: 9px;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .metric-line {
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11px;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .metric-platform {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
+      border-radius: 7px;
+      font-size: 9px;
+      font-weight: 500;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .metric-platform.douyin {
+      background: color-mix(in srgb, var(--viz-series-1) 22%, var(--background));
+    }
+
+    #lifeos-selfmedia-data-center-v1 .metric-platform.xhs {
+      background: color-mix(in srgb, var(--viz-series-4) 22%, var(--background));
+    }
+
+    #lifeos-selfmedia-data-center-v1 .metric-value {
+      margin-left: auto;
+      font-family: "Songti SC", "STSong", Georgia, serif;
+      font-size: 18px;
+      font-weight: 500;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .metric-delta {
+      min-width: 38px;
+      color: var(--muted-foreground);
+      text-align: right;
+      font-size: 9px;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .dashboard-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.55fr) minmax(320px, .75fr);
+      gap: 14px;
+      margin-top: 14px;
+      align-items: start;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .left-stack,
+    #lifeos-selfmedia-data-center-v1 .right-stack {
+      display: grid;
+      gap: 14px;
+      align-content: start;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .section-title {
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .heading-with-icon {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .mini-icon {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      color: var(--foreground);
+      background: var(--accent);
+    }
+
+    #lifeos-selfmedia-data-center-v1 .platform-chart + .platform-chart {
+      margin-top: 18px;
+      padding-top: 18px;
+      border-top: 1px solid var(--border);
+    }
+
+    #lifeos-selfmedia-data-center-v1 .platform-head {
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 8px;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .platform-name {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      font-weight: 500;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .platform-chip {
+      display: grid;
+      place-items: center;
+      width: 25px;
+      height: 25px;
+      border-radius: 8px;
+      font-size: 10px;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .platform-chip.douyin {
+      background: color-mix(in srgb, var(--viz-series-1) 22%, var(--background));
+    }
+
+    #lifeos-selfmedia-data-center-v1 .platform-chip.xhs {
+      background: color-mix(in srgb, var(--viz-series-4) 22%, var(--background));
+    }
+
+    #lifeos-selfmedia-data-center-v1 .chart-value {
+      font-family: "Songti SC", "STSong", Georgia, serif;
+      font-size: 20px;
+      font-weight: 500;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .chart-wrap {
+      width: 100%;
+      height: 132px;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .trend-chart {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .trend-chart .grid-line {
+      stroke: var(--border);
+      stroke-width: 1;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .trend-chart .trend-line {
+      fill: none;
+      stroke-width: 3;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .trend-chart .douyin-line { stroke: var(--viz-series-1); }
+    #lifeos-selfmedia-data-center-v1 .trend-chart .xhs-line { stroke: var(--viz-series-4); }
+    #lifeos-selfmedia-data-center-v1 .trend-chart .douyin-fill {
+      fill: color-mix(in srgb, var(--viz-series-1) 13%, transparent);
+    }
+
+    #lifeos-selfmedia-data-center-v1 .trend-chart .xhs-fill {
+      fill: color-mix(in srgb, var(--viz-series-4) 13%, transparent);
+    }
+
+    #lifeos-selfmedia-data-center-v1 .trend-chart .point-douyin { fill: var(--viz-series-1); }
+    #lifeos-selfmedia-data-center-v1 .trend-chart .point-xhs { fill: var(--viz-series-4); }
+    #lifeos-selfmedia-data-center-v1 .trend-chart text {
+      fill: var(--muted-foreground);
+      font-size: 9px;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .insight-list,
+    #lifeos-selfmedia-data-center-v1 .health-list,
+    #lifeos-selfmedia-data-center-v1 .import-list {
+      display: grid;
+      gap: 0;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .insight-item,
+    #lifeos-selfmedia-data-center-v1 .health-item,
+    #lifeos-selfmedia-data-center-v1 .import-item {
+      align-items: flex-start;
+      gap: 10px;
+      padding: 11px 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    #lifeos-selfmedia-data-center-v1 .insight-item:last-child,
+    #lifeos-selfmedia-data-center-v1 .health-item:last-child,
+    #lifeos-selfmedia-data-center-v1 .import-item:last-child { border-bottom: 0; }
+
+    #lifeos-selfmedia-data-center-v1 .rank-mark,
+    #lifeos-selfmedia-data-center-v1 .status-mark,
+    #lifeos-selfmedia-data-center-v1 .import-mark {
+      display: grid;
+      place-items: center;
+      flex: 0 0 auto;
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      font-size: 10px;
+      font-weight: 500;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .rank-mark {
+      background: color-mix(in srgb, var(--viz-series-2) 22%, var(--background));
+    }
+
+    #lifeos-selfmedia-data-center-v1 .status-mark.good {
+      background: color-mix(in srgb, var(--viz-series-1) 22%, var(--background));
+    }
+
+    #lifeos-selfmedia-data-center-v1 .status-mark.check {
+      background: color-mix(in srgb, var(--viz-series-2) 22%, var(--background));
+    }
+
+    #lifeos-selfmedia-data-center-v1 .import-mark {
+      background: color-mix(in srgb, var(--viz-series-3) 20%, var(--background));
+    }
+
+    #lifeos-selfmedia-data-center-v1 .item-title {
+      font-size: 11px;
+      font-weight: 500;
+      line-height: 1.45;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .item-note {
+      margin-top: 4px;
+      color: var(--muted-foreground);
+      font-size: 9px;
+      line-height: 1.45;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .data-table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .data-table th,
+    #lifeos-selfmedia-data-center-v1 .data-table td {
+      padding: 10px 7px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      vertical-align: middle;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .data-table th {
+      color: var(--muted-foreground);
+      font-size: 10px;
+      font-weight: 400;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .data-table td { font-size: 11px; }
+    #lifeos-selfmedia-data-center-v1 .data-table tr:last-child td { border-bottom: 0; }
+    #lifeos-selfmedia-data-center-v1 .data-table .number {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .content-title {
+      max-width: 250px;
+      font-weight: 500;
+      line-height: 1.4;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .content-meta {
+      margin-top: 3px;
+      color: var(--muted-foreground);
+      font-size: 9px;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .table-platform {
+      display: inline-grid;
+      place-items: center;
+      width: 25px;
+      height: 25px;
+      border-radius: 8px;
+      font-size: 9px;
+      font-weight: 500;
+    }
+
+    #lifeos-selfmedia-data-center-v1 .table-platform.douyin {
+      background: color-mix(in srgb, var(--viz-series-1) 22%, var(--background));
+    }
+
+    #lifeos-selfmedia-data-center-v1 .table-platform.xhs {
+      background: color-mix(in srgb, var(--viz-series-4) 22%, var(--background));
+    }
+
+    #lifeos-selfmedia-data-center-v1 .highlight-tag {
+      display: inline-flex;
+      padding: 4px 6px;
+      border-radius: 7px;
+      background: color-mix(in srgb, var(--accent) 70%, transparent);
+      font-size: 9px;
+      white-space: nowrap;
+    }
+
+    @media (max-width: 900px) {
+      #lifeos-selfmedia-data-center-v1 { padding: 8px; }
+      #lifeos-selfmedia-data-center-v1 .shell { grid-template-columns: 1fr; }
+      #lifeos-selfmedia-data-center-v1 .sidebar { display: none; }
+      #lifeos-selfmedia-data-center-v1 .summary-grid { grid-template-columns: repeat(2, 1fr); }
+      #lifeos-selfmedia-data-center-v1 .dashboard-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark"><i data-lucide="leaf" aria-hidden="true"></i></span>
+        <span>LifeOS</span>
+      </div>
+
+      <div class="nav-label">日常管理</div>
+      <ul class="nav-list">
+        <li class="nav-item"><i data-lucide="layout-dashboard" aria-hidden="true"></i>今日工作台</li>
+        <li class="nav-item"><i data-lucide="target" aria-hidden="true"></i>目标管理</li>
+        <li class="nav-item"><i data-lucide="clock-3" aria-hidden="true"></i>时间管理</li>
+        <li class="nav-item"><i data-lucide="wallet-cards" aria-hidden="true"></i>金钱管理</li>
+        <li class="nav-item"><i data-lucide="bar-chart-3" aria-hidden="true"></i>习惯追踪</li>
+      </ul>
+
+      <div class="nav-label">我的工作区</div>
+      <ul class="nav-list">
+        <li class="nav-item is-active"><i data-lucide="feather" aria-hidden="true"></i>个人创作室</li>
+        <li class="nav-item"><i data-lucide="flag" aria-hidden="true"></i>上岸作战室</li>
+        <li class="nav-item"><i data-lucide="sparkles" aria-hidden="true"></i>变美训练营</li>
+        <li class="nav-item"><i data-lucide="archive" aria-hidden="true"></i>成长档案馆</li>
+      </ul>
+
+      <div class="nav-label">系统</div>
+      <ul class="nav-list">
+        <li class="nav-item"><i data-lucide="folder-kanban" aria-hidden="true"></i>全部项目</li>
+        <li class="nav-item"><i data-lucide="search" aria-hidden="true"></i>全局搜索</li>
+        <li class="nav-item"><i data-lucide="settings-2" aria-hidden="true"></i>设置与数据</li>
+      </ul>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="page-title">
+          <span class="title-mark"><i data-lucide="chart-no-axes-combined" aria-hidden="true"></i></span>
+          <div>
+            <h1>数据中心</h1>
+            <p class="subtitle">每周批量导入一次，看清两个平台真实发生了什么</p>
+          </div>
+        </div>
+        <div class="top-actions">
+          <span class="viz-badge">本周数据已导入</span>
+          <button type="button" class="btn"><i data-lucide="file-up" aria-hidden="true"></i>导入本周数据</button>
+          <button type="button" class="btn btn-primary"><i data-lucide="sparkles" aria-hidden="true"></i>生成周度分析</button>
+        </div>
+      </header>
+
+      <nav class="workspace-tabs" aria-label="个人创作室页面">
+        <span class="workspace-tab">创作总览</span>
+        <span class="workspace-tab">内容库</span>
+        <span class="workspace-tab">发布记录</span>
+        <span class="workspace-tab is-active">数据中心</span>
+        <span class="workspace-tab">周度分析</span>
+      </nav>
+
+      <section class="card filter-card">
+        <div class="filter-row">
+          <div class="filters">
+            <button type="button" class="btn btn-primary">7月20日－7月26日</button>
+            <button type="button" class="btn">全部平台</button>
+            <button type="button" class="btn">本周发布内容</button>
+          </div>
+          <span class="caption">最近导入：7月28日 21:10 · 已写入 Obsidian 数据快照</span>
+        </div>
+      </section>
+
+      <section class="summary-grid" aria-label="本周平台概况">
+        <div class="card summary-card">
+          <div class="summary-label">本周发布</div>
+          <div class="metric-lines">
+            <div class="metric-line"><span class="metric-platform douyin">抖</span><span class="metric-value">2</span><span class="metric-delta">较上周 −1</span></div>
+            <div class="metric-line"><span class="metric-platform xhs">红</span><span class="metric-value">2</span><span class="metric-delta">较上周 +1</span></div>
+          </div>
+        </div>
+        <div class="card summary-card">
+          <div class="summary-label">播放 / 阅读</div>
+          <div class="metric-lines">
+            <div class="metric-line"><span class="metric-platform douyin">抖</span><span class="metric-value">12.8k</span><span class="metric-delta">+18%</span></div>
+            <div class="metric-line"><span class="metric-platform xhs">红</span><span class="metric-value">6.4k</span><span class="metric-delta">+32%</span></div>
+          </div>
+        </div>
+        <div class="card summary-card">
+          <div class="summary-label">互动总量</div>
+          <div class="metric-lines">
+            <div class="metric-line"><span class="metric-platform douyin">抖</span><span class="metric-value">686</span><span class="metric-delta">5.4%</span></div>
+            <div class="metric-line"><span class="metric-platform xhs">红</span><span class="metric-value">423</span><span class="metric-delta">6.6%</span></div>
+          </div>
+        </div>
+        <div class="card summary-card">
+          <div class="summary-label">净增粉丝</div>
+          <div class="metric-lines">
+            <div class="metric-line"><span class="metric-platform douyin">抖</span><span class="metric-value">+52</span><span class="metric-delta">粉丝 887</span></div>
+            <div class="metric-line"><span class="metric-platform xhs">红</span><span class="metric-value">+24</span><span class="metric-delta">粉丝 326</span></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="dashboard-grid">
+        <div class="left-stack">
+          <article class="card">
+            <div class="section-title">
+              <div class="heading-with-icon">
+                <span class="mini-icon"><i data-lucide="trending-up" aria-hidden="true"></i></span>
+                <div>
+                  <h2>最近6周表现趋势</h2>
+                  <p class="caption">两个平台使用各自的指标与刻度，不做错误横向比较</p>
+                </div>
+              </div>
+              <button type="button" class="btn">播放 / 阅读量</button>
+            </div>
+
+            <div class="platform-chart">
+              <div class="platform-head">
+                <span class="platform-name"><span class="platform-chip douyin">抖</span>抖音播放量</span>
+                <span><span class="chart-value">12.8k</span> <span class="caption">本周 · +18%</span></span>
+              </div>
+              <div class="chart-wrap">
+                <svg class="trend-chart" viewBox="0 0 700 132" role="img" aria-label="抖音最近六周播放量趋势，从7400增长至12800">
+                  <line class="grid-line" x1="42" y1="20" x2="680" y2="20"></line>
+                  <line class="grid-line" x1="42" y1="62" x2="680" y2="62"></line>
+                  <line class="grid-line" x1="42" y1="104" x2="680" y2="104"></line>
+                  <path class="douyin-fill" d="M56 88 L177 66 L298 78 L419 52 L540 38 L661 47 L661 104 L56 104 Z"></path>
+                  <path class="trend-line douyin-line" d="M56 88 L177 66 L298 78 L419 52 L540 38 L661 47"></path>
+                  <circle class="point-douyin" cx="56" cy="88" r="4"></circle><circle class="point-douyin" cx="177" cy="66" r="4"></circle>
+                  <circle class="point-douyin" cx="298" cy="78" r="4"></circle><circle class="point-douyin" cx="419" cy="52" r="4"></circle>
+                  <circle class="point-douyin" cx="540" cy="38" r="4"></circle><circle class="point-douyin" cx="661" cy="47" r="5"></circle>
+                  <text x="49" y="124">W26</text><text x="170" y="124">W27</text><text x="291" y="124">W28</text>
+                  <text x="412" y="124">W29</text><text x="533" y="124">W30</text><text x="654" y="124">W31</text>
+                </svg>
+              </div>
+            </div>
+
+            <div class="platform-chart">
+              <div class="platform-head">
+                <span class="platform-name"><span class="platform-chip xhs">红</span>小红书阅读量</span>
+                <span><span class="chart-value">6.4k</span> <span class="caption">本周 · +32%</span></span>
+              </div>
+              <div class="chart-wrap">
+                <svg class="trend-chart" viewBox="0 0 700 132" role="img" aria-label="小红书最近六周阅读量趋势，从2100增长至6400">
+                  <line class="grid-line" x1="42" y1="20" x2="680" y2="20"></line>
+                  <line class="grid-line" x1="42" y1="62" x2="680" y2="62"></line>
+                  <line class="grid-line" x1="42" y1="104" x2="680" y2="104"></line>
+                  <path class="xhs-fill" d="M56 91 L177 77 L298 67 L419 58 L540 35 L661 44 L661 104 L56 104 Z"></path>
+                  <path class="trend-line xhs-line" d="M56 91 L177 77 L298 67 L419 58 L540 35 L661 44"></path>
+                  <circle class="point-xhs" cx="56" cy="91" r="4"></circle><circle class="point-xhs" cx="177" cy="77" r="4"></circle>
+                  <circle class="point-xhs" cx="298" cy="67" r="4"></circle><circle class="point-xhs" cx="419" cy="58" r="4"></circle>
+                  <circle class="point-xhs" cx="540" cy="35" r="4"></circle><circle class="point-xhs" cx="661" cy="44" r="5"></circle>
+                  <text x="49" y="124">W26</text><text x="170" y="124">W27</text><text x="291" y="124">W28</text>
+                  <text x="412" y="124">W29</text><text x="533" y="124">W30</text><text x="654" y="124">W31</text>
+                </svg>
+              </div>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="section-title">
+              <div class="heading-with-icon">
+                <span class="mini-icon"><i data-lucide="list-ordered" aria-hidden="true"></i></span>
+                <div>
+                  <h2>本周内容表现</h2>
+                  <p class="caption">按平台版本分别记录，避免把同源内容误合并</p>
+                </div>
+              </div>
+              <button type="button" class="btn">查看全部内容</button>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>平台</th><th>内容</th><th>发布日</th><th class="number">播放/阅读</th>
+                    <th class="number">赞</th><th class="number">评</th><th class="number">藏</th><th class="number">涨粉</th><th>表现</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><span class="table-platform douyin">抖</span></td>
+                    <td><div class="content-title">#45 AI给的选题越多，为什么越写不出来</div><div class="content-meta">认知重建百日计划</div></td>
+                    <td>7月24日</td><td class="number">8,620</td><td class="number">426</td><td class="number">38</td><td class="number">92</td><td class="number">+31</td><td><span class="highlight-tag">播放最高</span></td>
+                  </tr>
+                  <tr>
+                    <td><span class="table-platform xhs">红</span></td>
+                    <td><div class="content-title">为什么选题越多，反而越写不出来？</div><div class="content-meta">同源 ST-021 · 小红书版本</div></td>
+                    <td>7月26日</td><td class="number">4,180</td><td class="number">238</td><td class="number">21</td><td class="number">156</td><td class="number">+18</td><td><span class="highlight-tag">收藏最高</span></td>
+                  </tr>
+                  <tr>
+                    <td><span class="table-platform xhs">红</span></td>
+                    <td><div class="content-title">真正拖垮执行力的，可能是太在意结果</div><div class="content-meta">同源 ST-018 · 小红书版本</div></td>
+                    <td>7月23日</td><td class="number">2,220</td><td class="number">126</td><td class="number">17</td><td class="number">83</td><td class="number">+6</td><td><span class="highlight-tag">互动稳定</span></td>
+                  </tr>
+                  <tr>
+                    <td><span class="table-platform douyin">抖</span></td>
+                    <td><div class="content-title">#44 提高执行力的邪修方式：忘掉结果</div><div class="content-meta">同源 ST-018 · 认知重建百日计划</div></td>
+                    <td>7月19日</td><td class="number">4,180</td><td class="number">192</td><td class="number">30</td><td class="number">41</td><td class="number">+21</td><td><span class="highlight-tag">涨粉较好</span></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </div>
+
+        <aside class="right-stack">
+          <article class="card">
+            <div class="section-title">
+              <div class="heading-with-icon">
+                <span class="mini-icon"><i data-lucide="award" aria-hidden="true"></i></span>
+                <div>
+                  <h2>本周亮点</h2>
+                  <p class="caption">只提炼最值得继续观察的信号</p>
+                </div>
+              </div>
+            </div>
+            <div class="insight-list">
+              <div class="insight-item">
+                <span class="rank-mark">01</span>
+                <div><div class="item-title">“选题越多越写不出”成为本周最强主题</div><div class="item-note">两个平台都高于各自近4周均值，可继续延展成系列。</div></div>
+              </div>
+              <div class="insight-item">
+                <span class="rank-mark">02</span>
+                <div><div class="item-title">小红书的收藏意图明显高于评论意图</div><div class="item-note">更适合增加步骤、清单与可执行方法。</div></div>
+              </div>
+              <div class="insight-item">
+                <span class="rank-mark">03</span>
+                <div><div class="item-title">#44 的抖音涨粉效率优于播放排名</div><div class="item-note">说明“执行力”主题可能更容易转化为关注。</div></div>
+              </div>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="section-title">
+              <div class="heading-with-icon">
+                <span class="mini-icon"><i data-lucide="database-zap" aria-hidden="true"></i></span>
+                <div>
+                  <h2>数据完整度</h2>
+                  <p class="caption">Codex 导入后先核对，再写入正式快照</p>
+                </div>
+              </div>
+              <span class="viz-badge">11 / 12</span>
+            </div>
+            <div class="health-list">
+              <div class="health-item">
+                <span class="status-mark good"><i data-lucide="check" aria-hidden="true"></i></span>
+                <div><div class="item-title">已自动匹配 11 条平台记录</div><div class="item-note">标题、发布日期与内容编号一致。</div></div>
+              </div>
+              <div class="health-item">
+                <span class="status-mark check"><i data-lucide="help-circle" aria-hidden="true"></i></span>
+                <div><div class="item-title">1 条记录需要你确认</div><div class="item-note">小红书标题相似，暂未写入内容关系。</div></div>
+              </div>
+              <div class="health-item">
+                <span class="status-mark good"><i data-lucide="shield-check" aria-hidden="true"></i></span>
+                <div><div class="item-title">没有覆盖历史数据</div><div class="item-note">本周数据以新快照追加保存。</div></div>
+              </div>
+            </div>
+            <button type="button" class="btn btn-block">处理待确认记录</button>
+          </article>
+
+          <article class="card">
+            <div class="section-title">
+              <div class="heading-with-icon">
+                <span class="mini-icon"><i data-lucide="history" aria-hidden="true"></i></span>
+                <div>
+                  <h2>最近导入</h2>
+                  <p class="caption">原始文件保留，方便回查</p>
+                </div>
+              </div>
+            </div>
+            <div class="import-list">
+              <div class="import-item">
+                <span class="import-mark">抖</span>
+                <div><div class="item-title">抖音数据截图 · 6张</div><div class="item-note">7月28日 21:10 · 已识别并匹配</div></div>
+              </div>
+              <div class="import-item">
+                <span class="import-mark">红</span>
+                <div><div class="item-title">小红书数据表 · 1份</div><div class="item-note">7月28日 21:06 · 1条待确认</div></div>
+              </div>
+              <div class="import-item">
+                <span class="import-mark"><i data-lucide="archive" aria-hidden="true"></i></span>
+                <div><div class="item-title">本周数据快照已归档</div><div class="item-note">Data/Snapshots/2026-W31</div></div>
+              </div>
+            </div>
+          </article>
+        </aside>
+      </section>
+    </main>
+  </div>
+</div>

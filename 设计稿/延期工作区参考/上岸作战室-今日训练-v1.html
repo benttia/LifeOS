@@ -1,0 +1,730 @@
+<div id="lifeos-exam-daily-training-v1">
+  <style>
+    #lifeos-exam-daily-training-v1 {
+      color: var(--foreground);
+      background:
+        radial-gradient(circle at 12% 8%, color-mix(in srgb, var(--viz-series-4) 9%, transparent), transparent 26%),
+        linear-gradient(145deg, color-mix(in srgb, var(--background) 94%, var(--accent)), var(--background));
+      font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      padding: 18px;
+    }
+
+    #lifeos-exam-daily-training-v1 * { box-sizing: border-box; }
+
+    #lifeos-exam-daily-training-v1 .shell {
+      display: grid;
+      grid-template-columns: 208px minmax(0, 1fr);
+      min-height: 1220px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      background: var(--background);
+      box-shadow: 0 24px 60px color-mix(in srgb, var(--foreground) 8%, transparent);
+    }
+
+    #lifeos-exam-daily-training-v1 .sidebar {
+      padding: 24px 16px;
+      border-right: 1px solid var(--border);
+      background:
+        linear-gradient(180deg,
+          color-mix(in srgb, var(--viz-series-1) 10%, var(--background)),
+          color-mix(in srgb, var(--card) 78%, var(--background)));
+    }
+
+    #lifeos-exam-daily-training-v1 .brand,
+    #lifeos-exam-daily-training-v1 .topbar,
+    #lifeos-exam-daily-training-v1 .page-title,
+    #lifeos-exam-daily-training-v1 .top-actions,
+    #lifeos-exam-daily-training-v1 .section-title,
+    #lifeos-exam-daily-training-v1 .today-banner,
+    #lifeos-exam-daily-training-v1 .timer-head,
+    #lifeos-exam-daily-training-v1 .flow-item,
+    #lifeos-exam-daily-training-v1 .field-row,
+    #lifeos-exam-daily-training-v1 .writeback-item,
+    #lifeos-exam-daily-training-v1 .history-row {
+      display: flex;
+      align-items: center;
+    }
+
+    #lifeos-exam-daily-training-v1 .brand {
+      gap: 10px;
+      margin: 0 8px 26px;
+      font-family: "Songti SC", "STSong", Georgia, serif;
+      font-size: 18px;
+      font-weight: 500;
+    }
+
+    #lifeos-exam-daily-training-v1 .brand-mark,
+    #lifeos-exam-daily-training-v1 .title-mark,
+    #lifeos-exam-daily-training-v1 .mini-icon {
+      display: grid;
+      place-items: center;
+      flex: 0 0 auto;
+    }
+
+    #lifeos-exam-daily-training-v1 .brand-mark {
+      width: 36px;
+      height: 36px;
+      border-radius: 12px;
+      color: var(--primary-foreground);
+      background: var(--primary);
+    }
+
+    #lifeos-exam-daily-training-v1 .nav-label {
+      margin: 20px 10px 7px;
+      color: var(--muted-foreground);
+      font-size: 11px;
+      letter-spacing: .08em;
+    }
+
+    #lifeos-exam-daily-training-v1 .nav-list {
+      display: grid;
+      gap: 4px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    #lifeos-exam-daily-training-v1 .nav-item {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 10px 11px;
+      border-radius: 11px;
+      color: var(--foreground);
+      font-size: 13px;
+    }
+
+    #lifeos-exam-daily-training-v1 .nav-item.is-active {
+      color: var(--primary-foreground);
+      background: var(--primary);
+    }
+
+    #lifeos-exam-daily-training-v1 .nav-item svg,
+    #lifeos-exam-daily-training-v1 .brand-mark svg,
+    #lifeos-exam-daily-training-v1 .title-mark svg,
+    #lifeos-exam-daily-training-v1 .mini-icon svg {
+      width: 16px;
+      height: 16px;
+    }
+
+    #lifeos-exam-daily-training-v1 .main {
+      min-width: 0;
+      padding: 24px 26px 28px;
+      background-image:
+        radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--foreground) 4%, transparent) 1px, transparent 0);
+      background-size: 24px 24px;
+    }
+
+    #lifeos-exam-daily-training-v1 .topbar {
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    #lifeos-exam-daily-training-v1 .page-title { gap: 12px; }
+    #lifeos-exam-daily-training-v1 .title-mark {
+      width: 44px;
+      height: 44px;
+      border-radius: 15px;
+      color: var(--primary-foreground);
+      background: var(--primary);
+      box-shadow: 0 8px 18px color-mix(in srgb, var(--primary) 22%, transparent);
+    }
+
+    #lifeos-exam-daily-training-v1 h1,
+    #lifeos-exam-daily-training-v1 h2,
+    #lifeos-exam-daily-training-v1 p { margin: 0; }
+
+    #lifeos-exam-daily-training-v1 h1,
+    #lifeos-exam-daily-training-v1 h2 {
+      font-family: "Songti SC", "STSong", Georgia, serif;
+      font-weight: 500;
+    }
+
+    #lifeos-exam-daily-training-v1 h1 { font-size: 23px; }
+    #lifeos-exam-daily-training-v1 h2 { font-size: 17px; }
+    #lifeos-exam-daily-training-v1 .subtitle,
+    #lifeos-exam-daily-training-v1 .caption { color: var(--muted-foreground); }
+    #lifeos-exam-daily-training-v1 .subtitle { margin-top: 3px; }
+    #lifeos-exam-daily-training-v1 .caption { font-size: 11px; }
+    #lifeos-exam-daily-training-v1 .top-actions { gap: 8px; }
+
+    #lifeos-exam-daily-training-v1 .workspace-tabs {
+      display: flex;
+      gap: 22px;
+      margin-top: 22px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    #lifeos-exam-daily-training-v1 .workspace-tab {
+      position: relative;
+      color: var(--muted-foreground);
+      font-size: 13px;
+    }
+
+    #lifeos-exam-daily-training-v1 .workspace-tab.is-active {
+      color: var(--foreground);
+      font-weight: 500;
+    }
+
+    #lifeos-exam-daily-training-v1 .workspace-tab.is-active::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: -13px;
+      height: 3px;
+      border-radius: 3px;
+      background: var(--primary);
+    }
+
+    #lifeos-exam-daily-training-v1 .today-card { margin-top: 16px; }
+    #lifeos-exam-daily-training-v1 .today-banner {
+      justify-content: space-between;
+      gap: 18px;
+    }
+
+    #lifeos-exam-daily-training-v1 .today-kicker {
+      color: var(--muted-foreground);
+      font-size: 10px;
+    }
+
+    #lifeos-exam-daily-training-v1 .today-title {
+      margin-top: 5px;
+      font-family: "Songti SC", "STSong", Georgia, serif;
+      font-size: 22px;
+      font-weight: 500;
+    }
+
+    #lifeos-exam-daily-training-v1 .today-copy {
+      margin-top: 7px;
+      color: var(--muted-foreground);
+      font-size: 11px;
+    }
+
+    #lifeos-exam-daily-training-v1 .today-meta {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    #lifeos-exam-daily-training-v1 .training-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.48fr) minmax(340px, .74fr);
+      gap: 14px;
+      margin-top: 14px;
+      align-items: start;
+    }
+
+    #lifeos-exam-daily-training-v1 .left-stack,
+    #lifeos-exam-daily-training-v1 .right-stack {
+      display: grid;
+      gap: 14px;
+      align-content: start;
+    }
+
+    #lifeos-exam-daily-training-v1 .section-title {
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    #lifeos-exam-daily-training-v1 .heading-with-icon {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+
+    #lifeos-exam-daily-training-v1 .mini-icon {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      color: var(--foreground);
+      background: var(--accent);
+    }
+
+    #lifeos-exam-daily-training-v1 .timer-head {
+      justify-content: space-between;
+      gap: 20px;
+    }
+
+    #lifeos-exam-daily-training-v1 .timer {
+      font-family: "Songti SC", "STSong", Georgia, serif;
+      font-size: 52px;
+      font-weight: 500;
+      letter-spacing: .03em;
+    }
+
+    #lifeos-exam-daily-training-v1 .timer-note {
+      margin-top: 4px;
+      color: var(--muted-foreground);
+      font-size: 10px;
+    }
+
+    #lifeos-exam-daily-training-v1 .timer-actions {
+      display: flex;
+      gap: 8px;
+    }
+
+    #lifeos-exam-daily-training-v1 .session-track {
+      display: grid;
+      grid-template-columns: 5fr 15fr 10fr;
+      gap: 5px;
+      margin-top: 18px;
+    }
+
+    #lifeos-exam-daily-training-v1 .session-part {
+      height: 9px;
+      border-radius: 999px;
+      background: var(--muted);
+    }
+
+    #lifeos-exam-daily-training-v1 .session-part:first-child {
+      background: color-mix(in srgb, var(--viz-series-3) 55%, var(--background));
+    }
+
+    #lifeos-exam-daily-training-v1 .session-legend {
+      display: grid;
+      grid-template-columns: 5fr 15fr 10fr;
+      gap: 5px;
+      margin-top: 7px;
+      color: var(--muted-foreground);
+      font-size: 8px;
+    }
+
+    #lifeos-exam-daily-training-v1 .mode-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 7px;
+    }
+
+    #lifeos-exam-daily-training-v1 .mode {
+      padding: 11px 7px;
+      background: color-mix(in srgb, var(--muted) 55%, transparent);
+      text-align: center;
+    }
+
+    #lifeos-exam-daily-training-v1 .mode.is-selected {
+      color: var(--primary-foreground);
+      background: var(--primary);
+    }
+
+    #lifeos-exam-daily-training-v1 .mode-name {
+      font-size: 10px;
+      font-weight: 500;
+    }
+
+    #lifeos-exam-daily-training-v1 .mode-time {
+      margin-top: 4px;
+      font-size: 9px;
+      opacity: .8;
+    }
+
+    #lifeos-exam-daily-training-v1 .flow-list,
+    #lifeos-exam-daily-training-v1 .writeback-list {
+      display: grid;
+      gap: 0;
+    }
+
+    #lifeos-exam-daily-training-v1 .flow-item,
+    #lifeos-exam-daily-training-v1 .writeback-item {
+      align-items: flex-start;
+      gap: 11px;
+      padding: 13px 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    #lifeos-exam-daily-training-v1 .flow-item:last-child,
+    #lifeos-exam-daily-training-v1 .writeback-item:last-child { border-bottom: 0; }
+
+    #lifeos-exam-daily-training-v1 .flow-check {
+      display: grid;
+      place-items: center;
+      flex: 0 0 auto;
+      width: 30px;
+      height: 30px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: var(--background);
+      color: var(--muted-foreground);
+      font-size: 10px;
+    }
+
+    #lifeos-exam-daily-training-v1 .flow-main { flex: 1; }
+    #lifeos-exam-daily-training-v1 .flow-title {
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 1.45;
+    }
+
+    #lifeos-exam-daily-training-v1 .flow-note {
+      margin-top: 4px;
+      color: var(--muted-foreground);
+      font-size: 9px;
+      line-height: 1.5;
+    }
+
+    #lifeos-exam-daily-training-v1 .flow-time {
+      color: var(--muted-foreground);
+      font-size: 9px;
+      white-space: nowrap;
+    }
+
+    #lifeos-exam-daily-training-v1 .record-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 11px;
+    }
+
+    #lifeos-exam-daily-training-v1 .record-field.full { grid-column: 1 / -1; }
+    #lifeos-exam-daily-training-v1 .field-label {
+      display: block;
+      margin-bottom: 5px;
+      color: var(--muted-foreground);
+      font-size: 9px;
+    }
+
+    #lifeos-exam-daily-training-v1 .fake-input {
+      min-height: 36px;
+      padding: 10px 11px;
+      border: 1px solid var(--input);
+      border-radius: 9px;
+      background: var(--background);
+      color: var(--muted-foreground);
+      font-size: 10px;
+    }
+
+    #lifeos-exam-daily-training-v1 .fake-input.tall { min-height: 62px; }
+
+    #lifeos-exam-daily-training-v1 .field-row {
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+      font-size: 10px;
+    }
+
+    #lifeos-exam-daily-training-v1 .writeback-mark {
+      display: grid;
+      place-items: center;
+      flex: 0 0 auto;
+      width: 29px;
+      height: 29px;
+      border-radius: 9px;
+      background: color-mix(in srgb, var(--viz-series-1) 20%, var(--background));
+      font-size: 9px;
+    }
+
+    #lifeos-exam-daily-training-v1 .item-title {
+      font-size: 11px;
+      font-weight: 500;
+      line-height: 1.45;
+    }
+
+    #lifeos-exam-daily-training-v1 .item-note {
+      margin-top: 4px;
+      color: var(--muted-foreground);
+      font-size: 9px;
+      line-height: 1.5;
+    }
+
+    #lifeos-exam-daily-training-v1 .history-table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+
+    #lifeos-exam-daily-training-v1 .history-table th,
+    #lifeos-exam-daily-training-v1 .history-table td {
+      padding: 10px 7px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      vertical-align: middle;
+    }
+
+    #lifeos-exam-daily-training-v1 .history-table th {
+      color: var(--muted-foreground);
+      font-size: 10px;
+      font-weight: 400;
+    }
+
+    #lifeos-exam-daily-training-v1 .history-table td {
+      color: var(--muted-foreground);
+      font-size: 10px;
+    }
+
+    #lifeos-exam-daily-training-v1 .history-empty {
+      padding: 18px 0 4px;
+      text-align: center;
+      color: var(--muted-foreground);
+      font-size: 10px;
+    }
+
+    #lifeos-exam-daily-training-v1 .fallback {
+      padding: 14px;
+      background: color-mix(in srgb, var(--accent) 60%, transparent);
+      font-size: 11px;
+      line-height: 1.6;
+    }
+
+    @media (max-width: 900px) {
+      #lifeos-exam-daily-training-v1 { padding: 8px; }
+      #lifeos-exam-daily-training-v1 .shell { grid-template-columns: 1fr; }
+      #lifeos-exam-daily-training-v1 .sidebar { display: none; }
+      #lifeos-exam-daily-training-v1 .training-layout { grid-template-columns: 1fr; }
+    }
+  </style>
+
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark"><i data-lucide="leaf" aria-hidden="true"></i></span>
+        <span>LifeOS</span>
+      </div>
+
+      <div class="nav-label">日常管理</div>
+      <ul class="nav-list">
+        <li class="nav-item"><i data-lucide="layout-dashboard" aria-hidden="true"></i>今日工作台</li>
+        <li class="nav-item"><i data-lucide="target" aria-hidden="true"></i>目标管理</li>
+        <li class="nav-item"><i data-lucide="clock-3" aria-hidden="true"></i>时间管理</li>
+        <li class="nav-item"><i data-lucide="wallet-cards" aria-hidden="true"></i>金钱管理</li>
+        <li class="nav-item"><i data-lucide="bar-chart-3" aria-hidden="true"></i>习惯追踪</li>
+      </ul>
+
+      <div class="nav-label">我的工作区</div>
+      <ul class="nav-list">
+        <li class="nav-item"><i data-lucide="feather" aria-hidden="true"></i>个人创作室</li>
+        <li class="nav-item is-active"><i data-lucide="flag" aria-hidden="true"></i>上岸作战室</li>
+        <li class="nav-item"><i data-lucide="sparkles" aria-hidden="true"></i>变美训练营</li>
+        <li class="nav-item"><i data-lucide="archive" aria-hidden="true"></i>成长档案馆</li>
+      </ul>
+
+      <div class="nav-label">系统</div>
+      <ul class="nav-list">
+        <li class="nav-item"><i data-lucide="folder-kanban" aria-hidden="true"></i>全部项目</li>
+        <li class="nav-item"><i data-lucide="search" aria-hidden="true"></i>全局搜索</li>
+        <li class="nav-item"><i data-lucide="settings-2" aria-hidden="true"></i>设置与数据</li>
+      </ul>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="page-title">
+          <span class="title-mark"><i data-lucide="play-circle" aria-hidden="true"></i></span>
+          <div>
+            <h1>今日训练</h1>
+            <p class="subtitle">完成、记录、写回，一次训练形成完整闭环</p>
+          </div>
+        </div>
+        <div class="top-actions">
+          <span class="viz-badge">Phase 0 · D1 待启动</span>
+          <button type="button" class="btn"><i data-lucide="shuffle" aria-hidden="true"></i>调整任务</button>
+          <button type="button" class="btn btn-primary"><i data-lucide="play" aria-hidden="true"></i>开始训练</button>
+        </div>
+      </header>
+
+      <nav class="workspace-tabs" aria-label="上岸作战室页面">
+        <span class="workspace-tab">战况总览</span>
+        <span class="workspace-tab">阶段计划</span>
+        <span class="workspace-tab is-active">今日训练</span>
+        <span class="workspace-tab">模块地图</span>
+        <span class="workspace-tab">错题中心</span>
+        <span class="workspace-tab">模考复盘</span>
+      </nav>
+
+      <section class="card today-card">
+        <div class="today-banner">
+          <div>
+            <div class="today-kicker">2026年7月29日 · 第一次恢复训练</div>
+            <div class="today-title">今天的唯一结果：留下第一条真实备考记录</div>
+            <p class="today-copy">不补旧任务，不追赶课程。完成资料分析5题并复盘1道，就算今天成功。</p>
+          </div>
+          <div class="today-meta"><span class="viz-badge">主模块：资料分析</span><span class="viz-badge">保底版：30分钟</span></div>
+        </div>
+      </section>
+
+      <section class="training-layout">
+        <div class="left-stack">
+          <article class="card">
+            <div class="timer-head">
+              <div>
+                <div class="caption">本次训练计时</div>
+                <div class="timer">30:00</div>
+                <div class="timer-note">未开始 · 完成后自动记录实际时长</div>
+              </div>
+              <div class="timer-actions">
+                <button type="button" class="btn btn-primary"><i data-lucide="play" aria-hidden="true"></i>开始</button>
+                <button type="button" class="btn"><i data-lucide="rotate-ccw" aria-hidden="true"></i>重置</button>
+              </div>
+            </div>
+            <div class="session-track">
+              <span class="session-part"></span><span class="session-part"></span><span class="session-part"></span>
+            </div>
+            <div class="session-legend">
+              <span>5分钟 · 准备</span><span>15分钟 · 做题</span><span>10分钟 · 复盘记录</span>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="section-title">
+              <div class="heading-with-icon">
+                <span class="mini-icon"><i data-lucide="list-checks" aria-hidden="true"></i></span>
+                <div>
+                  <h2>训练流程</h2>
+                  <p class="caption">按顺序单线程完成，不同时打开其他模块</p>
+                </div>
+              </div>
+              <span class="caption">0 / 3</span>
+            </div>
+            <div class="flow-list">
+              <div class="flow-item">
+                <span class="flow-check">1</span>
+                <div class="flow-main">
+                  <div class="flow-title">打开资料分析题目并完成5道</div>
+                  <div class="flow-note">先不计时，独立完成；不会的题先标记，不立即看答案。</div>
+                </div>
+                <span class="flow-time">15分钟</span>
+              </div>
+              <div class="flow-item">
+                <span class="flow-check">2</span>
+                <div class="flow-main">
+                  <div class="flow-title">选择其中1道进行深度复盘</div>
+                  <div class="flow-note">写清题型识别、错误原因、正确方法，以及下一次如何避免。</div>
+                </div>
+                <span class="flow-time">10分钟</span>
+              </div>
+              <div class="flow-item">
+                <span class="flow-check">3</span>
+                <div class="flow-main">
+                  <div class="flow-title">完成本次训练记录</div>
+                  <div class="flow-note">填写时长、题量、正确数和最大卡点，系统自动计算正确率。</div>
+                </div>
+                <span class="flow-time">5分钟</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="section-title">
+              <div class="heading-with-icon">
+                <span class="mini-icon"><i data-lucide="notebook-pen" aria-hidden="true"></i></span>
+                <div>
+                  <h2>训练结果记录</h2>
+                  <p class="caption">只填必要数据，其余字段自动计算</p>
+                </div>
+              </div>
+              <span class="viz-badge">尚未填写</span>
+            </div>
+            <div class="record-grid">
+              <div class="record-field"><span class="field-label">实际学习时长</span><div class="fake-input">计时器结束后自动填写</div></div>
+              <div class="record-field"><span class="field-label">学习内容</span><div class="fake-input">资料分析 · 恢复训练</div></div>
+              <div class="record-field"><span class="field-label">完成题量</span><div class="fake-input">填写题数，例如 5</div></div>
+              <div class="record-field"><span class="field-label">正确数量</span><div class="fake-input">填写正确数，例如 3</div></div>
+              <div class="record-field full"><span class="field-label">最大卡点</span><div class="fake-input tall">用一句话描述：卡在哪里，为什么会卡？</div></div>
+            </div>
+            <div class="field-row"><span>正确率：填写后自动计算</span><span>训练档位：保底版</span><span>复盘错题：1道</span></div>
+          </article>
+
+          <article class="card">
+            <div class="section-title">
+              <div class="heading-with-icon">
+                <span class="mini-icon"><i data-lucide="history" aria-hidden="true"></i></span>
+                <div>
+                  <h2>最近训练记录</h2>
+                  <p class="caption">新记录会从这里开始累积，不补造过去的数据</p>
+                </div>
+              </div>
+            </div>
+            <table class="history-table">
+              <thead><tr><th>日期</th><th>模块</th><th>时长</th><th>题量</th><th>正确率</th><th>最大卡点</th></tr></thead>
+            </table>
+            <div class="history-empty">还没有有效训练记录。完成今天的训练后，这里会出现第一行。</div>
+          </article>
+        </div>
+
+        <aside class="right-stack">
+          <article class="card">
+            <div class="section-title">
+              <div class="heading-with-icon">
+                <span class="mini-icon"><i data-lucide="gauge" aria-hidden="true"></i></span>
+                <div>
+                  <h2>选择今天的档位</h2>
+                  <p class="caption">按真实可用时间选择，三档都算完成</p>
+                </div>
+              </div>
+            </div>
+            <div class="mode-grid">
+              <div class="mode"><div class="mode-name">标准版</div><div class="mode-time">3小时</div></div>
+              <div class="mode"><div class="mode-name">忙碌版</div><div class="mode-time">90分钟</div></div>
+              <div class="mode is-selected"><div class="mode-name">保底版</div><div class="mode-time">30分钟</div></div>
+            </div>
+            <div class="caption" style="margin-top:10px">选择档位后，训练内容与时长自动调整；不会修改阶段总目标。</div>
+          </article>
+
+          <article class="card">
+            <div class="section-title">
+              <div class="heading-with-icon">
+                <span class="mini-icon"><i data-lucide="save" aria-hidden="true"></i></span>
+                <div>
+                  <h2>完成后自动写回</h2>
+                  <p class="caption">点击一次完成，不再重复整理记录</p>
+                </div>
+              </div>
+            </div>
+            <div class="writeback-list">
+              <div class="writeback-item">
+                <span class="writeback-mark">1</span>
+                <div><div class="item-title">新增备考日志</div><div class="item-note">写入日期、模块、档位、实际时长和题量。</div></div>
+              </div>
+              <div class="writeback-item">
+                <span class="writeback-mark">2</span>
+                <div><div class="item-title">更新恢复阶段进度</div><div class="item-note">学习天数、累计学时和资料题量同步增加。</div></div>
+              </div>
+              <div class="writeback-item">
+                <span class="writeback-mark">3</span>
+                <div><div class="item-title">保存典型错题</div><div class="item-note">需要时生成错题卡，进入后续复习队列。</div></div>
+              </div>
+              <div class="writeback-item">
+                <span class="writeback-mark">4</span>
+                <div><div class="item-title">将今天记为 D1</div><div class="item-note">第一次有效记录触发新的7天恢复周期。</div></div>
+              </div>
+            </div>
+            <button type="button" class="btn btn-primary btn-block">完成训练并保存</button>
+          </article>
+
+          <article class="card">
+            <div class="section-title">
+              <div class="heading-with-icon">
+                <span class="mini-icon"><i data-lucide="life-buoy" aria-hidden="true"></i></span>
+                <div>
+                  <h2>如果还是很难开始</h2>
+                  <p class="caption">继续缩小，不把一天判定为失败</p>
+                </div>
+              </div>
+            </div>
+            <div class="fallback">切换成「5分钟启动」：只做1道资料分析题，并说出自己卡在哪里。完成后仍会留下记录，但不会计入60题目标中的完整训练。</div>
+            <button type="button" class="btn btn-block" style="margin-top:10px">切换为5分钟启动</button>
+          </article>
+
+          <article class="card">
+            <div class="section-title">
+              <div class="heading-with-icon">
+                <span class="mini-icon"><i data-lucide="shield-check" aria-hidden="true"></i></span>
+                <div>
+                  <h2>今日完成标准</h2>
+                  <p class="caption">满足这三项即可结束，不临时加任务</p>
+                </div>
+              </div>
+            </div>
+            <div class="writeback-list">
+              <div class="writeback-item"><span class="writeback-mark"><i data-lucide="circle" aria-hidden="true"></i></span><div><div class="item-title">完成5道题</div></div></div>
+              <div class="writeback-item"><span class="writeback-mark"><i data-lucide="circle" aria-hidden="true"></i></span><div><div class="item-title">深度复盘1道</div></div></div>
+              <div class="writeback-item"><span class="writeback-mark"><i data-lucide="circle" aria-hidden="true"></i></span><div><div class="item-title">保存训练记录</div></div></div>
+            </div>
+          </article>
+        </aside>
+      </section>
+    </main>
+  </div>
+</div>

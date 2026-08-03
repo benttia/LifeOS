@@ -1,0 +1,796 @@
+<div id="lifeos-selfmedia-publishing-v3">
+  <style>
+    #lifeos-selfmedia-publishing-v3 {
+      color: var(--foreground);
+      background:
+        radial-gradient(circle at 12% 8%, color-mix(in srgb, var(--viz-series-4) 9%, transparent), transparent 26%),
+        linear-gradient(145deg, color-mix(in srgb, var(--background) 94%, var(--accent)), var(--background));
+      font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      padding: 18px;
+    }
+
+    #lifeos-selfmedia-publishing-v3 * { box-sizing: border-box; }
+
+    #lifeos-selfmedia-publishing-v3 .shell {
+      display: grid;
+      grid-template-columns: 208px minmax(0, 1fr);
+      min-height: 1070px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      background: var(--background);
+      box-shadow: 0 24px 60px color-mix(in srgb, var(--foreground) 8%, transparent);
+    }
+
+    #lifeos-selfmedia-publishing-v3 .sidebar {
+      padding: 24px 16px;
+      border-right: 1px solid var(--border);
+      background:
+        linear-gradient(180deg,
+          color-mix(in srgb, var(--viz-series-1) 10%, var(--background)),
+          color-mix(in srgb, var(--card) 78%, var(--background)));
+    }
+
+    #lifeos-selfmedia-publishing-v3 .brand,
+    #lifeos-selfmedia-publishing-v3 .topbar,
+    #lifeos-selfmedia-publishing-v3 .page-title,
+    #lifeos-selfmedia-publishing-v3 .top-actions,
+    #lifeos-selfmedia-publishing-v3 .section-title,
+    #lifeos-selfmedia-publishing-v3 .filter-row,
+    #lifeos-selfmedia-publishing-v3 .planned-item,
+    #lifeos-selfmedia-publishing-v3 .rhythm-row,
+    #lifeos-selfmedia-publishing-v3 .rhythm-label {
+      display: flex;
+      align-items: center;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .brand {
+      gap: 10px;
+      margin: 0 8px 26px;
+      font-family: "Songti SC", "STSong", Georgia, serif;
+      font-size: 18px;
+      font-weight: 500;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .brand-mark,
+    #lifeos-selfmedia-publishing-v3 .title-mark,
+    #lifeos-selfmedia-publishing-v3 .mini-icon {
+      display: grid;
+      place-items: center;
+      flex: 0 0 auto;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .brand-mark {
+      width: 36px;
+      height: 36px;
+      border-radius: 12px;
+      color: var(--primary-foreground);
+      background: var(--primary);
+    }
+
+    #lifeos-selfmedia-publishing-v3 .nav-label {
+      margin: 20px 10px 7px;
+      color: var(--muted-foreground);
+      font-size: 11px;
+      letter-spacing: .08em;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .nav-list {
+      display: grid;
+      gap: 4px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .nav-item {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 10px 11px;
+      border-radius: 11px;
+      color: var(--foreground);
+      font-size: 13px;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .nav-item.is-active {
+      color: var(--primary-foreground);
+      background: var(--primary);
+    }
+
+    #lifeos-selfmedia-publishing-v3 .nav-item svg,
+    #lifeos-selfmedia-publishing-v3 .brand-mark svg,
+    #lifeos-selfmedia-publishing-v3 .title-mark svg,
+    #lifeos-selfmedia-publishing-v3 .mini-icon svg {
+      width: 16px;
+      height: 16px;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .main {
+      min-width: 0;
+      padding: 24px 26px 28px;
+      background-image:
+        radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--foreground) 4%, transparent) 1px, transparent 0);
+      background-size: 24px 24px;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .topbar {
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .page-title { gap: 12px; }
+
+    #lifeos-selfmedia-publishing-v3 .title-mark {
+      width: 44px;
+      height: 44px;
+      border-radius: 15px;
+      color: var(--primary-foreground);
+      background: var(--primary);
+      box-shadow: 0 8px 18px color-mix(in srgb, var(--primary) 22%, transparent);
+    }
+
+    #lifeos-selfmedia-publishing-v3 h1,
+    #lifeos-selfmedia-publishing-v3 h2,
+    #lifeos-selfmedia-publishing-v3 p { margin: 0; }
+
+    #lifeos-selfmedia-publishing-v3 h1,
+    #lifeos-selfmedia-publishing-v3 h2 {
+      font-family: "Songti SC", "STSong", Georgia, serif;
+      font-weight: 500;
+    }
+
+    #lifeos-selfmedia-publishing-v3 h1 { font-size: 23px; }
+    #lifeos-selfmedia-publishing-v3 h2 { font-size: 17px; }
+
+    #lifeos-selfmedia-publishing-v3 .subtitle,
+    #lifeos-selfmedia-publishing-v3 .caption { color: var(--muted-foreground); }
+    #lifeos-selfmedia-publishing-v3 .subtitle { margin-top: 3px; }
+    #lifeos-selfmedia-publishing-v3 .caption { font-size: 11px; }
+    #lifeos-selfmedia-publishing-v3 .top-actions { gap: 8px; }
+
+    #lifeos-selfmedia-publishing-v3 .workspace-tabs {
+      display: flex;
+      gap: 22px;
+      margin-top: 22px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    #lifeos-selfmedia-publishing-v3 .workspace-tab {
+      position: relative;
+      color: var(--muted-foreground);
+      font-size: 13px;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .workspace-tab.is-active {
+      color: var(--foreground);
+      font-weight: 500;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .workspace-tab.is-active::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: -13px;
+      height: 3px;
+      border-radius: 3px;
+      background: var(--primary);
+    }
+
+    #lifeos-selfmedia-publishing-v3 .summary-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 16px;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .summary-card { min-height: 98px; }
+    #lifeos-selfmedia-publishing-v3 .summary-label {
+      color: var(--muted-foreground);
+      font-size: 11px;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .summary-value {
+      margin-top: 7px;
+      color: var(--metric-color);
+      font-family: "Songti SC", "STSong", Georgia, serif;
+      font-size: 27px;
+      font-weight: 500;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .summary-card:nth-child(1) { --metric-color: var(--viz-series-1); }
+    #lifeos-selfmedia-publishing-v3 .summary-card:nth-child(2) { --metric-color: var(--viz-series-4); }
+    #lifeos-selfmedia-publishing-v3 .summary-card:nth-child(3) { --metric-color: var(--viz-series-3); }
+    #lifeos-selfmedia-publishing-v3 .summary-card:nth-child(4) { --metric-color: var(--viz-series-2); }
+
+    #lifeos-selfmedia-publishing-v3 .summary-note {
+      margin-top: 4px;
+      color: var(--muted-foreground);
+      font-size: 10px;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .filter-card { margin-top: 14px; }
+    #lifeos-selfmedia-publishing-v3 .filter-row {
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .filters {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .publish-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.48fr) minmax(320px, .72fr);
+      gap: 14px;
+      margin-top: 14px;
+      align-items: start;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .left-stack,
+    #lifeos-selfmedia-publishing-v3 .right-stack {
+      display: grid;
+      gap: 14px;
+      align-content: start;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .section-title {
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 13px;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .heading-with-icon {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .mini-icon {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      color: var(--foreground);
+      background: var(--accent);
+    }
+
+    #lifeos-selfmedia-publishing-v3 .calendar-head,
+    #lifeos-selfmedia-publishing-v3 .calendar-grid {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      gap: 6px;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .weekday {
+      padding-bottom: 5px;
+      color: var(--muted-foreground);
+      text-align: center;
+      font-size: 10px;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .calendar-day {
+      display: flex;
+      min-height: 86px;
+      padding: 7px;
+      flex-direction: column;
+      border-radius: 10px;
+      background: color-mix(in srgb, var(--muted) 45%, transparent);
+    }
+
+    #lifeos-selfmedia-publishing-v3 .calendar-day.is-outside { opacity: .36; }
+    #lifeos-selfmedia-publishing-v3 .calendar-day.is-selected {
+      background: color-mix(in srgb, var(--accent) 82%, var(--background));
+      box-shadow: inset 0 0 0 1px var(--primary);
+    }
+
+    #lifeos-selfmedia-publishing-v3 .day-number { font-size: 10px; }
+    #lifeos-selfmedia-publishing-v3 .calendar-entries {
+      display: grid;
+      gap: 4px;
+      margin-top: 6px;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .calendar-entry {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+      padding: 2px 0;
+      font-size: 8px;
+      line-height: 1.3;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .calendar-entry.douyin .platform-tag {
+      background: color-mix(in srgb, var(--viz-series-1) 20%, var(--background));
+    }
+
+    #lifeos-selfmedia-publishing-v3 .calendar-entry.xhs .platform-tag {
+      background: color-mix(in srgb, var(--viz-series-4) 20%, var(--background));
+    }
+
+    #lifeos-selfmedia-publishing-v3 .platform-tag {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex: 0 0 auto;
+      width: 18px;
+      min-width: 18px;
+      padding: 3px 4px;
+      border-radius: 999px;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .entry-title {
+      min-width: 0;
+      overflow: hidden;
+      color: var(--foreground);
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .publish-table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .publish-table th,
+    #lifeos-selfmedia-publishing-v3 .publish-table td {
+      padding: 10px 7px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      vertical-align: middle;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .publish-table th {
+      color: var(--muted-foreground);
+      font-size: 10px;
+      font-weight: 400;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .publish-table td { font-size: 11px; }
+    #lifeos-selfmedia-publishing-v3 .publish-table tr:last-child td { border-bottom: 0; }
+
+    #lifeos-selfmedia-publishing-v3 .platform-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 42px;
+      padding: 5px 7px;
+      border-radius: 8px;
+      font-size: 10px;
+      font-weight: 500;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .platform-badge.douyin {
+      background: color-mix(in srgb, var(--viz-series-1) 20%, var(--background));
+    }
+
+    #lifeos-selfmedia-publishing-v3 .platform-badge.xhs {
+      background: color-mix(in srgb, var(--viz-series-4) 20%, var(--background));
+    }
+
+    #lifeos-selfmedia-publishing-v3 .content-title {
+      max-width: 270px;
+      font-weight: 500;
+      line-height: 1.4;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .content-meta {
+      margin-top: 3px;
+      color: var(--muted-foreground);
+      font-size: 9px;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .relation {
+      color: var(--muted-foreground);
+      line-height: 1.45;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .planned-list {
+      display: grid;
+      gap: 0;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .planned-item {
+      align-items: flex-start;
+      gap: 10px;
+      padding: 12px 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    #lifeos-selfmedia-publishing-v3 .planned-item:last-child { border-bottom: 0; }
+
+    #lifeos-selfmedia-publishing-v3 .planned-mark {
+      display: grid;
+      place-items: center;
+      flex: 0 0 auto;
+      width: 32px;
+      height: 32px;
+      border-radius: 9px;
+      font-size: 10px;
+      font-weight: 500;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .planned-mark.douyin {
+      background: color-mix(in srgb, var(--viz-series-1) 20%, var(--background));
+    }
+
+    #lifeos-selfmedia-publishing-v3 .planned-mark.xhs {
+      background: color-mix(in srgb, var(--viz-series-4) 20%, var(--background));
+    }
+
+    #lifeos-selfmedia-publishing-v3 .planned-title {
+      font-size: 11px;
+      font-weight: 500;
+      line-height: 1.45;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .planned-note {
+      margin-top: 4px;
+      color: var(--muted-foreground);
+      font-size: 9px;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .rhythm-list {
+      display: grid;
+      gap: 12px;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .rhythm-row { gap: 9px; }
+    #lifeos-selfmedia-publishing-v3 .rhythm-label {
+      width: 54px;
+      gap: 4px;
+      font-size: 10px;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .rhythm-track {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      flex: 1;
+      gap: 5px;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .rhythm-week {
+      display: grid;
+      place-items: center;
+      height: 22px;
+      border-radius: 7px;
+      background: color-mix(in srgb, var(--muted) 70%, transparent);
+      font-size: 9px;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .rhythm-week.douyin {
+      background: color-mix(in srgb, var(--viz-series-1) 24%, var(--background));
+    }
+
+    #lifeos-selfmedia-publishing-v3 .rhythm-week.xhs {
+      background: color-mix(in srgb, var(--viz-series-4) 24%, var(--background));
+    }
+
+    #lifeos-selfmedia-publishing-v3 .principles {
+      display: grid;
+      gap: 9px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .principles li {
+      display: grid;
+      grid-template-columns: 18px 1fr;
+      gap: 7px;
+      font-size: 11px;
+      line-height: 1.55;
+    }
+
+    #lifeos-selfmedia-publishing-v3 .principle-number {
+      display: grid;
+      place-items: center;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      color: var(--primary-foreground);
+      background: var(--primary);
+      font-size: 9px;
+    }
+
+    @media (max-width: 900px) {
+      #lifeos-selfmedia-publishing-v3 { padding: 8px; }
+      #lifeos-selfmedia-publishing-v3 .shell { grid-template-columns: 1fr; }
+      #lifeos-selfmedia-publishing-v3 .sidebar { display: none; }
+      #lifeos-selfmedia-publishing-v3 .summary-grid { grid-template-columns: repeat(2, 1fr); }
+      #lifeos-selfmedia-publishing-v3 .publish-layout { grid-template-columns: 1fr; }
+    }
+  </style>
+
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark"><i data-lucide="leaf" aria-hidden="true"></i></span>
+        <span>LifeOS</span>
+      </div>
+
+      <div class="nav-label">日常管理</div>
+      <ul class="nav-list">
+        <li class="nav-item"><i data-lucide="layout-dashboard" aria-hidden="true"></i>今日工作台</li>
+        <li class="nav-item"><i data-lucide="target" aria-hidden="true"></i>目标管理</li>
+        <li class="nav-item"><i data-lucide="clock-3" aria-hidden="true"></i>时间管理</li>
+        <li class="nav-item"><i data-lucide="wallet-cards" aria-hidden="true"></i>金钱管理</li>
+        <li class="nav-item"><i data-lucide="bar-chart-3" aria-hidden="true"></i>习惯追踪</li>
+      </ul>
+
+      <div class="nav-label">我的工作区</div>
+      <ul class="nav-list">
+        <li class="nav-item is-active"><i data-lucide="feather" aria-hidden="true"></i>个人创作室</li>
+        <li class="nav-item"><i data-lucide="flag" aria-hidden="true"></i>上岸作战室</li>
+        <li class="nav-item"><i data-lucide="sparkles" aria-hidden="true"></i>变美训练营</li>
+        <li class="nav-item"><i data-lucide="archive" aria-hidden="true"></i>成长档案馆</li>
+      </ul>
+
+      <div class="nav-label">系统</div>
+      <ul class="nav-list">
+        <li class="nav-item"><i data-lucide="folder-kanban" aria-hidden="true"></i>全部项目</li>
+        <li class="nav-item"><i data-lucide="search" aria-hidden="true"></i>全局搜索</li>
+        <li class="nav-item"><i data-lucide="settings-2" aria-hidden="true"></i>设置与数据</li>
+      </ul>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="page-title">
+          <span class="title-mark"><i data-lucide="send" aria-hidden="true"></i></span>
+          <div>
+            <h1>发布记录</h1>
+            <p class="subtitle">分别看清抖音与小红书的发布节奏</p>
+          </div>
+        </div>
+        <div class="top-actions">
+          <span class="viz-badge">Obsidian 已同步 · 2分钟前</span>
+          <button type="button" class="btn"><i data-lucide="refresh-cw" aria-hidden="true"></i>同步</button>
+          <button type="button" class="btn btn-primary"><i data-lucide="plus" aria-hidden="true"></i>记录一次发布</button>
+        </div>
+      </header>
+
+      <nav class="workspace-tabs" aria-label="个人创作室页面">
+        <span class="workspace-tab">创作总览</span>
+        <span class="workspace-tab">内容库</span>
+        <span class="workspace-tab is-active">发布记录</span>
+        <span class="workspace-tab">数据中心</span>
+        <span class="workspace-tab">周度分析</span>
+      </nav>
+
+      <section class="summary-grid" aria-label="发布概况">
+        <div class="card summary-card">
+          <div class="summary-label">本月抖音发布</div>
+          <div class="summary-value">6条</div>
+          <div class="summary-note">最近一次：7月24日</div>
+        </div>
+        <div class="card summary-card">
+          <div class="summary-label">本月小红书发布</div>
+          <div class="summary-value">5篇</div>
+          <div class="summary-note">最近一次：7月26日</div>
+        </div>
+        <div class="card summary-card">
+          <div class="summary-label">本月发布天数</div>
+          <div class="summary-value">9天</div>
+          <div class="summary-note">两个平台合并去重</div>
+        </div>
+        <div class="card summary-card">
+          <div class="summary-label">明确计划待发布</div>
+          <div class="summary-value">3条</div>
+          <div class="summary-note">只统计主动安排的版本</div>
+        </div>
+      </section>
+
+      <section class="card filter-card">
+        <div class="filter-row">
+          <div class="filters">
+            <button type="button" class="btn btn-primary">2026年7月</button>
+            <button type="button" class="btn">全部平台</button>
+            <button type="button" class="btn">全部系列</button>
+            <button type="button" class="btn">全部状态</button>
+          </div>
+          <span class="caption">平台版本独立记录；同源内容只做关联，不要求同步发布</span>
+        </div>
+      </section>
+
+      <section class="publish-layout">
+        <div class="left-stack">
+          <article class="card">
+            <div class="section-title">
+              <div class="heading-with-icon">
+                <span class="mini-icon"><i data-lucide="calendar-days" aria-hidden="true"></i></span>
+                <div>
+                  <h2>7月发布日历</h2>
+                  <p class="caption">平台做成小标签；标题过长自动省略，悬停查看完整内容</p>
+                </div>
+              </div>
+              <div>
+                <button type="button" class="btn">‹</button>
+                <button type="button" class="btn">›</button>
+              </div>
+            </div>
+
+            <div class="calendar-head">
+              <div class="weekday">一</div><div class="weekday">二</div><div class="weekday">三</div>
+              <div class="weekday">四</div><div class="weekday">五</div><div class="weekday">六</div><div class="weekday">日</div>
+            </div>
+            <div class="calendar-grid">
+              <div class="calendar-day is-outside"><span class="day-number">29</span></div>
+              <div class="calendar-day"><span class="day-number">1</span><div class="calendar-entries"><div class="calendar-entry douyin"><span class="platform-tag">抖</span><span class="entry-title" data-tooltip="#37 停止精神内耗">#37 停止精神内耗</span></div></div></div>
+              <div class="calendar-day"><span class="day-number">2</span></div>
+              <div class="calendar-day"><span class="day-number">3</span><div class="calendar-entries"><div class="calendar-entry xhs"><span class="platform-tag">红</span><span class="entry-title" data-tooltip="停止内耗后，我的人生轻松了">停止内耗后，我的人生轻松了</span></div></div></div>
+              <div class="calendar-day"><span class="day-number">4</span><div class="calendar-entries"><div class="calendar-entry douyin"><span class="platform-tag">抖</span><span class="entry-title" data-tooltip="#38 没有方向的努力">#38 没有方向的努力</span></div></div></div>
+              <div class="calendar-day"><span class="day-number">5</span></div>
+              <div class="calendar-day"><span class="day-number">6</span></div>
+
+              <div class="calendar-day"><span class="day-number">7</span><div class="calendar-entries"><div class="calendar-entry douyin"><span class="platform-tag">抖</span><span class="entry-title" data-tooltip="#39 允许自己中断">#39 允许自己中断</span></div></div></div>
+              <div class="calendar-day"><span class="day-number">8</span></div>
+              <div class="calendar-day"><span class="day-number">9</span><div class="calendar-entries"><div class="calendar-entry xhs"><span class="platform-tag">红</span><span class="entry-title" data-tooltip="成年人真正的清醒，是停止解释自己">成年人真正的清醒，是停止解释自己</span></div></div></div>
+              <div class="calendar-day"><span class="day-number">10</span></div>
+              <div class="calendar-day"><span class="day-number">11</span><div class="calendar-entries"><div class="calendar-entry douyin"><span class="platform-tag">抖</span><span class="entry-title" data-tooltip="#40 停止解释自己">#40 停止解释自己</span></div></div></div>
+              <div class="calendar-day"><span class="day-number">12</span></div>
+              <div class="calendar-day"><span class="day-number">13</span><div class="calendar-entries"><div class="calendar-entry xhs"><span class="platform-tag">红</span><span class="entry-title" data-tooltip="长期坚持，不是从不中断">长期坚持，不是从不中断</span></div></div></div>
+
+              <div class="calendar-day"><span class="day-number">14</span></div>
+              <div class="calendar-day"><span class="day-number">15</span><div class="calendar-entries"><div class="calendar-entry douyin"><span class="platform-tag">抖</span><span class="entry-title" data-tooltip="#43 既要又要，太贪心不会有好结果">#43 既要又要，太贪心不会有好结果</span></div></div></div>
+              <div class="calendar-day"><span class="day-number">16</span></div>
+              <div class="calendar-day"><span class="day-number">17</span></div>
+              <div class="calendar-day"><span class="day-number">18</span><div class="calendar-entries"><div class="calendar-entry xhs"><span class="platform-tag">红</span><span class="entry-title" data-tooltip="过度分析，正在偷走你的行动力">过度分析，正在偷走你的行动力</span></div></div></div>
+              <div class="calendar-day is-selected"><span class="day-number">19</span><div class="calendar-entries"><div class="calendar-entry douyin"><span class="platform-tag">抖</span><span class="entry-title" data-tooltip="#44 提高执行力的邪修方式：忘掉结果">#44 提高执行力的邪修方式：忘掉结果</span></div></div></div>
+              <div class="calendar-day"><span class="day-number">20</span></div>
+
+              <div class="calendar-day"><span class="day-number">21</span></div>
+              <div class="calendar-day"><span class="day-number">22</span></div>
+              <div class="calendar-day"><span class="day-number">23</span><div class="calendar-entries"><div class="calendar-entry xhs"><span class="platform-tag">红</span><span class="entry-title" data-tooltip="真正拖垮执行力的，可能是你太在意结果">真正拖垮执行力的，可能是你太在意结果</span></div></div></div>
+              <div class="calendar-day"><span class="day-number">24</span><div class="calendar-entries"><div class="calendar-entry douyin"><span class="platform-tag">抖</span><span class="entry-title" data-tooltip="#45 AI给的选题越多，为什么越写不出来">#45 AI给的选题越多，为什么越写不出来</span></div></div></div>
+              <div class="calendar-day"><span class="day-number">25</span></div>
+              <div class="calendar-day"><span class="day-number">26</span><div class="calendar-entries"><div class="calendar-entry xhs"><span class="platform-tag">红</span><span class="entry-title" data-tooltip="为什么选题越多，反而越写不出来？">为什么选题越多，反而越写不出来？</span></div></div></div>
+              <div class="calendar-day"><span class="day-number">27</span></div>
+
+              <div class="calendar-day"><span class="day-number">28</span></div>
+              <div class="calendar-day"><span class="day-number">29</span></div>
+              <div class="calendar-day"><span class="day-number">30</span></div>
+              <div class="calendar-day"><span class="day-number">31</span></div>
+              <div class="calendar-day is-outside"><span class="day-number">1</span></div>
+              <div class="calendar-day is-outside"><span class="day-number">2</span></div>
+              <div class="calendar-day is-outside"><span class="day-number">3</span></div>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="section-title">
+              <div class="heading-with-icon">
+                <span class="mini-icon"><i data-lucide="list-checks" aria-hidden="true"></i></span>
+                <div>
+                  <h2>最近发布记录</h2>
+                  <p class="caption">每个平台版本单独一行，保留同源关系</p>
+                </div>
+              </div>
+              <span class="caption">按发布时间倒序</span>
+            </div>
+            <div class="table-responsive">
+              <table class="publish-table">
+                <thead>
+                  <tr>
+                    <th>平台</th><th>平台标题</th><th>内容关系</th><th>发布时间</th><th>数据状态</th><th>记录状态</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><span class="platform-badge xhs">小红书</span></td>
+                    <td><div class="content-title">为什么选题越多，反而越写不出来？</div><div class="content-meta">标题、正文、标签均为小红书版本</div></td>
+                    <td class="relation">同源 ST-021<br>关联抖音 #45</td>
+                    <td>7月26日</td><td>待周报导入</td><td>已发布</td>
+                  </tr>
+                  <tr>
+                    <td><span class="platform-badge douyin">抖音</span></td>
+                    <td><div class="content-title">#45 AI给的选题越多，为什么越写不出来</div><div class="content-meta">认知重建百日计划</div></td>
+                    <td class="relation">同源 ST-021<br>关联小红书版本</td>
+                    <td>7月24日</td><td>待周报导入</td><td>已发布</td>
+                  </tr>
+                  <tr>
+                    <td><span class="platform-badge xhs">小红书</span></td>
+                    <td><div class="content-title">真正拖垮执行力的，可能是你太在意结果</div><div class="content-meta">配图笔记 · 8个标签</div></td>
+                    <td class="relation">同源 ST-018<br>关联抖音 #44</td>
+                    <td>7月23日</td><td>本周已更新</td><td>已发布</td>
+                  </tr>
+                  <tr>
+                    <td><span class="platform-badge douyin">抖音</span></td>
+                    <td><div class="content-title">#44 提高执行力的邪修方式：忘掉结果</div><div class="content-meta">认知重建百日计划</div></td>
+                    <td class="relation">同源 ST-018<br>关联小红书版本</td>
+                    <td>7月19日</td><td>7月28日快照</td><td>进入周报</td>
+                  </tr>
+                  <tr>
+                    <td><span class="platform-badge xhs">小红书</span></td>
+                    <td><div class="content-title">过度分析，正在偷走你的行动力</div><div class="content-meta">独立图文笔记</div></td>
+                    <td class="relation">独立内容<br>无关联版本</td>
+                    <td>7月18日</td><td>7月28日快照</td><td>进入周报</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </div>
+
+        <aside class="right-stack">
+          <article class="card">
+            <div class="section-title">
+              <div class="heading-with-icon">
+                <span class="mini-icon"><i data-lucide="calendar-clock" aria-hidden="true"></i></span>
+                <div>
+                  <h2>已明确的待发布计划</h2>
+                  <p class="caption">没有主动安排的平台，不会自动列入</p>
+                </div>
+              </div>
+              <span class="viz-badge">3条</span>
+            </div>
+            <div class="planned-list">
+              <div class="planned-item">
+                <span class="planned-mark douyin">抖音</span>
+                <div><div class="planned-title">#46 先做起来，方向才会出现</div><div class="planned-note">计划 7月30日 · 文稿已完成</div></div>
+              </div>
+              <div class="planned-item">
+                <span class="planned-mark xhs">小红书</span>
+                <div><div class="planned-title">做得越多，方向反而越清晰</div><div class="planned-note">计划 8月1日 · 等待配图</div></div>
+              </div>
+              <div class="planned-item">
+                <span class="planned-mark xhs">小红书</span>
+                <div><div class="planned-title">恢复行动力的三个小练习</div><div class="planned-note">计划 8月3日 · 标题待定</div></div>
+              </div>
+            </div>
+            <button type="button" class="btn btn-block">管理发布计划</button>
+          </article>
+
+          <article class="card">
+            <div class="section-title">
+              <div class="heading-with-icon">
+                <span class="mini-icon"><i data-lucide="activity" aria-hidden="true"></i></span>
+                <div>
+                  <h2>最近4周平台节奏</h2>
+                  <p class="caption">分平台看，不合并成“同步率”</p>
+                </div>
+              </div>
+            </div>
+            <div class="rhythm-list">
+              <div class="rhythm-row">
+                <span class="rhythm-label"><span class="platform-badge douyin">抖音</span></span>
+                <div class="rhythm-track"><span class="rhythm-week douyin">3</span><span class="rhythm-week douyin">2</span><span class="rhythm-week douyin">2</span><span class="rhythm-week douyin">1</span></div>
+              </div>
+              <div class="rhythm-row">
+                <span class="rhythm-label"><span class="platform-badge xhs">小红书</span></span>
+                <div class="rhythm-track"><span class="rhythm-week xhs">1</span><span class="rhythm-week xhs">2</span><span class="rhythm-week xhs">1</span><span class="rhythm-week xhs">2</span></div>
+              </div>
+            </div>
+            <div class="caption" style="margin-top:10px;text-align:right">W28　W29　W30　W31</div>
+          </article>
+
+          <article class="card">
+            <div class="section-title">
+              <div class="heading-with-icon">
+                <span class="mini-icon"><i data-lucide="notebook-pen" aria-hidden="true"></i></span>
+                <div>
+                  <h2>记录原则</h2>
+                  <p class="caption">平台差异保留下来，数据仍保持轻量</p>
+                </div>
+              </div>
+            </div>
+            <ol class="principles">
+              <li><span class="principle-number">1</span><span>抖音与小红书分别记录标题、发布日期与链接。</span></li>
+              <li><span class="principle-number">2</span><span>同一选题可以关联为“同源”，但不要求同时发布。</span></li>
+              <li><span class="principle-number">3</span><span>只有明确创建的发布计划，才会出现待发布提醒。</span></li>
+              <li><span class="principle-number">4</span><span>播放与互动数据统一在每周数据中心批量导入。</span></li>
+            </ol>
+          </article>
+        </aside>
+      </section>
+    </main>
+  </div>
+</div>

@@ -1,0 +1,707 @@
+<div id="lifeos-exam-phase-plan-v1">
+  <style>
+    #lifeos-exam-phase-plan-v1 {
+      color: var(--foreground);
+      background:
+        radial-gradient(circle at 12% 8%, color-mix(in srgb, var(--viz-series-4) 9%, transparent), transparent 26%),
+        linear-gradient(145deg, color-mix(in srgb, var(--background) 94%, var(--accent)), var(--background));
+      font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      padding: 18px;
+    }
+
+    #lifeos-exam-phase-plan-v1 * { box-sizing: border-box; }
+
+    #lifeos-exam-phase-plan-v1 .shell {
+      display: grid;
+      grid-template-columns: 208px minmax(0, 1fr);
+      min-height: 1240px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      background: var(--background);
+      box-shadow: 0 24px 60px color-mix(in srgb, var(--foreground) 8%, transparent);
+    }
+
+    #lifeos-exam-phase-plan-v1 .sidebar {
+      padding: 24px 16px;
+      border-right: 1px solid var(--border);
+      background:
+        linear-gradient(180deg,
+          color-mix(in srgb, var(--viz-series-1) 10%, var(--background)),
+          color-mix(in srgb, var(--card) 78%, var(--background)));
+    }
+
+    #lifeos-exam-phase-plan-v1 .brand,
+    #lifeos-exam-phase-plan-v1 .topbar,
+    #lifeos-exam-phase-plan-v1 .page-title,
+    #lifeos-exam-phase-plan-v1 .top-actions,
+    #lifeos-exam-phase-plan-v1 .section-title,
+    #lifeos-exam-phase-plan-v1 .start-banner,
+    #lifeos-exam-phase-plan-v1 .week-head,
+    #lifeos-exam-phase-plan-v1 .rule-item,
+    #lifeos-exam-phase-plan-v1 .gate-item,
+    #lifeos-exam-phase-plan-v1 .log-item {
+      display: flex;
+      align-items: center;
+    }
+
+    #lifeos-exam-phase-plan-v1 .brand {
+      gap: 10px;
+      margin: 0 8px 26px;
+      font-family: "Songti SC", "STSong", Georgia, serif;
+      font-size: 18px;
+      font-weight: 500;
+    }
+
+    #lifeos-exam-phase-plan-v1 .brand-mark,
+    #lifeos-exam-phase-plan-v1 .title-mark,
+    #lifeos-exam-phase-plan-v1 .mini-icon {
+      display: grid;
+      place-items: center;
+      flex: 0 0 auto;
+    }
+
+    #lifeos-exam-phase-plan-v1 .brand-mark {
+      width: 36px;
+      height: 36px;
+      border-radius: 12px;
+      color: var(--primary-foreground);
+      background: var(--primary);
+    }
+
+    #lifeos-exam-phase-plan-v1 .nav-label {
+      margin: 20px 10px 7px;
+      color: var(--muted-foreground);
+      font-size: 11px;
+      letter-spacing: .08em;
+    }
+
+    #lifeos-exam-phase-plan-v1 .nav-list {
+      display: grid;
+      gap: 4px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    #lifeos-exam-phase-plan-v1 .nav-item {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 10px 11px;
+      border-radius: 11px;
+      color: var(--foreground);
+      font-size: 13px;
+    }
+
+    #lifeos-exam-phase-plan-v1 .nav-item.is-active {
+      color: var(--primary-foreground);
+      background: var(--primary);
+    }
+
+    #lifeos-exam-phase-plan-v1 .nav-item svg,
+    #lifeos-exam-phase-plan-v1 .brand-mark svg,
+    #lifeos-exam-phase-plan-v1 .title-mark svg,
+    #lifeos-exam-phase-plan-v1 .mini-icon svg {
+      width: 16px;
+      height: 16px;
+    }
+
+    #lifeos-exam-phase-plan-v1 .main {
+      min-width: 0;
+      padding: 24px 26px 28px;
+      background-image:
+        radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--foreground) 4%, transparent) 1px, transparent 0);
+      background-size: 24px 24px;
+    }
+
+    #lifeos-exam-phase-plan-v1 .topbar {
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    #lifeos-exam-phase-plan-v1 .page-title { gap: 12px; }
+    #lifeos-exam-phase-plan-v1 .title-mark {
+      width: 44px;
+      height: 44px;
+      border-radius: 15px;
+      color: var(--primary-foreground);
+      background: var(--primary);
+      box-shadow: 0 8px 18px color-mix(in srgb, var(--primary) 22%, transparent);
+    }
+
+    #lifeos-exam-phase-plan-v1 h1,
+    #lifeos-exam-phase-plan-v1 h2,
+    #lifeos-exam-phase-plan-v1 p { margin: 0; }
+
+    #lifeos-exam-phase-plan-v1 h1,
+    #lifeos-exam-phase-plan-v1 h2 {
+      font-family: "Songti SC", "STSong", Georgia, serif;
+      font-weight: 500;
+    }
+
+    #lifeos-exam-phase-plan-v1 h1 { font-size: 23px; }
+    #lifeos-exam-phase-plan-v1 h2 { font-size: 17px; }
+    #lifeos-exam-phase-plan-v1 .subtitle,
+    #lifeos-exam-phase-plan-v1 .caption { color: var(--muted-foreground); }
+    #lifeos-exam-phase-plan-v1 .subtitle { margin-top: 3px; }
+    #lifeos-exam-phase-plan-v1 .caption { font-size: 11px; }
+    #lifeos-exam-phase-plan-v1 .top-actions { gap: 8px; }
+
+    #lifeos-exam-phase-plan-v1 .workspace-tabs {
+      display: flex;
+      gap: 22px;
+      margin-top: 22px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    #lifeos-exam-phase-plan-v1 .workspace-tab {
+      position: relative;
+      color: var(--muted-foreground);
+      font-size: 13px;
+    }
+
+    #lifeos-exam-phase-plan-v1 .workspace-tab.is-active {
+      color: var(--foreground);
+      font-weight: 500;
+    }
+
+    #lifeos-exam-phase-plan-v1 .workspace-tab.is-active::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: -13px;
+      height: 3px;
+      border-radius: 3px;
+      background: var(--primary);
+    }
+
+    #lifeos-exam-phase-plan-v1 .start-card { margin-top: 16px; }
+    #lifeos-exam-phase-plan-v1 .start-banner {
+      justify-content: space-between;
+      gap: 18px;
+    }
+
+    #lifeos-exam-phase-plan-v1 .start-kicker {
+      color: var(--muted-foreground);
+      font-size: 10px;
+    }
+
+    #lifeos-exam-phase-plan-v1 .start-title {
+      margin-top: 5px;
+      font-family: "Songti SC", "STSong", Georgia, serif;
+      font-size: 22px;
+      font-weight: 500;
+    }
+
+    #lifeos-exam-phase-plan-v1 .start-copy {
+      max-width: 800px;
+      margin-top: 7px;
+      color: var(--muted-foreground);
+      font-size: 11px;
+      line-height: 1.6;
+    }
+
+    #lifeos-exam-phase-plan-v1 .plan-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.52fr) minmax(330px, .7fr);
+      gap: 14px;
+      margin-top: 14px;
+      align-items: start;
+    }
+
+    #lifeos-exam-phase-plan-v1 .left-stack,
+    #lifeos-exam-phase-plan-v1 .right-stack {
+      display: grid;
+      gap: 14px;
+      align-content: start;
+    }
+
+    #lifeos-exam-phase-plan-v1 .section-title {
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    #lifeos-exam-phase-plan-v1 .heading-with-icon {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+
+    #lifeos-exam-phase-plan-v1 .mini-icon {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      color: var(--foreground);
+      background: var(--accent);
+    }
+
+    #lifeos-exam-phase-plan-v1 .master-roadmap {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    #lifeos-exam-phase-plan-v1 .stage {
+      position: relative;
+      min-height: 128px;
+      padding: 12px;
+      border-left: 3px solid var(--border);
+      background: color-mix(in srgb, var(--muted) 38%, transparent);
+    }
+
+    #lifeos-exam-phase-plan-v1 .stage.is-current {
+      border-left-color: var(--primary);
+      background: color-mix(in srgb, var(--primary) 9%, var(--background));
+    }
+
+    #lifeos-exam-phase-plan-v1 .stage-number {
+      color: var(--muted-foreground);
+      font-size: 9px;
+    }
+
+    #lifeos-exam-phase-plan-v1 .stage-name {
+      margin-top: 7px;
+      font-size: 11px;
+      font-weight: 500;
+    }
+
+    #lifeos-exam-phase-plan-v1 .stage-period {
+      margin-top: 4px;
+      color: var(--muted-foreground);
+      font-size: 8px;
+    }
+
+    #lifeos-exam-phase-plan-v1 .stage-goal {
+      margin-top: 12px;
+      font-size: 9px;
+      line-height: 1.45;
+    }
+
+    #lifeos-exam-phase-plan-v1 .weeks {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    #lifeos-exam-phase-plan-v1 .week {
+      min-height: 170px;
+      padding: 11px;
+      background: color-mix(in srgb, var(--muted) 42%, transparent);
+    }
+
+    #lifeos-exam-phase-plan-v1 .week-head {
+      justify-content: space-between;
+      gap: 4px;
+    }
+
+    #lifeos-exam-phase-plan-v1 .week-number {
+      font-size: 10px;
+      font-weight: 500;
+    }
+
+    #lifeos-exam-phase-plan-v1 .week-date {
+      color: var(--muted-foreground);
+      font-size: 8px;
+    }
+
+    #lifeos-exam-phase-plan-v1 .week-module {
+      margin-top: 13px;
+      font-family: "Songti SC", "STSong", Georgia, serif;
+      font-size: 15px;
+      font-weight: 500;
+      line-height: 1.3;
+    }
+
+    #lifeos-exam-phase-plan-v1 .week-target {
+      margin-top: 7px;
+      color: var(--muted-foreground);
+      font-size: 8px;
+      line-height: 1.45;
+    }
+
+    #lifeos-exam-phase-plan-v1 .week-warmup {
+      margin-top: 12px;
+      padding-top: 9px;
+      border-top: 1px solid var(--border);
+      font-size: 8px;
+      line-height: 1.4;
+    }
+
+    #lifeos-exam-phase-plan-v1 .parallel-table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+
+    #lifeos-exam-phase-plan-v1 .parallel-table th,
+    #lifeos-exam-phase-plan-v1 .parallel-table td {
+      padding: 10px 8px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      vertical-align: middle;
+    }
+
+    #lifeos-exam-phase-plan-v1 .parallel-table th {
+      color: var(--muted-foreground);
+      font-size: 10px;
+      font-weight: 400;
+    }
+
+    #lifeos-exam-phase-plan-v1 .parallel-table td {
+      font-size: 10px;
+      line-height: 1.45;
+    }
+
+    #lifeos-exam-phase-plan-v1 .parallel-table tr:last-child td { border-bottom: 0; }
+
+    #lifeos-exam-phase-plan-v1 .rule-list,
+    #lifeos-exam-phase-plan-v1 .gate-list,
+    #lifeos-exam-phase-plan-v1 .log-list {
+      display: grid;
+      gap: 0;
+    }
+
+    #lifeos-exam-phase-plan-v1 .rule-item,
+    #lifeos-exam-phase-plan-v1 .gate-item,
+    #lifeos-exam-phase-plan-v1 .log-item {
+      align-items: flex-start;
+      gap: 10px;
+      padding: 11px 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    #lifeos-exam-phase-plan-v1 .rule-item:last-child,
+    #lifeos-exam-phase-plan-v1 .gate-item:last-child,
+    #lifeos-exam-phase-plan-v1 .log-item:last-child { border-bottom: 0; }
+
+    #lifeos-exam-phase-plan-v1 .rule-mark,
+    #lifeos-exam-phase-plan-v1 .gate-mark,
+    #lifeos-exam-phase-plan-v1 .log-mark {
+      display: grid;
+      place-items: center;
+      flex: 0 0 auto;
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      font-size: 10px;
+      font-weight: 500;
+    }
+
+    #lifeos-exam-phase-plan-v1 .rule-mark {
+      color: var(--primary-foreground);
+      background: var(--primary);
+    }
+
+    #lifeos-exam-phase-plan-v1 .gate-mark {
+      background: color-mix(in srgb, var(--viz-series-2) 22%, var(--background));
+    }
+
+    #lifeos-exam-phase-plan-v1 .log-mark {
+      background: color-mix(in srgb, var(--muted) 80%, var(--background));
+    }
+
+    #lifeos-exam-phase-plan-v1 .item-title {
+      font-size: 11px;
+      font-weight: 500;
+      line-height: 1.45;
+    }
+
+    #lifeos-exam-phase-plan-v1 .item-note {
+      margin-top: 4px;
+      color: var(--muted-foreground);
+      font-size: 9px;
+      line-height: 1.5;
+    }
+
+    #lifeos-exam-phase-plan-v1 .mode-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 7px;
+    }
+
+    #lifeos-exam-phase-plan-v1 .mode {
+      padding: 10px 7px;
+      background: color-mix(in srgb, var(--muted) 55%, transparent);
+      text-align: center;
+    }
+
+    #lifeos-exam-phase-plan-v1 .mode-name {
+      font-size: 10px;
+      font-weight: 500;
+    }
+
+    #lifeos-exam-phase-plan-v1 .mode-time {
+      margin-top: 4px;
+      color: var(--muted-foreground);
+      font-size: 9px;
+    }
+
+    @media (max-width: 900px) {
+      #lifeos-exam-phase-plan-v1 { padding: 8px; }
+      #lifeos-exam-phase-plan-v1 .shell { grid-template-columns: 1fr; }
+      #lifeos-exam-phase-plan-v1 .sidebar { display: none; }
+      #lifeos-exam-phase-plan-v1 .plan-layout { grid-template-columns: 1fr; }
+      #lifeos-exam-phase-plan-v1 .master-roadmap { grid-template-columns: 1fr; }
+      #lifeos-exam-phase-plan-v1 .weeks { grid-template-columns: repeat(2, 1fr); }
+    }
+  </style>
+
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark"><i data-lucide="leaf" aria-hidden="true"></i></span>
+        <span>LifeOS</span>
+      </div>
+
+      <div class="nav-label">日常管理</div>
+      <ul class="nav-list">
+        <li class="nav-item"><i data-lucide="layout-dashboard" aria-hidden="true"></i>今日工作台</li>
+        <li class="nav-item"><i data-lucide="target" aria-hidden="true"></i>目标管理</li>
+        <li class="nav-item"><i data-lucide="clock-3" aria-hidden="true"></i>时间管理</li>
+        <li class="nav-item"><i data-lucide="wallet-cards" aria-hidden="true"></i>金钱管理</li>
+        <li class="nav-item"><i data-lucide="bar-chart-3" aria-hidden="true"></i>习惯追踪</li>
+      </ul>
+
+      <div class="nav-label">我的工作区</div>
+      <ul class="nav-list">
+        <li class="nav-item"><i data-lucide="feather" aria-hidden="true"></i>个人创作室</li>
+        <li class="nav-item is-active"><i data-lucide="flag" aria-hidden="true"></i>上岸作战室</li>
+        <li class="nav-item"><i data-lucide="sparkles" aria-hidden="true"></i>变美训练营</li>
+        <li class="nav-item"><i data-lucide="archive" aria-hidden="true"></i>成长档案馆</li>
+      </ul>
+
+      <div class="nav-label">系统</div>
+      <ul class="nav-list">
+        <li class="nav-item"><i data-lucide="folder-kanban" aria-hidden="true"></i>全部项目</li>
+        <li class="nav-item"><i data-lucide="search" aria-hidden="true"></i>全局搜索</li>
+        <li class="nav-item"><i data-lucide="settings-2" aria-hidden="true"></i>设置与数据</li>
+      </ul>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="page-title">
+          <span class="title-mark"><i data-lucide="route" aria-hidden="true"></i></span>
+          <div>
+            <h1>阶段计划</h1>
+            <p class="subtitle">计划从第一次真实行动开始，而不是从一张过期日历开始</p>
+          </div>
+        </div>
+        <div class="top-actions">
+          <span class="viz-badge">当前版本：重启计划</span>
+          <button type="button" class="btn"><i data-lucide="history" aria-hidden="true"></i>历史计划</button>
+          <button type="button" class="btn btn-primary"><i data-lucide="wand-sparkles" aria-hidden="true"></i>生成恢复周期</button>
+        </div>
+      </header>
+
+      <nav class="workspace-tabs" aria-label="上岸作战室页面">
+        <span class="workspace-tab">战况总览</span>
+        <span class="workspace-tab is-active">阶段计划</span>
+        <span class="workspace-tab">今日训练</span>
+        <span class="workspace-tab">模块地图</span>
+        <span class="workspace-tab">错题中心</span>
+        <span class="workspace-tab">模考复盘</span>
+      </nav>
+
+      <section class="card start-card">
+        <div class="start-banner">
+          <div>
+            <div class="start-kicker">当前计划状态</div>
+            <div class="start-title">启动日尚未确定 · 等待第一条真实训练记录</div>
+            <p class="start-copy">第一次完成训练后，该日期自动记为 D1；系统据此生成7天恢复周期。只有恢复门槛达成，后续六周基础重建才会获得具体日期。</p>
+          </div>
+          <button type="button" class="btn btn-primary">先完成一次30分钟训练</button>
+        </div>
+      </section>
+
+      <section class="plan-layout">
+        <div class="left-stack">
+          <article class="card">
+            <div class="section-title">
+              <div class="heading-with-icon">
+                <span class="mini-icon"><i data-lucide="milestone" aria-hidden="true"></i></span>
+                <div>
+                  <h2>完整备考路线</h2>
+                  <p class="caption">每个阶段有明确的进入条件与完成标志</p>
+                </div>
+              </div>
+              <span class="caption">当前：恢复启动</span>
+            </div>
+            <div class="master-roadmap">
+              <div class="stage is-current">
+                <div class="stage-number">PHASE 0</div><div class="stage-name">恢复启动</div>
+                <div class="stage-period">D1－D7</div><div class="stage-goal">连续5天 · 12小时<br>资料60题 · 诊断2次</div>
+              </div>
+              <div class="stage">
+                <div class="stage-number">PHASE 1</div><div class="stage-name">基础重建</div>
+                <div class="stage-period">6周滚动</div><div class="stage-goal">资料 → 判断 → 数量<br>不计时正确率达标</div>
+              </div>
+              <div class="stage">
+                <div class="stage-number">PHASE 2</div><div class="stage-name">专项训练</div>
+                <div class="stage-period">日期待定</div><div class="stage-goal">各模块稳定刷题<br>不计时正确率80%</div>
+              </div>
+              <div class="stage">
+                <div class="stage-number">PHASE 3</div><div class="stage-name">限时模考</div>
+                <div class="stage-period">日期待定</div><div class="stage-goal">行测90分钟<br>形成稳定做题手感</div>
+              </div>
+              <div class="stage">
+                <div class="stage-number">FINAL</div><div class="stage-name">冲刺调整</div>
+                <div class="stage-period">考前阶段</div><div class="stage-goal">错题 · 热点 · 政治<br>作息与心态保持</div>
+              </div>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="section-title">
+              <div class="heading-with-icon">
+                <span class="mini-icon"><i data-lucide="calendar-range" aria-hidden="true"></i></span>
+                <div>
+                  <h2>Phase 1 · 六周基础重建</h2>
+                  <p class="caption">不提前排每天；每周只确定一个主模块与少量保温任务</p>
+                </div>
+              </div>
+              <span class="viz-badge">未解锁</span>
+            </div>
+            <div class="weeks">
+              <div class="week">
+                <div class="week-head"><span class="week-number">W1</span><span class="week-date">待定</span></div>
+                <div class="week-module">资料分析</div>
+                <div class="week-target">建立题型识别与计算基础；不计时正确率向80%靠近。</div>
+                <div class="week-warmup">并行：申论小题 1次</div>
+              </div>
+              <div class="week">
+                <div class="week-head"><span class="week-number">W2</span><span class="week-date">待定</span></div>
+                <div class="week-module">资料分析</div>
+                <div class="week-target">完成基础课程；20题逐步压缩至30分钟。</div>
+                <div class="week-warmup">并行：申论小题 1次</div>
+              </div>
+              <div class="week">
+                <div class="week-head"><span class="week-number">W3</span><span class="week-date">待定</span></div>
+                <div class="week-module">判断推理</div>
+                <div class="week-target">主攻逻辑判断；图形推理作为子模块穿插。</div>
+                <div class="week-warmup">保温：资料限时题 2组</div>
+              </div>
+              <div class="week">
+                <div class="week-head"><span class="week-number">W4</span><span class="week-date">待定</span></div>
+                <div class="week-module">判断推理</div>
+                <div class="week-target">加强削弱等高频题型；完成模块小测。</div>
+                <div class="week-warmup">保温：资料限时题 2组</div>
+              </div>
+              <div class="week">
+                <div class="week-head"><span class="week-number">W5</span><span class="week-date">待定</span></div>
+                <div class="week-module">数量关系</div>
+                <div class="week-target">数学运算基础；优先掌握高收益固定题型。</div>
+                <div class="week-warmup">保温：资料、判断各1组</div>
+              </div>
+              <div class="week">
+                <div class="week-head"><span class="week-number">W6</span><span class="week-date">待定</span></div>
+                <div class="week-module">数量＋数字推理</div>
+                <div class="week-target">完成模块小测；根据正确率决定下一阶段。</div>
+                <div class="week-warmup">保温：资料、判断各1组</div>
+              </div>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="section-title">
+              <div class="heading-with-icon">
+                <span class="mini-icon"><i data-lucide="layers-3" aria-hidden="true"></i></span>
+                <div>
+                  <h2>后续模块与申论并行线</h2>
+                  <p class="caption">前三个高收益模块稳定后再加入，避免同时铺开</p>
+                </div>
+              </div>
+            </div>
+            <div class="table-responsive">
+              <table class="parallel-table">
+                <thead><tr><th>内容</th><th>加入时机</th><th>第一阶段安排</th><th>进入条件</th></tr></thead>
+                <tbody>
+                  <tr><td>言语理解</td><td>Phase 1 后段或下一周期</td><td>专项基础 + 15题小测</td><td>前三模块节奏稳定</td></tr>
+                  <tr><td>政治理论</td><td>平时轻量，考前强化</td><td>每周少量关注广东时政</td><td>不挤占主模块时间</td></tr>
+                  <tr><td>科学推理</td><td>判断推理稳定后</td><td>受力、浮力、电路等重点</td><td>主线完成度≥80%</td></tr>
+                  <tr><td>常识判断</td><td>后期集中</td><td>广东时政 + 基础法律</td><td>高收益模块已达标</td></tr>
+                  <tr><td>申论</td><td>全程并行</td><td>每周1次小题，之后增至2次</td><td>从轻量接触开始</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </div>
+
+        <aside class="right-stack">
+          <article class="card">
+            <div class="section-title">
+              <div class="heading-with-icon">
+                <span class="mini-icon"><i data-lucide="key-round" aria-hidden="true"></i></span>
+                <div>
+                  <h2>Phase 0 解锁条件</h2>
+                  <p class="caption">满足后才为后续六周填入具体日期</p>
+                </div>
+              </div>
+              <span class="viz-badge">0 / 4</span>
+            </div>
+            <div class="gate-list">
+              <div class="gate-item"><span class="gate-mark">1</span><div><div class="item-title">学习至少5天</div><div class="item-note">保底版也算一次有效学习日。</div></div></div>
+              <div class="gate-item"><span class="gate-mark">2</span><div><div class="item-title">累计至少12小时</div><div class="item-note">用于判断真实可持续负荷。</div></div></div>
+              <div class="gate-item"><span class="gate-mark">3</span><div><div class="item-title">资料分析至少60题</div><div class="item-note">留下题量、正确率与用时记录。</div></div></div>
+              <div class="gate-item"><span class="gate-mark">4</span><div><div class="item-title">完成2次20题诊断</div><div class="item-note">比较正确率、用时和主要错因。</div></div></div>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="section-title">
+              <div class="heading-with-icon">
+                <span class="mini-icon"><i data-lucide="sliders-horizontal" aria-hidden="true"></i></span>
+                <div>
+                  <h2>计划运行规则</h2>
+                  <p class="caption">让计划适应生活，而不是越积越多</p>
+                </div>
+              </div>
+            </div>
+            <div class="rule-list">
+              <div class="rule-item"><span class="rule-mark">1</span><div><div class="item-title">每天只安排一个主模块</div><div class="item-note">其他内容只做少量保温。</div></div></div>
+              <div class="rule-item"><span class="rule-mark">2</span><div><div class="item-title">未完成任务不自动滚入次日</div><div class="item-note">由周复盘统一决定删除或重排。</div></div></div>
+              <div class="rule-item"><span class="rule-mark">3</span><div><div class="item-title">每周根据真实数据滚动计划</div><div class="item-note">参考学时、题量、正确率与卡点。</div></div></div>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="section-title">
+              <div class="heading-with-icon">
+                <span class="mini-icon"><i data-lucide="gauge" aria-hidden="true"></i></span>
+                <div>
+                  <h2>每日执行档位</h2>
+                  <p class="caption">三档都算执行，不因状态差而整天放弃</p>
+                </div>
+              </div>
+            </div>
+            <div class="mode-grid">
+              <div class="mode"><div class="mode-name">标准版</div><div class="mode-time">3小时</div></div>
+              <div class="mode"><div class="mode-name">忙碌版</div><div class="mode-time">90分钟</div></div>
+              <div class="mode"><div class="mode-name">保底版</div><div class="mode-time">30分钟</div></div>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="section-title">
+              <div class="heading-with-icon">
+                <span class="mini-icon"><i data-lucide="history" aria-hidden="true"></i></span>
+                <div>
+                  <h2>计划调整记录</h2>
+                  <p class="caption">保留历史，但不继续执行过期日程</p>
+                </div>
+              </div>
+            </div>
+            <div class="log-list">
+              <div class="log-item"><span class="log-mark">7/29</span><div><div class="item-title">确认恢复周基本未执行</div><div class="item-note">阶段保持 Phase 0，等待新启动日。</div></div></div>
+              <div class="log-item"><span class="log-mark">7/18</span><div><div class="item-title">制定重启计划</div><div class="item-note">调整为一次一个主模块、三档执行。</div></div></div>
+              <div class="log-item"><span class="log-mark">7/07</span><div><div class="item-title">九周日程表转为历史基线</div><div class="item-note">不再用于安排当前每日任务。</div></div></div>
+            </div>
+          </article>
+        </aside>
+      </section>
+    </main>
+  </div>
+</div>
