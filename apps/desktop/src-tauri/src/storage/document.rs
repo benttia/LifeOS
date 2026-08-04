@@ -252,6 +252,8 @@ fn fill_new_fields(
         ManagedEntity::Workspace(item) => {
             put(fields, "name", &item.name)?;
             put(fields, "workflows", &item.workflows)?;
+            put(fields, "time_plans", &item.time_plans)?;
+            put(fields, "time_sessions", &item.time_sessions)?;
             put(fields, "attachments", &item.attachments)?;
             put(fields, "created_at", &item.created_at)?;
             put(fields, "updated_at", &item.updated_at)?;
@@ -323,6 +325,8 @@ fn fill_patch_fields(
         ManagedEntity::Workspace(item) => {
             put(fields, "name", &item.name)?;
             put(fields, "workflows", &item.workflows)?;
+            put(fields, "time_plans", &item.time_plans)?;
+            put(fields, "time_sessions", &item.time_sessions)?;
             put(fields, "attachments", &item.attachments)?;
             put(fields, "updated_at", &item.updated_at)?;
             Ok(original_body.into())
@@ -548,6 +552,8 @@ mod tests {
             goals: vec![goal()],
             actions: vec![action()],
             workflows: vec![],
+            time_plans: vec![],
+            time_sessions: vec![],
             attachments: vec![],
             created_at: STAMP.into(),
             updated_at: STAMP.into(),

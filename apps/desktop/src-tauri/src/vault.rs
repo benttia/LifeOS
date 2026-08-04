@@ -4,7 +4,9 @@
 //! confinement, the Markdown contract, migration planning, and verified writes.
 
 use crate::{
-    domain::{Action, Attachment, Goal, Note, Project, Workflow, WorkspaceSnapshot},
+    domain::{
+        Action, Attachment, Goal, Note, Project, TimePlan, TimeSession, Workflow, WorkspaceSnapshot,
+    },
     storage::transaction::{with_guard, VaultTransactionGuard},
 };
 use chrono::Utc;
@@ -501,6 +503,8 @@ pub fn rebuild_workspace(root: &VaultRoot) -> Result<WorkspaceSnapshot, String> 
         goals: Vec::new(),
         actions: Vec::new(),
         workflows: workflow_vec_field(&workspace, "workflows")?,
+        time_plans: time_plan_vec_field(&workspace, "time_plans")?,
+        time_sessions: time_session_vec_field(&workspace, "time_sessions")?,
         attachments: attachment_vec_field(&workspace, "attachments")?,
         created_at: string_field(&workspace, "created_at")?,
         updated_at: string_field(&workspace, "updated_at")?,
@@ -785,6 +789,8 @@ fn validate_candidate_snapshot(
             snapshot.name = string_field(pending, "name")?;
             snapshot.revision = u64_field(pending, "revision")?;
             snapshot.workflows = workflow_vec_field(pending, "workflows")?;
+            snapshot.time_plans = time_plan_vec_field(pending, "time_plans")?;
+            snapshot.time_sessions = time_session_vec_field(pending, "time_sessions")?;
             snapshot.attachments = attachment_vec_field(pending, "attachments")?;
             snapshot.created_at = string_field(pending, "created_at")?;
             snapshot.updated_at = string_field(pending, "updated_at")?;
@@ -945,6 +951,8 @@ fn planned_workspace(snapshot: &WorkspaceSnapshot) -> Result<PlannedFile, String
         ("lifeos_id", yaml(&snapshot.id)?),
         ("name", yaml(&snapshot.name)?),
         ("workflows", yaml(&snapshot.workflows)?),
+        ("time_plans", yaml(&snapshot.time_plans)?),
+        ("time_sessions", yaml(&snapshot.time_sessions)?),
         ("attachments", yaml(&snapshot.attachments)?),
         ("revision", yaml(snapshot.revision)?),
         ("created_at", yaml(&snapshot.created_at)?),
@@ -1189,6 +1197,22 @@ fn workflow_vec_field(parsed: &ParsedMarkdown, key: &str) -> Result<Vec<Workflow
     match parsed.fields.get(key) {
         Some(value) => yaml_serde::from_value(value.clone())
             .map_err(|_| format!("YAML 字段 {key} 必须是工作流列表")),
+        None => Ok(Vec::new()),
+    }
+}
+
+fn time_plan_vec_field(parsed: &ParsedMarkdown, key: &str) -> Result<Vec<TimePlan>, String> {
+    match parsed.fields.get(key) {
+        Some(value) => yaml_serde::from_value(value.clone())
+            .map_err(|_| format!("YAML 字段 {key} 必须是计划时间列表")),
+        None => Ok(Vec::new()),
+    }
+}
+
+fn time_session_vec_field(parsed: &ParsedMarkdown, key: &str) -> Result<Vec<TimeSession>, String> {
+    match parsed.fields.get(key) {
+        Some(value) => yaml_serde::from_value(value.clone())
+            .map_err(|_| format!("YAML 字段 {key} 必须是实际时间列表")),
         None => Ok(Vec::new()),
     }
 }

@@ -259,6 +259,55 @@ pub(crate) fn apply_domain_mutation(
             planned_date,
             core_rank,
         } => workspace.schedule_action(&action_id, planned_date, core_rank)?,
+        DomainMutation::CreateTimePlan {
+            title,
+            action_id,
+            project_id,
+            start_at,
+            end_at,
+        } => {
+            workspace.create_time_plan(title, action_id, project_id, start_at, end_at)?;
+        }
+        DomainMutation::SetTimePlanStatus { plan_id, status } => {
+            workspace.set_time_plan_status(&plan_id, status)?
+        }
+        DomainMutation::RecordTimeSession {
+            title,
+            action_id,
+            plan_id,
+            project_id,
+            date,
+            start_at,
+            end_at,
+            duration_minutes,
+            precision,
+            capture_mode,
+            note,
+        } => {
+            workspace.record_time_session(
+                title,
+                action_id,
+                plan_id,
+                project_id,
+                date,
+                start_at,
+                end_at,
+                duration_minutes,
+                precision,
+                capture_mode,
+                note,
+            )?;
+        }
+        DomainMutation::StartTimer {
+            title,
+            action_id,
+            plan_id,
+            project_id,
+            date,
+        } => {
+            workspace.start_timer(title, action_id, plan_id, project_id, date)?;
+        }
+        DomainMutation::StopTimer { session_id } => workspace.stop_timer(&session_id)?,
     }
     Ok(())
 }

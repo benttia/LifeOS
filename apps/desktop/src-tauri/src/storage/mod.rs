@@ -88,6 +88,40 @@ pub enum DomainMutation {
         planned_date: Option<String>,
         core_rank: Option<u8>,
     },
+    CreateTimePlan {
+        title: String,
+        action_id: Option<String>,
+        project_id: Option<String>,
+        start_at: String,
+        end_at: String,
+    },
+    SetTimePlanStatus {
+        plan_id: String,
+        status: String,
+    },
+    RecordTimeSession {
+        title: String,
+        action_id: Option<String>,
+        plan_id: Option<String>,
+        project_id: Option<String>,
+        date: String,
+        start_at: Option<String>,
+        end_at: Option<String>,
+        duration_minutes: Option<u32>,
+        precision: String,
+        capture_mode: String,
+        note: Option<String>,
+    },
+    StartTimer {
+        title: String,
+        action_id: Option<String>,
+        plan_id: Option<String>,
+        project_id: Option<String>,
+        date: String,
+    },
+    StopTimer {
+        session_id: String,
+    },
 }
 
 #[derive(Debug, Clone)]

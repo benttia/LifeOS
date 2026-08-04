@@ -548,6 +548,60 @@ pub struct ScheduleActionInput {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CreateTimePlanInput {
+    expected_token: StoreToken,
+    title: String,
+    action_id: Option<String>,
+    project_id: Option<String>,
+    start_at: String,
+    end_at: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetTimePlanStatusInput {
+    expected_token: StoreToken,
+    plan_id: String,
+    status: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordTimeSessionInput {
+    expected_token: StoreToken,
+    title: String,
+    action_id: Option<String>,
+    plan_id: Option<String>,
+    project_id: Option<String>,
+    date: String,
+    start_at: Option<String>,
+    end_at: Option<String>,
+    duration_minutes: Option<u32>,
+    precision: String,
+    capture_mode: String,
+    note: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartTimerInput {
+    expected_token: StoreToken,
+    title: String,
+    action_id: Option<String>,
+    plan_id: Option<String>,
+    project_id: Option<String>,
+    date: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StopTimerInput {
+    expected_token: StoreToken,
+    session_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RestoreLatestBackupInput {
     expected_token: Option<StoreToken>,
 }
@@ -1061,6 +1115,110 @@ pub fn schedule_action(
                 action_id: input.action_id,
                 planned_date: input.planned_date,
                 core_rank: input.core_rank,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+pub fn create_time_plan(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: CreateTimePlanInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::CreateTimePlan {
+                title: input.title,
+                action_id: input.action_id,
+                project_id: input.project_id,
+                start_at: input.start_at,
+                end_at: input.end_at,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+pub fn set_time_plan_status(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: SetTimePlanStatusInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::SetTimePlanStatus {
+                plan_id: input.plan_id,
+                status: input.status,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+pub fn record_time_session(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: RecordTimeSessionInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::RecordTimeSession {
+                title: input.title,
+                action_id: input.action_id,
+                plan_id: input.plan_id,
+                project_id: input.project_id,
+                date: input.date,
+                start_at: input.start_at,
+                end_at: input.end_at,
+                duration_minutes: input.duration_minutes,
+                precision: input.precision,
+                capture_mode: input.capture_mode,
+                note: input.note,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+pub fn start_timer(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: StartTimerInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::StartTimer {
+                title: input.title,
+                action_id: input.action_id,
+                plan_id: input.plan_id,
+                project_id: input.project_id,
+                date: input.date,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+pub fn stop_timer(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: StopTimerInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::StopTimer {
+                session_id: input.session_id,
             },
         )
     })

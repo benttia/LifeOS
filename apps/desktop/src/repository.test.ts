@@ -122,6 +122,18 @@ describe("browser development repository store contract", () => {
     await expect(repository.saveWorkflow(applied.token, workflow.id, workflow.name, [{ id: workflow.stages[1].id, name: "执行", tone: "sage" }])).rejects.toMatchObject({ code: "validation" });
   });
 
+  it("keeps planned and actual time separate and permits only one running timer", async () => {
+    const repository = new BrowserDevelopmentRepository(new MemoryStorage(), new TestLockManager());
+    const initial = await repository.load();
+    const project = await repository.createProject(initial.token, "时间项目", ""); const projectId = project.snapshot.projects[0].id;
+    const action = await repository.createAction(project.token, { projectId, goalId: null, title: "专注任务", sourceNoteIds: [] }); const actionId = action.snapshot.actions[0].id;
+    const plan = await repository.createTimePlan(action.token, { title: "上午计划", projectId, actionId, startAt: "2026-08-04T09:00:00+08:00", endAt: "2026-08-04T10:00:00+08:00" });
+    const approximate = await repository.recordTimeSession(plan.token, { title: "估算补录", projectId, actionId: null, planId: null, date: "2026-08-04", startAt: null, endAt: null, durationMinutes: 25, precision: "approximate", captureMode: "backfill", note: null });
+    const timer = await repository.startTimer(approximate.token, { title: "正在执行", projectId, actionId, planId: plan.snapshot.timePlans[0].id, date: "2026-08-04" });
+    await expect(repository.startTimer(timer.token, { title: "重复计时", projectId: null, actionId: null, planId: null, date: "2026-08-04" })).rejects.toMatchObject({ code: "validation" });
+    expect(timer.snapshot.timePlans).toHaveLength(1); expect(timer.snapshot.timeSessions).toHaveLength(2); expect(timer.snapshot.timeSessions[0].durationMinutes).toBe(25);
+  });
+
   it("validates a candidate completely before writing it", async () => {
     const storage = new MemoryStorage();
     const repository = new BrowserDevelopmentRepository(storage, new TestLockManager());

@@ -35,6 +35,11 @@ export interface WorkspaceRepository {
   createAction(expectedToken: StoreToken, input: { projectId: string; goalId: string | null; title: string; sourceNoteIds: string[] }): Promise<WorkspaceResult>;
   setActionStatus(expectedToken: StoreToken, actionId: string, status: ActionStatus): Promise<WorkspaceResult>;
   scheduleAction(expectedToken: StoreToken, actionId: string, plannedDate: string | null, coreRank: number | null): Promise<WorkspaceResult>;
+  createTimePlan(expectedToken: StoreToken, input: { title: string; actionId: string | null; projectId: string | null; startAt: string; endAt: string }): Promise<WorkspaceResult>;
+  setTimePlanStatus(expectedToken: StoreToken, planId: string, status: "planned" | "completed" | "cancelled"): Promise<WorkspaceResult>;
+  recordTimeSession(expectedToken: StoreToken, input: { title: string; actionId: string | null; planId: string | null; projectId: string | null; date: string; startAt: string | null; endAt: string | null; durationMinutes: number | null; precision: "exact" | "approximate"; captureMode: "manual" | "backfill"; note: string | null }): Promise<WorkspaceResult>;
+  startTimer(expectedToken: StoreToken, input: { title: string; actionId: string | null; planId: string | null; projectId: string | null; date: string }): Promise<WorkspaceResult>;
+  stopTimer(expectedToken: StoreToken, sessionId: string): Promise<WorkspaceResult>;
 }
 
 class TauriWorkspaceRepository implements WorkspaceRepository {
@@ -53,6 +58,11 @@ class TauriWorkspaceRepository implements WorkspaceRepository {
   createAction = async (expectedToken: StoreToken, input: { projectId: string; goalId: string | null; title: string; sourceNoteIds: string[] }) => normalizeResult(await invoke<WorkspaceResult>("create_action", { input: { expectedToken, ...input } }));
   setActionStatus = async (expectedToken: StoreToken, actionId: string, status: ActionStatus) => normalizeResult(await invoke<WorkspaceResult>("set_action_status", { input: { expectedToken, actionId, status } }));
   scheduleAction = async (expectedToken: StoreToken, actionId: string, plannedDate: string | null, coreRank: number | null) => normalizeResult(await invoke<WorkspaceResult>("schedule_action", { input: { expectedToken, actionId, plannedDate, coreRank } }));
+  createTimePlan = async (expectedToken: StoreToken, input: { title: string; actionId: string | null; projectId: string | null; startAt: string; endAt: string }) => normalizeResult(await invoke<WorkspaceResult>("create_time_plan", { input: { expectedToken, ...input } }));
+  setTimePlanStatus = async (expectedToken: StoreToken, planId: string, status: "planned" | "completed" | "cancelled") => normalizeResult(await invoke<WorkspaceResult>("set_time_plan_status", { input: { expectedToken, planId, status } }));
+  recordTimeSession = async (expectedToken: StoreToken, input: { title: string; actionId: string | null; planId: string | null; projectId: string | null; date: string; startAt: string | null; endAt: string | null; durationMinutes: number | null; precision: "exact" | "approximate"; captureMode: "manual" | "backfill"; note: string | null }) => normalizeResult(await invoke<WorkspaceResult>("record_time_session", { input: { expectedToken, ...input } }));
+  startTimer = async (expectedToken: StoreToken, input: { title: string; actionId: string | null; planId: string | null; projectId: string | null; date: string }) => normalizeResult(await invoke<WorkspaceResult>("start_timer", { input: { expectedToken, ...input } }));
+  stopTimer = async (expectedToken: StoreToken, sessionId: string) => normalizeResult(await invoke<WorkspaceResult>("stop_timer", { input: { expectedToken, sessionId } }));
 }
 
 const STORAGE_KEY = "lifeos-formal-workspace-v1";
@@ -60,7 +70,7 @@ const BACKUP_KEY = `${STORAGE_KEY}-backup`;
 const LOCK_KEY = `${STORAGE_KEY}-write`;
 const now = () => new Date().toISOString();
 const id = (prefix: string) => `${prefix}_${crypto.randomUUID().replaceAll("-", "")}`;
-const emptyWorkspace = (): WorkspaceSnapshot => ({ schemaVersion: 1, id: id("ws"), name: "我的 LifeOS", revision: 0, projects: [], notes: [], goals: [], actions: [], workflows: [], attachments: [], createdAt: now(), updatedAt: now() });
+const emptyWorkspace = (): WorkspaceSnapshot => ({ schemaVersion: 1, id: id("ws"), name: "我的 LifeOS", revision: 0, projects: [], notes: [], goals: [], actions: [], workflows: [], timePlans: [], timeSessions: [], attachments: [], createdAt: now(), updatedAt: now() });
 
 /** Front-end development adapter only. Formal desktop runs always use Tauri. */
 export class BrowserDevelopmentRepository implements WorkspaceRepository {
@@ -174,6 +184,11 @@ export class BrowserDevelopmentRepository implements WorkspaceRepository {
   createAction(expectedToken: StoreToken, input: { projectId: string; goalId: string | null; title: string; sourceNoteIds: string[] }) { return this.mutate(expectedToken, (ws) => { validateSources(ws, input.projectId, input.sourceNoteIds); if (input.goalId && !ws.goals.some((item) => item.id === input.goalId && item.projectId === input.projectId)) throw browserError("validation", "目标不属于当前项目"); const stamp = now(); return { ...ws, actions: [...ws.actions, { id: id("act"), ...input, title: required(input.title, "行动名称"), status: "inbox", priority: "normal", plannedDate: null, coreRank: null, completedAt: null, createdAt: stamp, updatedAt: stamp }] }; }); }
   setActionStatus(expectedToken: StoreToken, actionId: string, status: ActionStatus) { return this.mutate(expectedToken, (ws) => { if (!ws.actions.some((item) => item.id === actionId)) throw browserError("validation", "行动不存在"); return { ...ws, actions: ws.actions.map((item) => item.id === actionId ? { ...item, status, coreRank: status === "cancelled" ? null : item.coreRank, completedAt: status === "completed" ? now() : null, updatedAt: now() } : item) }; }); }
   scheduleAction(expectedToken: StoreToken, actionId: string, plannedDate: string | null, coreRank: number | null) { return this.mutate(expectedToken, (ws) => { validateDate(plannedDate); if (coreRank != null && (!Number.isInteger(coreRank) || coreRank < 1 || coreRank > 3 || !plannedDate)) throw browserError("validation", "核心任务必须先安排日期，序号只能为 1—3"); const action = ws.actions.find((item) => item.id === actionId); if (!action) throw browserError("validation", "行动不存在"); if (["completed", "cancelled"].includes(action.status)) throw browserError("validation", "请先重新打开行动再排期"); if (coreRank != null && ws.actions.some((item) => item.id !== actionId && item.status !== "cancelled" && item.plannedDate === plannedDate && item.coreRank === coreRank)) throw browserError("validation", `核心任务序号 ${coreRank} 已被占用`); return { ...ws, actions: ws.actions.map((item) => item.id === actionId ? { ...item, plannedDate, coreRank, status: plannedDate ? "planned" : "inbox", updatedAt: now() } : item) }; }); }
+  createTimePlan(expectedToken: StoreToken, input: { title: string; actionId: string | null; projectId: string | null; startAt: string; endAt: string }) { return this.mutate(expectedToken, (ws) => { validateTimeLinks(ws, input.projectId, input.actionId, null); const start = timestamp(input.startAt, "计划开始时间"); const end = timestamp(input.endAt, "计划结束时间"); if (end <= start) throw browserError("validation", "计划结束时间必须晚于开始时间"); const stamp = now(); return { ...ws, timePlans: [...ws.timePlans, { id: id("plan"), ...input, title: required(input.title, "计划时间名称"), status: "planned", createdAt: stamp, updatedAt: stamp }] }; }); }
+  setTimePlanStatus(expectedToken: StoreToken, planId: string, status: "planned" | "completed" | "cancelled") { return this.mutate(expectedToken, (ws) => { if (!ws.timePlans.some((item) => item.id === planId)) throw browserError("validation", "计划时间块不存在"); return { ...ws, timePlans: ws.timePlans.map((item) => item.id === planId ? { ...item, status, updatedAt: now() } : item) }; }); }
+  recordTimeSession(expectedToken: StoreToken, input: { title: string; actionId: string | null; planId: string | null; projectId: string | null; date: string; startAt: string | null; endAt: string | null; durationMinutes: number | null; precision: "exact" | "approximate"; captureMode: "manual" | "backfill"; note: string | null }) { return this.mutate(expectedToken, (ws) => { validateDate(input.date); validateTimeLinks(ws, input.projectId, input.actionId, input.planId); validateSessionInput(input); const stamp = now(); return { ...ws, timeSessions: [...ws.timeSessions, { id: id("session"), ...input, title: required(input.title, "实际时间名称"), createdAt: stamp, updatedAt: stamp }] }; }); }
+  startTimer(expectedToken: StoreToken, input: { title: string; actionId: string | null; planId: string | null; projectId: string | null; date: string }) { return this.mutate(expectedToken, (ws) => { validateDate(input.date); validateTimeLinks(ws, input.projectId, input.actionId, input.planId); if (ws.timeSessions.some((item) => item.precision === "exact" && item.endAt == null)) throw browserError("validation", "已有运行中的计时器"); const stamp = now(); return { ...ws, timeSessions: [...ws.timeSessions, { id: id("session"), ...input, title: required(input.title, "计时名称"), startAt: stamp, endAt: null, durationMinutes: null, precision: "exact", captureMode: "timer", note: null, createdAt: stamp, updatedAt: stamp }] }; }); }
+  stopTimer(expectedToken: StoreToken, sessionId: string) { return this.mutate(expectedToken, (ws) => { const session = ws.timeSessions.find((item) => item.id === sessionId); if (!session || session.captureMode !== "timer" || session.endAt != null || !session.startAt) throw browserError("validation", "该记录不是运行中的计时器"); const endAt = now(); if (timestamp(endAt, "计时结束时间") <= timestamp(session.startAt, "计时开始时间")) throw browserError("validation", "系统时间异常"); return { ...ws, timeSessions: ws.timeSessions.map((item) => item.id === sessionId ? { ...item, endAt, updatedAt: endAt } : item) }; }); }
 }
 
 export function commandErrorOf(reason: unknown): CommandError {
@@ -193,7 +208,7 @@ export interface BrowserLockManager {
 }
 
 function normalizeResult(result: WorkspaceResult): WorkspaceResult { return { ...result, snapshot: normalize(result.snapshot), notices: result.notices ?? [] }; }
-function normalize(snapshot: WorkspaceSnapshot): WorkspaceSnapshot { return { ...snapshot, projects: snapshot.projects.map((project) => ({ ...project, workflowId: project.workflowId ?? null, currentStageId: project.currentStageId ?? null })), goals: snapshot.goals.map((goal) => ({ ...goal, sourceNoteIds: goal.sourceNoteIds ?? [] })), actions: snapshot.actions.map((action) => ({ ...action, coreRank: action.coreRank ?? null, sourceNoteIds: action.sourceNoteIds ?? [] })), workflows: snapshot.workflows ?? [], attachments: snapshot.attachments ?? [] }; }
+function normalize(snapshot: WorkspaceSnapshot): WorkspaceSnapshot { return { ...snapshot, projects: snapshot.projects.map((project) => ({ ...project, workflowId: project.workflowId ?? null, currentStageId: project.currentStageId ?? null })), goals: snapshot.goals.map((goal) => ({ ...goal, sourceNoteIds: goal.sourceNoteIds ?? [] })), actions: snapshot.actions.map((action) => ({ ...action, coreRank: action.coreRank ?? null, sourceNoteIds: action.sourceNoteIds ?? [] })), workflows: snapshot.workflows ?? [], timePlans: snapshot.timePlans ?? [], timeSessions: snapshot.timeSessions ?? [], attachments: snapshot.attachments ?? [] }; }
 export function parseValidatedSnapshot(raw: string): WorkspaceSnapshot {
   const parsed = JSON.parse(raw) as WorkspaceSnapshot;
   const snapshot = normalize(parsed);
@@ -207,7 +222,7 @@ function validateSnapshot(snapshot: WorkspaceSnapshot) {
   if (snapshot.schemaVersion !== 1) throw new Error("工作区版本无效");
   if (!Number.isSafeInteger(snapshot.revision) || snapshot.revision < 0) throw new Error("工作区 revision 无效");
   requireTimestamp(snapshot.createdAt, "工作区创建时间"); requireTimestamp(snapshot.updatedAt, "工作区更新时间");
-  if (!Array.isArray(snapshot.projects) || !Array.isArray(snapshot.notes) || !Array.isArray(snapshot.goals) || !Array.isArray(snapshot.actions) || !Array.isArray(snapshot.workflows) || !Array.isArray(snapshot.attachments)) throw new Error("工作区集合结构无效");
+  if (!Array.isArray(snapshot.projects) || !Array.isArray(snapshot.notes) || !Array.isArray(snapshot.goals) || !Array.isArray(snapshot.actions) || !Array.isArray(snapshot.workflows) || !Array.isArray(snapshot.timePlans) || !Array.isArray(snapshot.timeSessions) || !Array.isArray(snapshot.attachments)) throw new Error("工作区集合结构无效");
 
   const ids = new Set<string>(); requireUniqueId(snapshot.id, ids);
   const workflows = new Map(snapshot.workflows.map((workflow) => { requireUniqueId(workflow.id, ids); requireString(workflow.name, "工作流名称"); if (!Array.isArray(workflow.stages) || workflow.stages.length < 1 || workflow.stages.length > 12) throw new Error("工作流阶段数量无效"); const names = new Set<string>(); workflow.stages.forEach((stage, index) => { requireUniqueId(stage.id, ids); requireString(stage.name, "阶段名称"); if (names.has(stage.name)) throw new Error("阶段名称重复"); names.add(stage.name); requireEnum(stage.tone, ["neutral", "blue", "peach", "sage", "rose"], "阶段颜色"); if (stage.sortOrder !== index) throw new Error("阶段排序无效"); }); requireTimestamp(workflow.createdAt, "工作流创建时间"); requireTimestamp(workflow.updatedAt, "工作流更新时间"); return [workflow.id, workflow] as const; }));
@@ -262,6 +277,19 @@ function validateSnapshot(snapshot: WorkspaceSnapshot) {
     if (action.status !== "completed" && action.completedAt != null) throw new Error("未完成行动不能带完成时间");
     validateSourceNotes(action.sourceNoteIds, action.projectId, notes); requireTimestamp(action.createdAt, "行动创建时间"); requireTimestamp(action.updatedAt, "行动更新时间");
   }
+  const plans = new Map(snapshot.timePlans.map((plan) => {
+    requireUniqueId(plan.id, ids); requireString(plan.title, "计划时间名称"); requireEnum(plan.status, ["planned", "completed", "cancelled"], "计划时间状态");
+    if (timestamp(plan.endAt, "计划结束时间") <= timestamp(plan.startAt, "计划开始时间")) throw new Error("计划时间范围无效");
+    validateTimeLinks(snapshot, plan.projectId, plan.actionId, null); requireTimestamp(plan.createdAt, "计划时间创建时间"); requireTimestamp(plan.updatedAt, "计划时间更新时间"); return [plan.id, plan] as const;
+  }));
+  let running = 0;
+  for (const session of snapshot.timeSessions) {
+    requireUniqueId(session.id, ids); requireString(session.title, "实际时间名称"); validateDate(session.date); requireEnum(session.precision, ["exact", "approximate"], "时间精度"); requireEnum(session.captureMode, ["timer", "manual", "backfill"], "时间记录方式");
+    validateTimeLinks(snapshot, session.projectId, session.actionId, session.planId); if (session.planId && !plans.has(session.planId)) throw new Error("实际时间计划块不存在");
+    validateSessionInput(session); if (session.precision === "exact" && session.endAt == null) running += 1;
+    if (session.note != null && session.note.length > 500) throw new Error("实际时间备注过长"); requireTimestamp(session.createdAt, "实际时间创建时间"); requireTimestamp(session.updatedAt, "实际时间更新时间");
+  }
+  if (running > 1) throw new Error("运行中的计时器超过一个");
   for (const attachment of snapshot.attachments) {
     requireUniqueId(attachment.id, ids);
     const note = notes.get(attachment.noteId);
@@ -309,6 +337,9 @@ function browserError(code: string, message: string, retryable = false, requires
 function isCommandError(value: unknown): value is CommandError { if (!value || typeof value !== "object") return false; const item = value as Partial<CommandError>; return typeof item.code === "string" && typeof item.message === "string" && typeof item.retryable === "boolean" && typeof item.requiresReload === "boolean" && typeof item.canRestoreBackup === "boolean"; }
 function validateSources(ws: WorkspaceSnapshot, projectId: string, sourceNoteIds: string[]) { if (new Set(sourceNoteIds).size !== sourceNoteIds.length || sourceNoteIds.some((noteId) => !ws.notes.some((note) => note.id === noteId && note.projectId === projectId && note.kind === "document"))) throw browserError("validation", "来源必须是当前项目中的文档"); }
 function validateNumericGoal(currentValue: number | null, targetValue: number | null) { if ((currentValue != null && !Number.isFinite(currentValue)) || targetValue == null || !Number.isFinite(targetValue) || targetValue <= (currentValue ?? 0)) throw browserError("validation", "目标值必须大于当前值"); }
+function timestamp(value: string, label: string) { requireTimestamp(value, label); const parsed = Date.parse(value); if (!Number.isFinite(parsed)) throw browserError("validation", `${label}无效`); return parsed; }
+function validateTimeLinks(ws: WorkspaceSnapshot, projectId: string | null, actionId: string | null, planId: string | null) { const action = actionId ? ws.actions.find((item) => item.id === actionId) : null; if (projectId && !ws.projects.some((item) => item.id === projectId)) throw browserError("validation", "时间记录项目不存在"); if (actionId && !action) throw browserError("validation", "时间记录行动不存在"); if (action && projectId && action.projectId !== projectId) throw browserError("validation", "时间记录与行动不属于同一项目"); if (planId) { const plan = ws.timePlans.find((item) => item.id === planId); if (!plan) throw browserError("validation", "时间记录计划块不存在"); if (projectId && plan.projectId !== projectId) throw browserError("validation", "时间记录与计划块项目不一致"); if (actionId && plan.actionId !== actionId) throw browserError("validation", "时间记录与计划块行动不一致"); } }
+function validateSessionInput(input: { precision: "exact" | "approximate"; captureMode: "timer" | "manual" | "backfill"; startAt: string | null; endAt: string | null; durationMinutes: number | null }) { if (input.precision === "exact") { if (!input.startAt || input.durationMinutes != null) throw browserError("validation", "精确时间记录结构无效"); const start = timestamp(input.startAt, "实际开始时间"); if (input.endAt == null) { if (input.captureMode !== "timer") throw browserError("validation", "只有计时器可以保持运行中"); } else if (timestamp(input.endAt, "实际结束时间") <= start) throw browserError("validation", "实际结束时间必须晚于开始时间"); } else if (input.startAt != null || input.endAt != null || input.durationMinutes == null || !Number.isInteger(input.durationMinutes) || input.durationMinutes < 1 || input.durationMinutes > 1440) throw browserError("validation", "估算补录需要 1—1440 分钟"); }
 function validateDate(value: string | null) {
   if (!value) return;
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);

@@ -67,7 +67,7 @@ revision: 1
 
 | 对象 | Frontmatter | Markdown 正文 |
 |---|---|---|
-| Workspace | schema、ID、name、workflows、revision、时间 | 可读说明；不保存派生统计或看板副本 |
+| Workspace | schema、ID、name、workflows、time_plans、time_sessions、revision、时间 | 可读说明；不保存派生统计、看板副本或时间汇总 |
 | Project | ID、workspace_id、name、status、workflow_id、current_stage_id、时间、revision | 项目说明 description |
 | Note | ID、project_id、parent_id、kind、sort_order、title、时间、revision | 文档 content；文件夹正文为空 |
 | Goal | ID、project_id、type、status、数值、单位、期限、source_note_ids、时间、revision | 可选人工备注，首版不映射领域字段 |
@@ -79,6 +79,7 @@ revision: 1
 - `source_note_ids` 只允许引用同项目文档。
 - `attachments` 只允许引用同项目文档，路径必须与项目 ID、附件 ID 和受管目录完全一致；声明文件缺失、类型不符、大小或 SHA-256 不一致时停止读取和写入。
 - `workflows` 保存在 `workspace.md` 的受管 YAML 中；阶段稳定 ID、顺序、名称和色调随工作区事务更新。项目文件中的工作流和阶段必须同时设置，且阶段必须属于所选流程。
+- 当前正式数据版本将 `time_plans/time_sessions` 作为工作区受管 YAML 数组，统一经过 Workspace revision、哈希冲突和 Vault journal。计划与实际分别保存，派生统计不写回。达到规模阈值后，只允许通过版本化迁移改为月文件，迁移期间仍保持单一可写事实源。
 - 文件 revision 每次成功写入递增；workspace revision 表示一次完整领域事务。
 
 ## 4. 读取与冲突

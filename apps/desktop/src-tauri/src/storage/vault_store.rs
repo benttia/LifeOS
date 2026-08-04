@@ -776,6 +776,69 @@ mod tests {
                 stage_id: Some(workflow.stages[0].id.clone()),
             },
         );
+        loaded = fixture
+            .store
+            .mutate(
+                loaded.token,
+                DomainMutation::CreateTimePlan {
+                    title: "时间计划".into(),
+                    action_id: Some(fixture.action_id.clone()),
+                    project_id: Some(fixture.project_id.clone()),
+                    start_at: "2026-08-04T09:00:00+08:00".into(),
+                    end_at: "2026-08-04T10:00:00+08:00".into(),
+                },
+            )
+            .unwrap();
+        let plan_id = loaded.snapshot.time_plans[0].id.clone();
+        loaded = fixture
+            .store
+            .mutate(
+                loaded.token,
+                DomainMutation::RecordTimeSession {
+                    title: "估算补录".into(),
+                    action_id: None,
+                    plan_id: None,
+                    project_id: Some(fixture.project_id.clone()),
+                    date: "2026-08-04".into(),
+                    start_at: None,
+                    end_at: None,
+                    duration_minutes: Some(20),
+                    precision: "approximate".into(),
+                    capture_mode: "backfill".into(),
+                    note: None,
+                },
+            )
+            .unwrap();
+        loaded = fixture
+            .store
+            .mutate(
+                loaded.token,
+                DomainMutation::StartTimer {
+                    title: "实时计时".into(),
+                    action_id: Some(fixture.action_id.clone()),
+                    plan_id: Some(plan_id),
+                    project_id: Some(fixture.project_id.clone()),
+                    date: "2026-08-04".into(),
+                },
+            )
+            .unwrap();
+        let timer_id = loaded
+            .snapshot
+            .time_sessions
+            .iter()
+            .find(|item| item.capture_mode == "timer" && item.end_at.is_none())
+            .unwrap()
+            .id
+            .clone();
+        loaded = fixture
+            .store
+            .mutate(
+                loaded.token,
+                DomainMutation::StopTimer {
+                    session_id: timer_id,
+                },
+            )
+            .unwrap();
         let created_project = loaded
             .snapshot
             .projects

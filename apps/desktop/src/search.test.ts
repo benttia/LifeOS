@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { searchWorkspace } from "./App";
+import { overlappingIntervalCount, searchWorkspace, unionMinutes } from "./App";
 import type { WorkspaceSnapshot } from "./types";
 
 const stamp = "2026-08-04T08:00:00Z";
@@ -23,6 +23,8 @@ function fixture(): WorkspaceSnapshot {
     goals: [{ id: "goal_active", projectId: "prj_active", title: "完成三篇", type: "numeric", status: "active", currentValue: 1, targetValue: 3, unit: "篇", deadline: null, sourceNoteIds: [], createdAt: stamp, updatedAt: stamp }],
     actions: [{ id: "act_active", projectId: "prj_active", goalId: "goal_active", title: "整理访谈", status: "planned", priority: "normal", plannedDate: null, coreRank: null, completedAt: null, sourceNoteIds: [], createdAt: stamp, updatedAt: stamp }],
     workflows: [],
+    timePlans: [],
+    timeSessions: [],
     attachments: [],
   };
 }
@@ -37,5 +39,14 @@ describe("workspace search", () => {
   it("excludes archived projects from the default search scope", () => {
     expect(searchWorkspace(fixture(), "旧项目")).toEqual([]);
     expect(searchWorkspace(fixture(), "完成三篇")[0]).toMatchObject({ tab: "goals", id: "goal_active" });
+  });
+});
+
+describe("time summary intervals", () => {
+  it("does not double count overlaps and detects nested overlap groups", () => {
+    const minute = 60_000;
+    const intervals = [[0, 10 * minute], [1 * minute, 2 * minute], [3 * minute, 4 * minute], [12 * minute, 14 * minute]] as const;
+    expect(unionMinutes(intervals)).toBe(12);
+    expect(overlappingIntervalCount(intervals)).toBe(2);
   });
 });

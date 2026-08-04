@@ -1,4 +1,4 @@
-use chrono::{NaiveDate, Utc};
+use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path};
@@ -17,6 +17,10 @@ pub struct WorkspaceSnapshot {
     pub actions: Vec<Action>,
     #[serde(default)]
     pub workflows: Vec<Workflow>,
+    #[serde(default)]
+    pub time_plans: Vec<TimePlan>,
+    #[serde(default)]
+    pub time_sessions: Vec<TimeSession>,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
     pub created_at: String,
@@ -64,6 +68,39 @@ pub struct WorkflowStageDraft {
     pub id: Option<String>,
     pub name: String,
     pub tone: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TimePlan {
+    pub id: String,
+    pub title: String,
+    pub action_id: Option<String>,
+    pub project_id: Option<String>,
+    pub start_at: String,
+    pub end_at: String,
+    pub status: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TimeSession {
+    pub id: String,
+    pub title: String,
+    pub action_id: Option<String>,
+    pub plan_id: Option<String>,
+    pub project_id: Option<String>,
+    pub date: String,
+    pub start_at: Option<String>,
+    pub end_at: Option<String>,
+    pub duration_minutes: Option<u32>,
+    pub precision: String,
+    pub capture_mode: String,
+    pub note: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -144,6 +181,8 @@ impl Default for WorkspaceSnapshot {
             goals: vec![],
             actions: vec![],
             workflows: vec![],
+            time_plans: vec![],
+            time_sessions: vec![],
             attachments: vec![],
             created_at: stamp.clone(),
             updated_at: stamp,
@@ -179,6 +218,12 @@ impl WorkspaceSnapshot {
             for stage in &workflow.stages {
                 register_id(&mut ids, &stage.id, "工作流阶段")?;
             }
+        }
+        for plan in &self.time_plans {
+            register_id(&mut ids, &plan.id, "计划时间块")?;
+        }
+        for session in &self.time_sessions {
+            register_id(&mut ids, &session.id, "实际时间段")?;
         }
         for attachment in &self.attachments {
             register_id(&mut ids, &attachment.id, "附件")?;
@@ -387,6 +432,124 @@ impl WorkspaceSnapshot {
                 "行动",
                 &action.id,
             )?;
+        }
+
+        let actions: HashMap<&str, &Action> = self
+            .actions
+            .iter()
+            .map(|item| (item.id.as_str(), item))
+            .collect();
+        let plans: HashMap<&str, &TimePlan> = self
+            .time_plans
+            .iter()
+            .map(|item| (item.id.as_str(), item))
+            .collect();
+        for plan in &self.time_plans {
+            required(plan.title.clone(), "计划时间名称", 120)?;
+            require_enum(
+                &plan.status,
+                &["planned", "completed", "cancelled"],
+                "计划时间状态",
+            )?;
+            let start = parse_timestamp(&plan.start_at, "计划开始时间")?;
+            let end = parse_timestamp(&plan.end_at, "计划结束时间")?;
+            if end <= start {
+                return Err(format!("计划时间块 {} 的结束时间必须晚于开始时间", plan.id));
+            }
+            validate_optional_project_action(
+                plan.project_id.as_deref(),
+                plan.action_id.as_deref(),
+                &projects,
+                &actions,
+                "计划时间块",
+                &plan.id,
+            )?;
+            validate_timestamp(&plan.created_at, "计划时间创建时间")?;
+            validate_timestamp(&plan.updated_at, "计划时间更新时间")?;
+        }
+        let mut running = 0;
+        for session in &self.time_sessions {
+            required(session.title.clone(), "实际时间名称", 120)?;
+            validate_deadline(Some(&session.date))?;
+            require_enum(&session.precision, &["exact", "approximate"], "时间精度")?;
+            require_enum(
+                &session.capture_mode,
+                &["timer", "manual", "backfill"],
+                "时间记录方式",
+            )?;
+            validate_optional_project_action(
+                session.project_id.as_deref(),
+                session.action_id.as_deref(),
+                &projects,
+                &actions,
+                "实际时间段",
+                &session.id,
+            )?;
+            if let Some(plan_id) = &session.plan_id {
+                let plan = plans
+                    .get(plan_id.as_str())
+                    .ok_or_else(|| format!("实际时间段 {} 引用了不存在的计划块", session.id))?;
+                if session.project_id.is_some() && plan.project_id != session.project_id {
+                    return Err(format!("实际时间段 {} 与计划块项目不一致", session.id));
+                }
+                if session.action_id.is_some() && plan.action_id != session.action_id {
+                    return Err(format!("实际时间段 {} 与计划块行动不一致", session.id));
+                }
+            }
+            match session.precision.as_str() {
+                "exact" => {
+                    if session.duration_minutes.is_some() {
+                        return Err(format!("精确时间段 {} 不应保存估算分钟", session.id));
+                    }
+                    let start = session
+                        .start_at
+                        .as_deref()
+                        .ok_or_else(|| format!("精确时间段 {} 缺少开始时间", session.id))?;
+                    let start = parse_timestamp(start, "实际开始时间")?;
+                    match session.end_at.as_deref() {
+                        Some(end) => {
+                            if parse_timestamp(end, "实际结束时间")? <= start {
+                                return Err(format!(
+                                    "实际时间段 {} 的结束时间必须晚于开始时间",
+                                    session.id
+                                ));
+                            }
+                        }
+                        None => {
+                            if session.capture_mode != "timer" {
+                                return Err(format!(
+                                    "只有计时器记录可以处于运行中：{}",
+                                    session.id
+                                ));
+                            }
+                            running += 1;
+                        }
+                    }
+                }
+                "approximate" => {
+                    if session.start_at.is_some()
+                        || session.end_at.is_some()
+                        || session
+                            .duration_minutes
+                            .is_none_or(|minutes| minutes == 0 || minutes > 1440)
+                    {
+                        return Err(format!("估算时间段 {} 必须只包含 1—1440 分钟", session.id));
+                    }
+                }
+                _ => unreachable!(),
+            }
+            if session
+                .note
+                .as_ref()
+                .is_some_and(|note| note.chars().count() > 500)
+            {
+                return Err(format!("实际时间段 {} 的备注不能超过 500 字", session.id));
+            }
+            validate_timestamp(&session.created_at, "实际时间创建时间")?;
+            validate_timestamp(&session.updated_at, "实际时间更新时间")?;
+        }
+        if running > 1 {
+            return Err("同一时刻只能有一个运行中的计时器".into());
         }
 
         for attachment in &self.attachments {
@@ -847,6 +1010,220 @@ impl WorkspaceSnapshot {
         Ok(())
     }
 
+    pub fn create_time_plan(
+        &mut self,
+        title: String,
+        action_id: Option<String>,
+        project_id: Option<String>,
+        start_at: String,
+        end_at: String,
+    ) -> Result<String, String> {
+        let title = required(title, "计划时间名称", 120)?;
+        let start = parse_timestamp(&start_at, "计划开始时间")?;
+        let end = parse_timestamp(&end_at, "计划结束时间")?;
+        if end <= start {
+            return Err("计划结束时间必须晚于开始时间".into());
+        }
+        self.require_time_links(project_id.as_deref(), action_id.as_deref(), None)?;
+        let stamp = now();
+        let id = new_id("plan");
+        self.time_plans.push(TimePlan {
+            id: id.clone(),
+            title,
+            action_id,
+            project_id,
+            start_at,
+            end_at,
+            status: "planned".into(),
+            created_at: stamp.clone(),
+            updated_at: stamp,
+        });
+        Ok(id)
+    }
+
+    pub fn set_time_plan_status(&mut self, plan_id: &str, status: String) -> Result<(), String> {
+        require_enum(
+            &status,
+            &["planned", "completed", "cancelled"],
+            "计划时间状态",
+        )?;
+        let plan = self
+            .time_plans
+            .iter_mut()
+            .find(|item| item.id == plan_id)
+            .ok_or("计划时间块不存在")?;
+        plan.status = status;
+        plan.updated_at = now();
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_time_session(
+        &mut self,
+        title: String,
+        action_id: Option<String>,
+        plan_id: Option<String>,
+        project_id: Option<String>,
+        date: String,
+        start_at: Option<String>,
+        end_at: Option<String>,
+        duration_minutes: Option<u32>,
+        precision: String,
+        capture_mode: String,
+        note: Option<String>,
+    ) -> Result<String, String> {
+        let title = required(title, "实际时间名称", 120)?;
+        validate_deadline(Some(&date))?;
+        require_enum(&precision, &["exact", "approximate"], "时间精度")?;
+        require_enum(
+            &capture_mode,
+            &["timer", "manual", "backfill"],
+            "时间记录方式",
+        )?;
+        self.require_time_links(
+            project_id.as_deref(),
+            action_id.as_deref(),
+            plan_id.as_deref(),
+        )?;
+        if precision == "exact" {
+            let start = start_at.as_deref().ok_or("精确记录需要开始时间")?;
+            let end = end_at.as_deref().ok_or("精确补录需要结束时间")?;
+            if parse_timestamp(end, "实际结束时间")? <= parse_timestamp(start, "实际开始时间")?
+            {
+                return Err("实际结束时间必须晚于开始时间".into());
+            }
+            if duration_minutes.is_some() {
+                return Err("精确记录不能同时填写估算分钟".into());
+            }
+        } else if start_at.is_some()
+            || end_at.is_some()
+            || duration_minutes.is_none_or(|minutes| minutes == 0 || minutes > 1440)
+        {
+            return Err("估算补录需要 1—1440 分钟且不能填写起止时间".into());
+        }
+        let note = clean_optional(note, 500)?;
+        let stamp = now();
+        let id = new_id("session");
+        self.time_sessions.push(TimeSession {
+            id: id.clone(),
+            title,
+            action_id,
+            plan_id,
+            project_id,
+            date,
+            start_at,
+            end_at,
+            duration_minutes,
+            precision,
+            capture_mode,
+            note,
+            created_at: stamp.clone(),
+            updated_at: stamp,
+        });
+        Ok(id)
+    }
+
+    pub fn start_timer(
+        &mut self,
+        title: String,
+        action_id: Option<String>,
+        plan_id: Option<String>,
+        project_id: Option<String>,
+        date: String,
+    ) -> Result<String, String> {
+        if self
+            .time_sessions
+            .iter()
+            .any(|item| item.precision == "exact" && item.end_at.is_none())
+        {
+            return Err("已有运行中的计时器，请先停止".into());
+        }
+        let title = required(title, "计时名称", 120)?;
+        validate_deadline(Some(&date))?;
+        self.require_time_links(
+            project_id.as_deref(),
+            action_id.as_deref(),
+            plan_id.as_deref(),
+        )?;
+        let stamp = now();
+        let id = new_id("session");
+        self.time_sessions.push(TimeSession {
+            id: id.clone(),
+            title,
+            action_id,
+            plan_id,
+            project_id,
+            date,
+            start_at: Some(stamp.clone()),
+            end_at: None,
+            duration_minutes: None,
+            precision: "exact".into(),
+            capture_mode: "timer".into(),
+            note: None,
+            created_at: stamp.clone(),
+            updated_at: stamp,
+        });
+        Ok(id)
+    }
+
+    pub fn stop_timer(&mut self, session_id: &str) -> Result<(), String> {
+        let session = self
+            .time_sessions
+            .iter_mut()
+            .find(|item| item.id == session_id)
+            .ok_or("计时记录不存在")?;
+        if session.capture_mode != "timer" || session.end_at.is_some() {
+            return Err("该记录不是运行中的计时器".into());
+        }
+        let end = now();
+        if parse_timestamp(&end, "计时结束时间")?
+            <= parse_timestamp(
+                session.start_at.as_deref().ok_or("计时开始时间缺失")?,
+                "计时开始时间",
+            )?
+        {
+            return Err("系统时间异常，计时结束时间不晚于开始时间".into());
+        }
+        session.end_at = Some(end.clone());
+        session.updated_at = end;
+        Ok(())
+    }
+
+    fn require_time_links(
+        &self,
+        project_id: Option<&str>,
+        action_id: Option<&str>,
+        plan_id: Option<&str>,
+    ) -> Result<(), String> {
+        if let Some(project_id) = project_id {
+            self.require_project(project_id)?;
+        }
+        if let Some(action_id) = action_id {
+            let action = self
+                .actions
+                .iter()
+                .find(|item| item.id == action_id)
+                .ok_or("关联行动不存在")?;
+            if project_id.is_some_and(|project_id| project_id != action.project_id) {
+                return Err("时间记录与行动不属于同一项目".into());
+            }
+        }
+        if let Some(plan_id) = plan_id {
+            let plan = self
+                .time_plans
+                .iter()
+                .find(|item| item.id == plan_id)
+                .ok_or("关联计划块不存在")?;
+            if project_id.is_some() && plan.project_id.as_deref() != project_id {
+                return Err("时间记录与计划块项目不一致".into());
+            }
+            if action_id.is_some() && plan.action_id.as_deref() != action_id {
+                return Err("时间记录与计划块行动不一致".into());
+            }
+        }
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn add_attachment(
         &mut self,
@@ -968,6 +1345,34 @@ fn validate_timestamp(value: &str, label: &str) -> Result<(), String> {
     chrono::DateTime::parse_from_rfc3339(value)
         .map(|_| ())
         .map_err(|_| format!("{label}必须是有效的 RFC 3339 时间"))
+}
+
+fn parse_timestamp(value: &str, label: &str) -> Result<DateTime<FixedOffset>, String> {
+    DateTime::parse_from_rfc3339(value).map_err(|_| format!("{label}不是有效的 RFC 3339 时间"))
+}
+
+fn validate_optional_project_action(
+    project_id: Option<&str>,
+    action_id: Option<&str>,
+    projects: &HashMap<&str, &Project>,
+    actions: &HashMap<&str, &Action>,
+    label: &str,
+    id: &str,
+) -> Result<(), String> {
+    if let Some(project_id) = project_id {
+        if !projects.contains_key(project_id) {
+            return Err(format!("{label} {id} 引用了不存在的项目"));
+        }
+    }
+    if let Some(action_id) = action_id {
+        let action = actions
+            .get(action_id)
+            .ok_or_else(|| format!("{label} {id} 引用了不存在的行动"))?;
+        if project_id.is_some_and(|project_id| project_id != action.project_id) {
+            return Err(format!("{label} {id} 与行动不属于同一项目"));
+        }
+    }
+    Ok(())
 }
 fn register_id<'a>(ids: &mut HashSet<&'a str>, id: &'a str, label: &str) -> Result<(), String> {
     if id.trim().is_empty() {
@@ -1382,6 +1787,86 @@ mod tests {
     }
 
     #[test]
+    fn separates_plans_exact_sessions_approximate_backfill_and_single_timer() {
+        let mut ws = WorkspaceSnapshot::default();
+        let project = ws.create_project("时间项目".into(), "".into()).unwrap();
+        let action = ws
+            .create_action(project.clone(), None, "执行".into(), vec![])
+            .unwrap();
+        let plan = ws
+            .create_time_plan(
+                "上午专注".into(),
+                Some(action.clone()),
+                Some(project.clone()),
+                "2026-08-04T09:00:00+08:00".into(),
+                "2026-08-04T10:30:00+08:00".into(),
+            )
+            .unwrap();
+        ws.record_time_session(
+            "跨午夜工作".into(),
+            Some(action.clone()),
+            None,
+            Some(project.clone()),
+            "2026-08-04".into(),
+            Some("2026-08-04T23:30:00+08:00".into()),
+            Some("2026-08-05T00:30:00+08:00".into()),
+            None,
+            "exact".into(),
+            "backfill".into(),
+            None,
+        )
+        .unwrap();
+        ws.record_time_session(
+            "估算整理".into(),
+            None,
+            None,
+            Some(project.clone()),
+            "2026-08-04".into(),
+            None,
+            None,
+            Some(25),
+            "approximate".into(),
+            "backfill".into(),
+            Some("只记大概时长".into()),
+        )
+        .unwrap();
+        let timer = ws
+            .start_timer(
+                "实时计时".into(),
+                Some(action),
+                Some(plan),
+                Some(project),
+                "2026-08-04".into(),
+            )
+            .unwrap();
+        assert!(ws
+            .start_timer("重复".into(), None, None, None, "2026-08-04".into())
+            .unwrap_err()
+            .contains("已有运行中"));
+        ws.stop_timer(&timer).unwrap();
+        assert!(ws
+            .time_sessions
+            .iter()
+            .all(|session| session.end_at.is_some() || session.precision == "approximate"));
+        assert!(ws
+            .record_time_session(
+                "错误估算".into(),
+                None,
+                None,
+                None,
+                "2026-08-04".into(),
+                None,
+                None,
+                Some(0),
+                "approximate".into(),
+                "backfill".into(),
+                None
+            )
+            .is_err());
+        ws.validate().unwrap();
+    }
+
+    #[test]
     fn legacy_schema_v1_defaults_missing_source_note_ids() {
         let mut ws = WorkspaceSnapshot::default();
         let project = ws.create_project("兼容性".into(), "".into()).unwrap();
@@ -1412,6 +1897,8 @@ mod tests {
             .unwrap()
             .remove("coreRank");
         value.as_object_mut().unwrap().remove("workflows");
+        value.as_object_mut().unwrap().remove("timePlans");
+        value.as_object_mut().unwrap().remove("timeSessions");
         value["projects"][0]
             .as_object_mut()
             .unwrap()
@@ -1426,6 +1913,8 @@ mod tests {
         assert!(restored.actions[0].source_note_ids.is_empty());
         assert_eq!(restored.actions[0].core_rank, None);
         assert!(restored.workflows.is_empty());
+        assert!(restored.time_plans.is_empty());
+        assert!(restored.time_sessions.is_empty());
         assert_eq!(restored.projects[0].workflow_id, None);
         restored.validate().unwrap();
     }
