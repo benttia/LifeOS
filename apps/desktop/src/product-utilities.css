@@ -191,6 +191,30 @@
 .global-empty { min-height: 260px; }
 @media(max-width:1000px){.today-grid{grid-template-columns:1fr}.core-card{grid-row:auto}.global-goal-grid{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:680px){.today-header{align-items:flex-start;flex-direction:column}.today-date-stats{width:100%}.today-date-stats span{flex:1}.today-summary{grid-template-columns:repeat(2,1fr)}.global-goal-grid{grid-template-columns:1fr}.core-card article{grid-template-columns:28px minmax(0,1fr)}.core-card select{grid-column:2}.main-nav{grid-template-columns:repeat(3,1fr)}.main-nav button{justify-content:center;padding:9px 5px}.main-nav button span{display:none}.main-nav button strong{font-size:8px}}
+.workflow-workspace { max-width: 1220px; margin: 0 auto; }
+.workflow-layout { display: grid; grid-template-columns: 230px minmax(0,1fr); gap: 13px; }
+.workflow-list,.workflow-editor { border: 1px solid rgba(120,114,100,.1); border-radius: 16px; background: var(--paper); box-shadow: var(--shadow); }
+.workflow-list { display: grid; align-content: start; gap: 5px; min-height: 650px; padding: 17px 12px; }
+.workflow-list>.eyebrow { padding: 3px 7px 9px; }
+.workflow-list>button { display: grid; gap: 4px; padding: 12px; border: 0; border-radius: 10px; color: var(--ink); background: transparent; text-align: left; cursor: pointer; }
+.workflow-list>button.active { background: #e7ecdf; }
+.workflow-list strong { font-size: 9px; }.workflow-list small { color: var(--muted); font-size: 7px; }
+.workflow-editor { min-width: 0; padding: 20px; }
+.workflow-editor-head { display: flex; align-items: end; justify-content: space-between; gap: 18px; }
+.workflow-editor-head>div:first-child { display: grid; gap: 7px; flex: 1; }.workflow-editor-head>div:first-child span { color: var(--sage-dark); font-size: 8px; }.workflow-editor-head input { width: 100%; padding: 0 0 8px; border: 0; border-bottom: 1px solid var(--line); outline: 0; color: var(--ink); background: transparent; font: 500 22px Georgia,"Songti SC",serif; }
+.workflow-editor-head>div:last-child { display: flex; align-items: center; gap: 8px; }
+.workflow-stage-editor { display: grid; grid-template-columns: repeat(auto-fit,minmax(150px,1fr)); gap: 9px; margin: 19px 0; }
+.workflow-stage-editor article { padding: 13px; border-top: 4px solid #aaa; border-radius: 11px; background: #f3eee5; }.workflow-stage-editor article.tone-blue{border-color:#87a5b8}.workflow-stage-editor article.tone-peach{border-color:#d2a276}.workflow-stage-editor article.tone-sage{border-color:#7f9875}.workflow-stage-editor article.tone-rose{border-color:#b8838f}
+.workflow-stage-editor header { display: flex; justify-content: space-between; color: var(--muted); font-size: 7px; }.workflow-stage-editor header b { color: var(--ink); font: 500 15px Georgia,serif; }
+.workflow-stage-editor input,.workflow-stage-editor select { width: 100%; margin-top: 10px; padding: 8px; border: 1px solid var(--line); border-radius: 7px; color: var(--ink); background: #fffdf8; font-size: 8px; }
+.workflow-stage-editor footer { display: flex; gap: 4px; margin-top: 9px; }.workflow-stage-editor footer button { flex: 1; padding: 5px; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); background: #fffdf8; cursor: pointer; font-size: 7px; }
+.workflow-apply,.workflow-board { margin-top: 15px; padding: 16px; border: 1px solid var(--line); border-radius: 13px; background: #fffdf8; }
+.workflow-apply>header,.workflow-board>header { display: flex; align-items: center; justify-content: space-between; padding-bottom: 11px; border-bottom: 1px solid var(--line); }.workflow-apply h2,.workflow-board h2 { margin: 4px 0 0; font: 500 16px Georgia,"Songti SC",serif; }.workflow-apply>header>span { color: var(--muted); font-size: 8px; }
+.workflow-apply article { display: grid; grid-template-columns: minmax(0,1fr) 180px; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid #eee8dd; }.workflow-apply article>button { border: 0; color: var(--ink); background: transparent; text-align: left; cursor: pointer; }.workflow-apply article strong,.workflow-apply article small { display: block; }.workflow-apply article strong { font-size: 9px; }.workflow-apply article small { margin-top: 4px; color: var(--muted); font-size: 7px; }.workflow-apply select { padding: 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: #fffdf8; font-size: 8px; }
+.workflow-board>div { display: grid; grid-template-columns: repeat(auto-fit,minmax(150px,1fr)); gap: 8px; margin-top: 12px; overflow-x: auto; }.workflow-board>div>section { min-height: 150px; padding: 10px; border-top: 3px solid #aaa; border-radius: 9px; background: #f2ede4; }.workflow-board>div>section.tone-blue{border-color:#87a5b8}.workflow-board>div>section.tone-peach{border-color:#d2a276}.workflow-board>div>section.tone-sage{border-color:#7f9875}.workflow-board>div>section.tone-rose{border-color:#b8838f}.workflow-board section>header { display: flex; justify-content: space-between; padding-bottom: 8px; color: var(--muted); font-size: 8px; }.workflow-board section>button { display: grid; gap: 4px; width: 100%; margin-top: 6px; padding: 9px; border: 1px solid rgba(120,114,100,.1); border-radius: 8px; color: var(--ink); background: #fffdf8; text-align: left; cursor: pointer; }.workflow-board section>button strong { font-size: 8px; }.workflow-board section>button small { color: var(--muted); font-size: 7px; }
+.workflow-rule { margin: 13px 2px 0; color: var(--muted); font-size: 8px; line-height: 1.6; }
+@media(max-width:900px){.workflow-layout{grid-template-columns:1fr}.workflow-list{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));min-height:0}.workflow-list>.eyebrow{grid-column:1/-1}}
+@media(max-width:680px){.main-nav{grid-template-columns:repeat(2,1fr)}.workflow-editor-head{align-items:stretch;flex-direction:column}.workflow-editor-head>div:last-child{justify-content:flex-end}.workflow-apply article{grid-template-columns:1fr}.workflow-stage-editor{grid-template-columns:1fr}}
 
 .attachment-shelf {
   border-top: 1px solid var(--line);

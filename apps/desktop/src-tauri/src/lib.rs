@@ -31,6 +31,8 @@ pub fn run() {
             commands::restore_latest_backup,
             commands::create_project,
             commands::set_project_status,
+            commands::save_workflow,
+            commands::apply_workflow,
             commands::import_attachment,
             commands::reveal_attachment,
             commands::create_note,

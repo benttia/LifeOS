@@ -111,6 +111,17 @@ describe("browser development repository store contract", () => {
     expect(coreTwo.snapshot.actions.map((action) => action.coreRank)).toEqual([1, 2]);
   });
 
+  it("edits a workflow applies it to a project and protects referenced stages", async () => {
+    const repository = new BrowserDevelopmentRepository(new MemoryStorage(), new TestLockManager());
+    const initial = await repository.load();
+    const project = await repository.createProject(initial.token, "流程项目", "");
+    const created = await repository.saveWorkflow(project.token, null, "项目流程", [{ id: null, name: "准备", tone: "neutral" }, { id: null, name: "执行", tone: "sage" }]);
+    const workflow = created.snapshot.workflows[0];
+    const applied = await repository.applyWorkflow(created.token, project.snapshot.projects[0].id, workflow.id, workflow.stages[0].id);
+    expect(applied.snapshot.projects[0]).toMatchObject({ workflowId: workflow.id, currentStageId: workflow.stages[0].id });
+    await expect(repository.saveWorkflow(applied.token, workflow.id, workflow.name, [{ id: workflow.stages[1].id, name: "执行", tone: "sage" }])).rejects.toMatchObject({ code: "validation" });
+  });
+
   it("validates a candidate completely before writing it", async () => {
     const storage = new MemoryStorage();
     const repository = new BrowserDevelopmentRepository(storage, new TestLockManager());

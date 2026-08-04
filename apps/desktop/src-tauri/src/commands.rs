@@ -1,4 +1,5 @@
 use crate::{
+    domain::WorkflowStageDraft,
     domain::WorkspaceSnapshot,
     storage::{
         attachment::{attachment_path, PreparedAttachment},
@@ -447,6 +448,24 @@ pub struct SetProjectStatusInput {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SaveWorkflowInput {
+    expected_token: StoreToken,
+    workflow_id: Option<String>,
+    name: String,
+    stages: Vec<WorkflowStageDraft>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApplyWorkflowInput {
+    expected_token: StoreToken,
+    project_id: String,
+    workflow_id: Option<String>,
+    stage_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ImportAttachmentInput {
     expected_token: StoreToken,
     note_id: String,
@@ -750,6 +769,44 @@ pub fn set_project_status(
             DomainMutation::SetProjectStatus {
                 project_id: input.project_id,
                 status: input.status,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+pub fn save_workflow(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: SaveWorkflowInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::SaveWorkflow {
+                workflow_id: input.workflow_id,
+                name: input.name,
+                stages: input.stages,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+pub fn apply_workflow(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: ApplyWorkflowInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::ApplyWorkflow {
+                project_id: input.project_id,
+                workflow_id: input.workflow_id,
+                stage_id: input.stage_id,
             },
         )
     })

@@ -4,7 +4,7 @@
 //! confinement, the Markdown contract, migration planning, and verified writes.
 
 use crate::{
-    domain::{Action, Attachment, Goal, Note, Project, WorkspaceSnapshot},
+    domain::{Action, Attachment, Goal, Note, Project, Workflow, WorkspaceSnapshot},
     storage::transaction::{with_guard, VaultTransactionGuard},
 };
 use chrono::Utc;
@@ -500,6 +500,7 @@ pub fn rebuild_workspace(root: &VaultRoot) -> Result<WorkspaceSnapshot, String> 
         notes: Vec::new(),
         goals: Vec::new(),
         actions: Vec::new(),
+        workflows: workflow_vec_field(&workspace, "workflows")?,
         attachments: attachment_vec_field(&workspace, "attachments")?,
         created_at: string_field(&workspace, "created_at")?,
         updated_at: string_field(&workspace, "updated_at")?,
@@ -783,6 +784,8 @@ fn validate_candidate_snapshot(
             snapshot.id = string_field(pending, "lifeos_id")?;
             snapshot.name = string_field(pending, "name")?;
             snapshot.revision = u64_field(pending, "revision")?;
+            snapshot.workflows = workflow_vec_field(pending, "workflows")?;
+            snapshot.attachments = attachment_vec_field(pending, "attachments")?;
             snapshot.created_at = string_field(pending, "created_at")?;
             snapshot.updated_at = string_field(pending, "updated_at")?;
         }
@@ -941,6 +944,7 @@ fn planned_workspace(snapshot: &WorkspaceSnapshot) -> Result<PlannedFile, String
         ("lifeos_schema", yaml("lifeos.workspace/v1")?),
         ("lifeos_id", yaml(&snapshot.id)?),
         ("name", yaml(&snapshot.name)?),
+        ("workflows", yaml(&snapshot.workflows)?),
         ("attachments", yaml(&snapshot.attachments)?),
         ("revision", yaml(snapshot.revision)?),
         ("created_at", yaml(&snapshot.created_at)?),
@@ -967,6 +971,8 @@ fn planned_project(snapshot: &WorkspaceSnapshot, project: &Project) -> Result<Pl
         ("workspace_id", yaml(&snapshot.id)?),
         ("name", yaml(&project.name)?),
         ("status", yaml(&project.status)?),
+        ("workflow_id", yaml(&project.workflow_id)?),
+        ("current_stage_id", yaml(&project.current_stage_id)?),
         ("revision", yaml(snapshot.revision)?),
         ("created_at", yaml(&project.created_at)?),
         ("updated_at", yaml(&project.updated_at)?),
@@ -1116,6 +1122,8 @@ fn project_from_markdown(parsed: &ParsedMarkdown) -> Result<Project, String> {
         name: string_field(parsed, "name")?,
         description: parsed.body.clone(),
         status: string_field(parsed, "status")?,
+        workflow_id: optional_string_field(parsed, "workflow_id")?,
+        current_stage_id: optional_string_field(parsed, "current_stage_id")?,
         created_at: string_field(parsed, "created_at")?,
         updated_at: string_field(parsed, "updated_at")?,
     })
@@ -1173,6 +1181,14 @@ fn attachment_vec_field(parsed: &ParsedMarkdown, key: &str) -> Result<Vec<Attach
     match parsed.fields.get(key) {
         Some(value) => yaml_serde::from_value(value.clone())
             .map_err(|_| format!("YAML 字段 {key} 必须是附件列表")),
+        None => Ok(Vec::new()),
+    }
+}
+
+fn workflow_vec_field(parsed: &ParsedMarkdown, key: &str) -> Result<Vec<Workflow>, String> {
+    match parsed.fields.get(key) {
+        Some(value) => yaml_serde::from_value(value.clone())
+            .map_err(|_| format!("YAML 字段 {key} 必须是工作流列表")),
         None => Ok(Vec::new()),
     }
 }

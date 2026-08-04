@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { ActionStatus, GoalStatus, NoteKind, ProjectStatus, WorkspaceSnapshot } from "./types";
+import type { ActionStatus, GoalStatus, NoteKind, ProjectStatus, WorkflowStageDraft, WorkspaceSnapshot } from "./types";
 
 export type GoalDraft = { projectId: string; title: string; currentValue: number | null; targetValue: number | null; unit: string | null; deadline: string | null; sourceNoteIds: string[] };
 export type GoalUpdate = Omit<GoalDraft, "projectId"> & { goalId: string; status: GoalStatus };
@@ -24,6 +24,8 @@ export interface WorkspaceRepository {
   restoreLatestBackup(expectedToken?: StoreToken): Promise<WorkspaceResult>;
   createProject(expectedToken: StoreToken, name: string, description: string): Promise<WorkspaceResult>;
   setProjectStatus(expectedToken: StoreToken, projectId: string, status: ProjectStatus): Promise<WorkspaceResult>;
+  saveWorkflow(expectedToken: StoreToken, workflowId: string | null, name: string, stages: WorkflowStageDraft[]): Promise<WorkspaceResult>;
+  applyWorkflow(expectedToken: StoreToken, projectId: string, workflowId: string | null, stageId: string | null): Promise<WorkspaceResult>;
   importAttachment(expectedToken: StoreToken, noteId: string, sourcePath: string): Promise<WorkspaceResult>;
   revealAttachment(attachmentId: string): Promise<void>;
   createNote(expectedToken: StoreToken, input: { projectId: string; parentId: string | null; kind: NoteKind; title: string }): Promise<WorkspaceResult>;
@@ -40,6 +42,8 @@ class TauriWorkspaceRepository implements WorkspaceRepository {
   restoreLatestBackup = async (expectedToken?: StoreToken) => normalizeResult(await invoke<WorkspaceResult>("restore_latest_backup", { input: { expectedToken: expectedToken ?? null } }));
   createProject = async (expectedToken: StoreToken, name: string, description: string) => normalizeResult(await invoke<WorkspaceResult>("create_project", { input: { expectedToken, name, description } }));
   setProjectStatus = async (expectedToken: StoreToken, projectId: string, status: ProjectStatus) => normalizeResult(await invoke<WorkspaceResult>("set_project_status", { input: { expectedToken, projectId, status } }));
+  saveWorkflow = async (expectedToken: StoreToken, workflowId: string | null, name: string, stages: WorkflowStageDraft[]) => normalizeResult(await invoke<WorkspaceResult>("save_workflow", { input: { expectedToken, workflowId, name, stages } }));
+  applyWorkflow = async (expectedToken: StoreToken, projectId: string, workflowId: string | null, stageId: string | null) => normalizeResult(await invoke<WorkspaceResult>("apply_workflow", { input: { expectedToken, projectId, workflowId, stageId } }));
   importAttachment = async (expectedToken: StoreToken, noteId: string, sourcePath: string) => normalizeResult(await invoke<WorkspaceResult>("import_attachment", { input: { expectedToken, noteId, sourcePath } }));
   revealAttachment = async (attachmentId: string) => invoke<void>("reveal_attachment", { attachmentId });
   createNote = async (expectedToken: StoreToken, input: { projectId: string; parentId: string | null; kind: NoteKind; title: string }) => normalizeResult(await invoke<WorkspaceResult>("create_note", { input: { expectedToken, ...input } }));
@@ -56,7 +60,7 @@ const BACKUP_KEY = `${STORAGE_KEY}-backup`;
 const LOCK_KEY = `${STORAGE_KEY}-write`;
 const now = () => new Date().toISOString();
 const id = (prefix: string) => `${prefix}_${crypto.randomUUID().replaceAll("-", "")}`;
-const emptyWorkspace = (): WorkspaceSnapshot => ({ schemaVersion: 1, id: id("ws"), name: "我的 LifeOS", revision: 0, projects: [], notes: [], goals: [], actions: [], attachments: [], createdAt: now(), updatedAt: now() });
+const emptyWorkspace = (): WorkspaceSnapshot => ({ schemaVersion: 1, id: id("ws"), name: "我的 LifeOS", revision: 0, projects: [], notes: [], goals: [], actions: [], workflows: [], attachments: [], createdAt: now(), updatedAt: now() });
 
 /** Front-end development adapter only. Formal desktop runs always use Tauri. */
 export class BrowserDevelopmentRepository implements WorkspaceRepository {
@@ -157,8 +161,10 @@ export class BrowserDevelopmentRepository implements WorkspaceRepository {
     return this.locks.request(LOCK_KEY, operation);
   }
 
-  createProject(expectedToken: StoreToken, name: string, description: string) { return this.mutate(expectedToken, (ws) => { const stamp = now(); return { ...ws, projects: [...ws.projects, { id: id("prj"), workspaceId: ws.id, name: required(name, "项目名称"), description: description.trim(), status: "active", createdAt: stamp, updatedAt: stamp }] }; }); }
+  createProject(expectedToken: StoreToken, name: string, description: string) { return this.mutate(expectedToken, (ws) => { const stamp = now(); return { ...ws, projects: [...ws.projects, { id: id("prj"), workspaceId: ws.id, name: required(name, "项目名称"), description: description.trim(), status: "active", workflowId: null, currentStageId: null, createdAt: stamp, updatedAt: stamp }] }; }); }
   setProjectStatus(expectedToken: StoreToken, projectId: string, status: ProjectStatus) { return this.mutate(expectedToken, (ws) => { if (!ws.projects.some((item) => item.id === projectId)) throw browserError("validation", "项目不存在"); return { ...ws, projects: ws.projects.map((item) => item.id === projectId ? { ...item, status, updatedAt: now() } : item) }; }); }
+  saveWorkflow(expectedToken: StoreToken, workflowId: string | null, name: string, stages: WorkflowStageDraft[]) { return this.mutate(expectedToken, (ws) => { const cleanName = required(name, "工作流名称"); if (stages.length < 1 || stages.length > 12) throw browserError("validation", "工作流必须包含 1—12 个阶段"); const existing = workflowId ? ws.workflows.find((item) => item.id === workflowId) : null; if (workflowId && !existing) throw browserError("validation", "工作流不存在"); const names = new Set<string>(); const normalizedStages = stages.map((stage, sortOrder) => { const stageName = required(stage.name, "阶段名称"); if (names.has(stageName)) throw browserError("validation", "阶段名称不能重复"); names.add(stageName); if (!["neutral", "blue", "peach", "sage", "rose"].includes(stage.tone)) throw browserError("validation", "阶段颜色无效"); if (stage.id && !existing?.stages.some((item) => item.id === stage.id)) throw browserError("validation", "阶段 ID 不属于当前工作流"); return { id: stage.id ?? id("stage"), name: stageName, tone: stage.tone, sortOrder }; }); if (existing) { const remaining = new Set(normalizedStages.map((stage) => stage.id)); const project = ws.projects.find((item) => item.workflowId === existing.id && item.currentStageId && !remaining.has(item.currentStageId)); if (project) throw browserError("validation", `阶段仍被项目 ${project.name} 使用`); return { ...ws, workflows: ws.workflows.map((item) => item.id === existing.id ? { ...item, name: cleanName, stages: normalizedStages, updatedAt: now() } : item) }; } const stamp = now(); return { ...ws, workflows: [...ws.workflows, { id: id("wf"), name: cleanName, stages: normalizedStages, createdAt: stamp, updatedAt: stamp }] }; }); }
+  applyWorkflow(expectedToken: StoreToken, projectId: string, workflowId: string | null, stageId: string | null) { return this.mutate(expectedToken, (ws) => { const project = ws.projects.find((item) => item.id === projectId); if (!project) throw browserError("validation", "项目不存在"); if ((workflowId == null) !== (stageId == null)) throw browserError("validation", "工作流和阶段必须同时设置"); if (workflowId) { const workflow = ws.workflows.find((item) => item.id === workflowId); if (!workflow || !workflow.stages.some((stage) => stage.id === stageId)) throw browserError("validation", "阶段不属于所选工作流"); } return { ...ws, projects: ws.projects.map((item) => item.id === projectId ? { ...item, workflowId, currentStageId: stageId, updatedAt: now() } : item) }; }); }
   importAttachment(_expectedToken: StoreToken, _noteId: string, _sourcePath: string): Promise<WorkspaceResult> { return Promise.reject(browserError("unsupportedOperation", "附件导入仅在 LifeOS 桌面 App 中可用")); }
   revealAttachment(_attachmentId: string): Promise<void> { return Promise.reject(browserError("unsupportedOperation", "附件定位仅在 LifeOS 桌面 App 中可用")); }
   createNote(expectedToken: StoreToken, input: { projectId: string; parentId: string | null; kind: NoteKind; title: string }) { return this.mutate(expectedToken, (ws) => { const stamp = now(); if (!ws.projects.some((item) => item.id === input.projectId)) throw browserError("validation", "项目不存在"); if (input.parentId && !ws.notes.some((item) => item.id === input.parentId && item.projectId === input.projectId && item.kind === "folder")) throw browserError("validation", "父级必须是同一项目中的文件夹"); return { ...ws, notes: [...ws.notes, { id: id("note"), ...input, title: required(input.title, "笔记标题"), content: "", sortOrder: ws.notes.filter((item) => item.projectId === input.projectId && item.parentId === input.parentId).length, createdAt: stamp, updatedAt: stamp }] }; }); }
@@ -187,7 +193,7 @@ export interface BrowserLockManager {
 }
 
 function normalizeResult(result: WorkspaceResult): WorkspaceResult { return { ...result, snapshot: normalize(result.snapshot), notices: result.notices ?? [] }; }
-function normalize(snapshot: WorkspaceSnapshot): WorkspaceSnapshot { return { ...snapshot, goals: snapshot.goals.map((goal) => ({ ...goal, sourceNoteIds: goal.sourceNoteIds ?? [] })), actions: snapshot.actions.map((action) => ({ ...action, coreRank: action.coreRank ?? null, sourceNoteIds: action.sourceNoteIds ?? [] })), attachments: snapshot.attachments ?? [] }; }
+function normalize(snapshot: WorkspaceSnapshot): WorkspaceSnapshot { return { ...snapshot, projects: snapshot.projects.map((project) => ({ ...project, workflowId: project.workflowId ?? null, currentStageId: project.currentStageId ?? null })), goals: snapshot.goals.map((goal) => ({ ...goal, sourceNoteIds: goal.sourceNoteIds ?? [] })), actions: snapshot.actions.map((action) => ({ ...action, coreRank: action.coreRank ?? null, sourceNoteIds: action.sourceNoteIds ?? [] })), workflows: snapshot.workflows ?? [], attachments: snapshot.attachments ?? [] }; }
 export function parseValidatedSnapshot(raw: string): WorkspaceSnapshot {
   const parsed = JSON.parse(raw) as WorkspaceSnapshot;
   const snapshot = normalize(parsed);
@@ -201,14 +207,16 @@ function validateSnapshot(snapshot: WorkspaceSnapshot) {
   if (snapshot.schemaVersion !== 1) throw new Error("工作区版本无效");
   if (!Number.isSafeInteger(snapshot.revision) || snapshot.revision < 0) throw new Error("工作区 revision 无效");
   requireTimestamp(snapshot.createdAt, "工作区创建时间"); requireTimestamp(snapshot.updatedAt, "工作区更新时间");
-  if (!Array.isArray(snapshot.projects) || !Array.isArray(snapshot.notes) || !Array.isArray(snapshot.goals) || !Array.isArray(snapshot.actions) || !Array.isArray(snapshot.attachments)) throw new Error("工作区集合结构无效");
+  if (!Array.isArray(snapshot.projects) || !Array.isArray(snapshot.notes) || !Array.isArray(snapshot.goals) || !Array.isArray(snapshot.actions) || !Array.isArray(snapshot.workflows) || !Array.isArray(snapshot.attachments)) throw new Error("工作区集合结构无效");
 
   const ids = new Set<string>(); requireUniqueId(snapshot.id, ids);
+  const workflows = new Map(snapshot.workflows.map((workflow) => { requireUniqueId(workflow.id, ids); requireString(workflow.name, "工作流名称"); if (!Array.isArray(workflow.stages) || workflow.stages.length < 1 || workflow.stages.length > 12) throw new Error("工作流阶段数量无效"); const names = new Set<string>(); workflow.stages.forEach((stage, index) => { requireUniqueId(stage.id, ids); requireString(stage.name, "阶段名称"); if (names.has(stage.name)) throw new Error("阶段名称重复"); names.add(stage.name); requireEnum(stage.tone, ["neutral", "blue", "peach", "sage", "rose"], "阶段颜色"); if (stage.sortOrder !== index) throw new Error("阶段排序无效"); }); requireTimestamp(workflow.createdAt, "工作流创建时间"); requireTimestamp(workflow.updatedAt, "工作流更新时间"); return [workflow.id, workflow] as const; }));
   const projects = new Map(snapshot.projects.map((project) => {
     requireUniqueId(project.id, ids); requireString(project.name, "项目名称"); requireString(project.description, "项目说明", true);
     if (project.workspaceId !== snapshot.id) throw new Error("项目不属于当前工作区");
     requireEnum(project.status, ["active", "paused", "completed", "archived"], "项目状态");
     requireTimestamp(project.createdAt, "项目创建时间"); requireTimestamp(project.updatedAt, "项目更新时间");
+    if ((project.workflowId == null) !== (project.currentStageId == null)) throw new Error("项目工作流引用不完整"); if (project.workflowId) { const workflow = workflows.get(project.workflowId); if (!workflow || !workflow.stages.some((stage) => stage.id === project.currentStageId)) throw new Error("项目阶段不属于工作流"); }
     return [project.id, project] as const;
   }));
   const notes = new Map(snapshot.notes.map((note) => {

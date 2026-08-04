@@ -157,6 +157,20 @@ pub(crate) fn apply_domain_mutation(
         DomainMutation::SetProjectStatus { project_id, status } => {
             workspace.set_project_status(&project_id, status)?;
         }
+        DomainMutation::SaveWorkflow {
+            workflow_id,
+            name,
+            stages,
+        } => {
+            workspace.save_workflow(workflow_id, name, stages)?;
+        }
+        DomainMutation::ApplyWorkflow {
+            project_id,
+            workflow_id,
+            stage_id,
+        } => {
+            workspace.apply_workflow(&project_id, workflow_id, stage_id)?;
+        }
         DomainMutation::AddAttachment {
             id,
             project_id,

@@ -251,6 +251,7 @@ fn fill_new_fields(
     match entity {
         ManagedEntity::Workspace(item) => {
             put(fields, "name", &item.name)?;
+            put(fields, "workflows", &item.workflows)?;
             put(fields, "attachments", &item.attachments)?;
             put(fields, "created_at", &item.created_at)?;
             put(fields, "updated_at", &item.updated_at)?;
@@ -260,6 +261,8 @@ fn fill_new_fields(
             put(fields, "workspace_id", &item.workspace_id)?;
             put(fields, "name", &item.name)?;
             put(fields, "status", &item.status)?;
+            put(fields, "workflow_id", &item.workflow_id)?;
+            put(fields, "current_stage_id", &item.current_stage_id)?;
             put(fields, "created_at", &item.created_at)?;
             put(fields, "updated_at", &item.updated_at)?;
             Ok(item.description.clone())
@@ -319,6 +322,7 @@ fn fill_patch_fields(
     match entity {
         ManagedEntity::Workspace(item) => {
             put(fields, "name", &item.name)?;
+            put(fields, "workflows", &item.workflows)?;
             put(fields, "attachments", &item.attachments)?;
             put(fields, "updated_at", &item.updated_at)?;
             Ok(original_body.into())
@@ -326,6 +330,8 @@ fn fill_patch_fields(
         ManagedEntity::Project(item) => {
             put(fields, "name", &item.name)?;
             put(fields, "status", &item.status)?;
+            put(fields, "workflow_id", &item.workflow_id)?;
+            put(fields, "current_stage_id", &item.current_stage_id)?;
             put(fields, "updated_at", &item.updated_at)?;
             Ok(item.description.clone())
         }
@@ -476,6 +482,8 @@ mod tests {
             name: "项目".into(),
             description: "项目说明".into(),
             status: "active".into(),
+            workflow_id: None,
+            current_stage_id: None,
             created_at: STAMP.into(),
             updated_at: STAMP.into(),
         }
@@ -539,6 +547,7 @@ mod tests {
             notes: vec![note()],
             goals: vec![goal()],
             actions: vec![action()],
+            workflows: vec![],
             attachments: vec![],
             created_at: STAMP.into(),
             updated_at: STAMP.into(),

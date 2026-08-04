@@ -733,7 +733,7 @@ mod tests {
     }
 
     #[test]
-    fn nine_mutations_each_change_workspace_and_one_entity_and_restart_consistently() {
+    fn business_mutations_change_expected_documents_and_restart_consistently() {
         let fixture = fixture(true);
         let mut loaded = fixture.store.load().unwrap();
         loaded = mutate_and_assert_two(
@@ -742,6 +742,38 @@ mod tests {
             DomainMutation::CreateProject {
                 name: "新增项目".into(),
                 description: String::new(),
+            },
+        );
+        loaded = fixture
+            .store
+            .mutate(
+                loaded.token,
+                DomainMutation::SaveWorkflow {
+                    workflow_id: None,
+                    name: "项目流程".into(),
+                    stages: vec![
+                        crate::domain::WorkflowStageDraft {
+                            id: None,
+                            name: "准备".into(),
+                            tone: "neutral".into(),
+                        },
+                        crate::domain::WorkflowStageDraft {
+                            id: None,
+                            name: "执行".into(),
+                            tone: "sage".into(),
+                        },
+                    ],
+                },
+            )
+            .unwrap();
+        let workflow = loaded.snapshot.workflows[0].clone();
+        loaded = mutate_and_assert_two(
+            &fixture.store,
+            loaded.token,
+            DomainMutation::ApplyWorkflow {
+                project_id: fixture.project_id.clone(),
+                workflow_id: Some(workflow.id),
+                stage_id: Some(workflow.stages[0].id.clone()),
             },
         );
         let created_project = loaded

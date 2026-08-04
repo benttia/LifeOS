@@ -13,8 +13,8 @@ function fixture(): WorkspaceSnapshot {
     createdAt: stamp,
     updatedAt: stamp,
     projects: [
-      { id: "prj_active", workspaceId: "ws_search", name: "写作项目", description: "内容创作", status: "active", createdAt: stamp, updatedAt: stamp },
-      { id: "prj_archived", workspaceId: "ws_search", name: "旧项目", description: "归档内容", status: "archived", createdAt: stamp, updatedAt: stamp },
+      { id: "prj_active", workspaceId: "ws_search", name: "写作项目", description: "内容创作", status: "active", workflowId: null, currentStageId: null, createdAt: stamp, updatedAt: stamp },
+      { id: "prj_archived", workspaceId: "ws_search", name: "旧项目", description: "归档内容", status: "archived", workflowId: null, currentStageId: null, createdAt: stamp, updatedAt: stamp },
     ],
     notes: [
       { id: "note_active", projectId: "prj_active", parentId: null, kind: "document", title: "研究笔记", content: "这里记录用户访谈结论", sortOrder: 0, createdAt: stamp, updatedAt: stamp },
@@ -22,6 +22,7 @@ function fixture(): WorkspaceSnapshot {
     ],
     goals: [{ id: "goal_active", projectId: "prj_active", title: "完成三篇", type: "numeric", status: "active", currentValue: 1, targetValue: 3, unit: "篇", deadline: null, sourceNoteIds: [], createdAt: stamp, updatedAt: stamp }],
     actions: [{ id: "act_active", projectId: "prj_active", goalId: "goal_active", title: "整理访谈", status: "planned", priority: "normal", plannedDate: null, coreRank: null, completedAt: null, sourceNoteIds: [], createdAt: stamp, updatedAt: stamp }],
+    workflows: [],
     attachments: [],
   };
 }

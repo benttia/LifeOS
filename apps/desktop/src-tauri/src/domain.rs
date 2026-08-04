@@ -16,6 +16,8 @@ pub struct WorkspaceSnapshot {
     pub goals: Vec<Goal>,
     pub actions: Vec<Action>,
     #[serde(default)]
+    pub workflows: Vec<Workflow>,
+    #[serde(default)]
     pub attachments: Vec<Attachment>,
     pub created_at: String,
     pub updated_at: String,
@@ -29,8 +31,39 @@ pub struct Project {
     pub name: String,
     pub description: String,
     pub status: String,
+    #[serde(default)]
+    pub workflow_id: Option<String>,
+    #[serde(default)]
+    pub current_stage_id: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Workflow {
+    pub id: String,
+    pub name: String,
+    pub stages: Vec<WorkflowStage>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowStage {
+    pub id: String,
+    pub name: String,
+    pub tone: String,
+    pub sort_order: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowStageDraft {
+    pub id: Option<String>,
+    pub name: String,
+    pub tone: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -110,6 +143,7 @@ impl Default for WorkspaceSnapshot {
             notes: vec![],
             goals: vec![],
             actions: vec![],
+            workflows: vec![],
             attachments: vec![],
             created_at: stamp.clone(),
             updated_at: stamp,
@@ -140,6 +174,12 @@ impl WorkspaceSnapshot {
         for action in &self.actions {
             register_id(&mut ids, &action.id, "行动")?;
         }
+        for workflow in &self.workflows {
+            register_id(&mut ids, &workflow.id, "工作流")?;
+            for stage in &workflow.stages {
+                register_id(&mut ids, &stage.id, "工作流阶段")?;
+            }
+        }
         for attachment in &self.attachments {
             register_id(&mut ids, &attachment.id, "附件")?;
         }
@@ -149,6 +189,34 @@ impl WorkspaceSnapshot {
             .iter()
             .map(|project| (project.id.as_str(), project))
             .collect();
+        let workflows: HashMap<&str, &Workflow> = self
+            .workflows
+            .iter()
+            .map(|workflow| (workflow.id.as_str(), workflow))
+            .collect();
+        for workflow in &self.workflows {
+            required(workflow.name.clone(), "工作流名称", 80)?;
+            if workflow.stages.is_empty() || workflow.stages.len() > 12 {
+                return Err(format!("工作流 {} 必须包含 1—12 个阶段", workflow.id));
+            }
+            validate_timestamp(&workflow.created_at, "工作流创建时间")?;
+            validate_timestamp(&workflow.updated_at, "工作流更新时间")?;
+            let mut names = HashSet::new();
+            for (index, stage) in workflow.stages.iter().enumerate() {
+                required(stage.name.clone(), "阶段名称", 40)?;
+                require_enum(
+                    &stage.tone,
+                    &["neutral", "blue", "peach", "sage", "rose"],
+                    "阶段颜色",
+                )?;
+                if stage.sort_order != index {
+                    return Err(format!("工作流 {} 的阶段排序不连续", workflow.id));
+                }
+                if !names.insert(stage.name.trim()) {
+                    return Err(format!("工作流 {} 的阶段名称重复", workflow.id));
+                }
+            }
+        }
         for project in &self.projects {
             if project.workspace_id != self.id {
                 return Err(format!("项目 {} 不属于当前工作区", project.id));
@@ -160,6 +228,23 @@ impl WorkspaceSnapshot {
             )?;
             validate_timestamp(&project.created_at, "项目创建时间")?;
             validate_timestamp(&project.updated_at, "项目更新时间")?;
+            match (&project.workflow_id, &project.current_stage_id) {
+                (None, None) => {}
+                (Some(workflow_id), Some(stage_id)) => {
+                    let workflow = workflows
+                        .get(workflow_id.as_str())
+                        .ok_or_else(|| format!("项目 {} 引用了不存在的工作流", project.id))?;
+                    if !workflow.stages.iter().any(|stage| &stage.id == stage_id) {
+                        return Err(format!("项目 {} 的当前阶段不属于所选工作流", project.id));
+                    }
+                }
+                _ => {
+                    return Err(format!(
+                        "项目 {} 的工作流与当前阶段必须同时设置",
+                        project.id
+                    ))
+                }
+            }
         }
 
         let notes: HashMap<&str, &Note> = self
@@ -343,6 +428,8 @@ impl WorkspaceSnapshot {
             name,
             description: description.trim().into(),
             status: "active".into(),
+            workflow_id: None,
+            current_stage_id: None,
             created_at: stamp.clone(),
             updated_at: stamp,
         });
@@ -361,6 +448,132 @@ impl WorkspaceSnapshot {
             .find(|project| project.id == project_id)
             .ok_or("项目不存在")?;
         project.status = status;
+        project.updated_at = now();
+        Ok(())
+    }
+
+    pub fn save_workflow(
+        &mut self,
+        workflow_id: Option<String>,
+        name: String,
+        drafts: Vec<WorkflowStageDraft>,
+    ) -> Result<String, String> {
+        let name = required(name, "工作流名称", 80)?;
+        if drafts.is_empty() || drafts.len() > 12 {
+            return Err("工作流必须包含 1—12 个阶段".into());
+        }
+        let existing = workflow_id
+            .as_deref()
+            .map(|id| {
+                self.workflows
+                    .iter()
+                    .find(|item| item.id == id)
+                    .ok_or("工作流不存在")
+            })
+            .transpose()?
+            .cloned();
+        let mut names = HashSet::new();
+        let mut stage_ids = HashSet::new();
+        let stages = drafts
+            .into_iter()
+            .enumerate()
+            .map(|(index, draft)| {
+                let stage_name = required(draft.name, "阶段名称", 40)?;
+                if !names.insert(stage_name.clone()) {
+                    return Err("同一工作流的阶段名称不能重复".into());
+                }
+                require_enum(
+                    &draft.tone,
+                    &["neutral", "blue", "peach", "sage", "rose"],
+                    "阶段颜色",
+                )?;
+                let id = match draft.id {
+                    Some(id) => {
+                        if existing.as_ref().is_none_or(|workflow| {
+                            !workflow.stages.iter().any(|stage| stage.id == id)
+                        }) {
+                            return Err("阶段 ID 不属于当前工作流".into());
+                        }
+                        id
+                    }
+                    None => new_id("stage"),
+                };
+                if !stage_ids.insert(id.clone()) {
+                    return Err("阶段 ID 不能重复".into());
+                }
+                Ok(WorkflowStage {
+                    id,
+                    name: stage_name,
+                    tone: draft.tone,
+                    sort_order: index,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        if let Some(existing) = existing {
+            let remaining: HashSet<&str> = stages.iter().map(|stage| stage.id.as_str()).collect();
+            if let Some(project) = self.projects.iter().find(|project| {
+                project.workflow_id.as_deref() == Some(existing.id.as_str())
+                    && project
+                        .current_stage_id
+                        .as_deref()
+                        .is_some_and(|stage| !remaining.contains(stage))
+            }) {
+                return Err(format!(
+                    "阶段仍被项目 {} 使用，请先调整项目阶段",
+                    project.name
+                ));
+            }
+            let id = existing.id.clone();
+            let workflow = self
+                .workflows
+                .iter_mut()
+                .find(|item| item.id == id)
+                .ok_or("工作流不存在")?;
+            workflow.name = name;
+            workflow.stages = stages;
+            workflow.updated_at = now();
+            Ok(id)
+        } else {
+            let stamp = now();
+            let id = new_id("wf");
+            self.workflows.push(Workflow {
+                id: id.clone(),
+                name,
+                stages,
+                created_at: stamp.clone(),
+                updated_at: stamp,
+            });
+            Ok(id)
+        }
+    }
+
+    pub fn apply_workflow(
+        &mut self,
+        project_id: &str,
+        workflow_id: Option<String>,
+        stage_id: Option<String>,
+    ) -> Result<(), String> {
+        match (&workflow_id, &stage_id) {
+            (None, None) => {}
+            (Some(workflow_id), Some(stage_id)) => {
+                let workflow = self
+                    .workflows
+                    .iter()
+                    .find(|item| &item.id == workflow_id)
+                    .ok_or("工作流不存在")?;
+                if !workflow.stages.iter().any(|stage| &stage.id == stage_id) {
+                    return Err("阶段不属于所选工作流".into());
+                }
+            }
+            _ => return Err("应用工作流时必须同时指定流程和阶段".into()),
+        }
+        let project = self
+            .projects
+            .iter_mut()
+            .find(|item| item.id == project_id)
+            .ok_or("项目不存在")?;
+        project.workflow_id = workflow_id;
+        project.current_stage_id = stage_id;
         project.updated_at = now();
         Ok(())
     }
@@ -1110,6 +1323,65 @@ mod tests {
     }
 
     #[test]
+    fn editable_workflow_applies_to_project_and_protects_referenced_stages() {
+        let mut ws = WorkspaceSnapshot::default();
+        let project = ws.create_project("工作流项目".into(), "".into()).unwrap();
+        let workflow = ws
+            .save_workflow(
+                None,
+                "内容流程".into(),
+                vec![
+                    WorkflowStageDraft {
+                        id: None,
+                        name: "准备".into(),
+                        tone: "neutral".into(),
+                    },
+                    WorkflowStageDraft {
+                        id: None,
+                        name: "执行".into(),
+                        tone: "sage".into(),
+                    },
+                ],
+            )
+            .unwrap();
+        let first = ws.workflows[0].stages[0].id.clone();
+        let second = ws.workflows[0].stages[1].id.clone();
+        ws.apply_workflow(&project, Some(workflow.clone()), Some(first.clone()))
+            .unwrap();
+        assert_eq!(
+            ws.projects[0].current_stage_id.as_deref(),
+            Some(first.as_str())
+        );
+        assert!(ws
+            .save_workflow(
+                Some(workflow.clone()),
+                "内容流程".into(),
+                vec![WorkflowStageDraft {
+                    id: Some(second.clone()),
+                    name: "执行".into(),
+                    tone: "sage".into()
+                }]
+            )
+            .unwrap_err()
+            .contains("先调整项目阶段"));
+        ws.apply_workflow(&project, Some(workflow.clone()), Some(second.clone()))
+            .unwrap();
+        ws.save_workflow(
+            Some(workflow),
+            "内容生产".into(),
+            vec![WorkflowStageDraft {
+                id: Some(second),
+                name: "执行中".into(),
+                tone: "blue".into(),
+            }],
+        )
+        .unwrap();
+        assert_eq!(ws.workflows[0].name, "内容生产");
+        assert_eq!(ws.workflows[0].stages[0].sort_order, 0);
+        ws.validate().unwrap();
+    }
+
+    #[test]
     fn legacy_schema_v1_defaults_missing_source_note_ids() {
         let mut ws = WorkspaceSnapshot::default();
         let project = ws.create_project("兼容性".into(), "".into()).unwrap();
@@ -1139,11 +1411,22 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("coreRank");
+        value.as_object_mut().unwrap().remove("workflows");
+        value["projects"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("workflowId");
+        value["projects"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("currentStageId");
 
         let restored: WorkspaceSnapshot = serde_json::from_value(value).unwrap();
         assert!(restored.goals[0].source_note_ids.is_empty());
         assert!(restored.actions[0].source_note_ids.is_empty());
         assert_eq!(restored.actions[0].core_rank, None);
+        assert!(restored.workflows.is_empty());
+        assert_eq!(restored.projects[0].workflow_id, None);
         restored.validate().unwrap();
     }
 }

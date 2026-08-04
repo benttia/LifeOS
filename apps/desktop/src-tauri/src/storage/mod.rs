@@ -7,7 +7,7 @@ pub mod router;
 pub mod transaction;
 pub mod vault_store;
 
-use crate::domain::WorkspaceSnapshot;
+use crate::domain::{WorkflowStageDraft, WorkspaceSnapshot};
 use connection::{ConnectionSnapshot, StorageConnection};
 use serde::{Deserialize, Serialize};
 use std::{error::Error, fmt};
@@ -21,6 +21,16 @@ pub enum DomainMutation {
     SetProjectStatus {
         project_id: String,
         status: String,
+    },
+    SaveWorkflow {
+        workflow_id: Option<String>,
+        name: String,
+        stages: Vec<WorkflowStageDraft>,
+    },
+    ApplyWorkflow {
+        project_id: String,
+        workflow_id: Option<String>,
+        stage_id: Option<String>,
     },
     AddAttachment {
         id: String,
