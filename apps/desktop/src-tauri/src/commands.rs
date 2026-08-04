@@ -718,6 +718,22 @@ pub struct SetHabitPausedInput {
     paused: bool,
     date: String,
 }
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveJournalEntryInput {
+    expected_token: StoreToken,
+    date: String,
+    mood: Option<u8>,
+    energy: Option<u8>,
+    answers: Vec<String>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetJournalStatusInput {
+    expected_token: StoreToken,
+    date: String,
+    status: String,
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1579,6 +1595,44 @@ pub fn set_habit_paused(
                 habit_id: input.habit_id,
                 paused: input.paused,
                 date: input.date,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+pub fn save_journal_entry(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: SaveJournalEntryInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::SaveJournalEntry {
+                date: input.date,
+                mood: input.mood,
+                energy: input.energy,
+                answers: input.answers,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+pub fn set_journal_status(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: SetJournalStatusInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::SetJournalStatus {
+                date: input.date,
+                status: input.status,
             },
         )
     })

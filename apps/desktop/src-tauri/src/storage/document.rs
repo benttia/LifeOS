@@ -1,5 +1,5 @@
 use crate::{
-    domain::{Action, Goal, Note, Project, WorkspaceSnapshot},
+    domain::{Action, Goal, JournalEntry, Note, Project, WorkspaceSnapshot},
     vault::{decode_markdown, encode_markdown, FileBaseline},
 };
 use serde::Serialize;
@@ -14,6 +14,7 @@ pub enum ManagedSchema {
     Note,
     Goal,
     Action,
+    Journal,
 }
 
 impl ManagedSchema {
@@ -24,6 +25,7 @@ impl ManagedSchema {
             Self::Note => "lifeos.note/v1",
             Self::Goal => "lifeos.goal/v1",
             Self::Action => "lifeos.action/v1",
+            Self::Journal => "lifeos.journal/v1",
         }
     }
 
@@ -34,6 +36,7 @@ impl ManagedSchema {
             "lifeos.note/v1" => Ok(Self::Note),
             "lifeos.goal/v1" => Ok(Self::Goal),
             "lifeos.action/v1" => Ok(Self::Action),
+            "lifeos.journal/v1" => Ok(Self::Journal),
             _ => Err(format!("未知 LifeOS schema：{value}")),
         }
     }
@@ -55,6 +58,10 @@ pub enum ManagedEntity<'a> {
         workspace_id: &'a str,
         action: &'a Action,
     },
+    Journal {
+        workspace_id: &'a str,
+        entry: &'a JournalEntry,
+    },
 }
 
 impl ManagedEntity<'_> {
@@ -65,6 +72,7 @@ impl ManagedEntity<'_> {
             Self::Note { .. } => ManagedSchema::Note,
             Self::Goal { .. } => ManagedSchema::Goal,
             Self::Action { .. } => ManagedSchema::Action,
+            Self::Journal { .. } => ManagedSchema::Journal,
         }
     }
 
@@ -75,6 +83,7 @@ impl ManagedEntity<'_> {
             Self::Note { note, .. } => &note.id,
             Self::Goal { goal, .. } => &goal.id,
             Self::Action { action, .. } => &action.id,
+            Self::Journal { entry, .. } => &entry.id,
         }
     }
 }
@@ -229,6 +238,23 @@ fn require_entity_in_snapshot(
                 }
             }
         }
+        ManagedEntity::Journal {
+            workspace_id,
+            entry,
+        } => {
+            if workspace_id != snapshot.id {
+                false
+            } else {
+                match snapshot
+                    .journal_entries
+                    .iter()
+                    .find(|candidate| candidate.id == entry.id)
+                {
+                    Some(candidate) => json_equal(candidate, entry)?,
+                    None => false,
+                }
+            }
+        }
     };
     if matches {
         Ok(())
@@ -320,6 +346,21 @@ fn fill_new_fields(
             put(fields, "updated_at", &action.updated_at)?;
             Ok(String::new())
         }
+        ManagedEntity::Journal {
+            workspace_id,
+            entry,
+        } => {
+            put(fields, "workspace_id", workspace_id)?;
+            put(fields, "title", format!("{} 日记", entry.date))?;
+            put(fields, "date", &entry.date)?;
+            put(fields, "mood", entry.mood)?;
+            put(fields, "energy", entry.energy)?;
+            put(fields, "prompt_version", &entry.prompt_version)?;
+            put(fields, "status", &entry.status)?;
+            put(fields, "created_at", &entry.created_at)?;
+            put(fields, "updated_at", &entry.updated_at)?;
+            Ok(journal_body(&entry.answers))
+        }
     }
 }
 
@@ -381,6 +422,14 @@ fn fill_patch_fields(
             put(fields, "updated_at", &action.updated_at)?;
             Ok(original_body.into())
         }
+        ManagedEntity::Journal { entry, .. } => {
+            put(fields, "title", format!("{} 日记", entry.date))?;
+            put(fields, "mood", entry.mood)?;
+            put(fields, "energy", entry.energy)?;
+            put(fields, "status", &entry.status)?;
+            put(fields, "updated_at", &entry.updated_at)?;
+            Ok(journal_body(&entry.answers))
+        }
     }
 }
 
@@ -410,6 +459,14 @@ fn assert_relation_identity(
             ("project_id", yaml(&action.project_id)?),
             ("goal_id", yaml(&action.goal_id)?),
         ],
+        ManagedEntity::Journal {
+            workspace_id,
+            entry,
+        } => vec![
+            ("workspace_id", yaml(workspace_id)?),
+            ("date", yaml(&entry.date)?),
+            ("prompt_version", yaml(&entry.prompt_version)?),
+        ],
     };
     for (key, value) in expected {
         if fields.get(key) != Some(&value) {
@@ -417,6 +474,25 @@ fn assert_relation_identity(
         }
     }
     Ok(())
+}
+
+const JOURNAL_PROMPTS: [&str; 7] = [
+    "今天发生了什么？",
+    "今天的情绪、能量和身体感受如何？",
+    "今天最值得肯定的一件事是什么？",
+    "什么事情让我卡住或被触发？我真正需要的是什么？",
+    "今天有什么反思、收获，或者想分享的观点？",
+    "明天最重要的调整是什么？",
+    "自由书写。",
+];
+
+fn journal_body(answers: &[String]) -> String {
+    JOURNAL_PROMPTS
+        .iter()
+        .zip(answers)
+        .map(|(prompt, answer)| format!("## {prompt}\n\n{answer}"))
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 fn put<T: Serialize>(
@@ -575,6 +651,7 @@ mod tests {
             habits: vec![],
             habit_logs: vec![],
             habit_pauses: vec![],
+            journal_entries: vec![],
             attachments: vec![],
             created_at: STAMP.into(),
             updated_at: STAMP.into(),

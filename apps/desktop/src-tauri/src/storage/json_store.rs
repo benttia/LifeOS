@@ -430,6 +430,17 @@ pub(crate) fn apply_domain_mutation(
             paused,
             date,
         } => workspace.set_habit_paused(&habit_id, paused, date)?,
+        DomainMutation::SaveJournalEntry {
+            date,
+            mood,
+            energy,
+            answers,
+        } => {
+            workspace.save_journal_entry(date, mood, energy, answers)?;
+        }
+        DomainMutation::SetJournalStatus { date, status } => {
+            workspace.set_journal_status(&date, status)?;
+        }
     }
     Ok(())
 }

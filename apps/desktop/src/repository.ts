@@ -57,6 +57,8 @@ export interface WorkspaceRepository {
   recordHabitLog(expectedToken: StoreToken, input: { habitId: string; date: string; status: "completed" | "missed"; note: string | null }): Promise<WorkspaceResult>;
   clearHabitLog(expectedToken: StoreToken, habitId: string, date: string): Promise<WorkspaceResult>;
   setHabitPaused(expectedToken: StoreToken, habitId: string, paused: boolean, date: string): Promise<WorkspaceResult>;
+  saveJournalEntry(expectedToken: StoreToken, input: { date: string; mood: number | null; energy: number | null; answers: string[] }): Promise<WorkspaceResult>;
+  setJournalStatus(expectedToken: StoreToken, date: string, status: "draft" | "completed"): Promise<WorkspaceResult>;
 }
 
 class TauriWorkspaceRepository implements WorkspaceRepository {
@@ -92,6 +94,8 @@ class TauriWorkspaceRepository implements WorkspaceRepository {
   recordHabitLog = async (expectedToken: StoreToken, input: { habitId: string; date: string; status: "completed" | "missed"; note: string | null }) => normalizeResult(await invoke<WorkspaceResult>("record_habit_log", { input: { expectedToken, ...input } }));
   clearHabitLog = async (expectedToken: StoreToken, habitId: string, date: string) => normalizeResult(await invoke<WorkspaceResult>("clear_habit_log", { input: { expectedToken, habitId, date } }));
   setHabitPaused = async (expectedToken: StoreToken, habitId: string, paused: boolean, date: string) => normalizeResult(await invoke<WorkspaceResult>("set_habit_paused", { input: { expectedToken, habitId, paused, date } }));
+  saveJournalEntry = async (expectedToken: StoreToken, input: { date: string; mood: number | null; energy: number | null; answers: string[] }) => normalizeResult(await invoke<WorkspaceResult>("save_journal_entry", { input: { expectedToken, ...input } }));
+  setJournalStatus = async (expectedToken: StoreToken, date: string, status: "draft" | "completed") => normalizeResult(await invoke<WorkspaceResult>("set_journal_status", { input: { expectedToken, date, status } }));
 }
 
 const STORAGE_KEY = "lifeos-formal-workspace-v1";
@@ -99,7 +103,7 @@ const BACKUP_KEY = `${STORAGE_KEY}-backup`;
 const LOCK_KEY = `${STORAGE_KEY}-write`;
 const now = () => new Date().toISOString();
 const id = (prefix: string) => `${prefix}_${crypto.randomUUID().replaceAll("-", "")}`;
-const emptyWorkspace = (): WorkspaceSnapshot => addHabitDefaults(addFinanceDefaults({ schemaVersion: 1, id: id("ws"), name: "我的 LifeOS", revision: 0, projects: [], notes: [], goals: [], actions: [], workflows: [], timePlans: [], timeSessions: [], financeAccounts: [], financeCategories: [], projectBudgets: [], financeTransactions: [], habits: [], habitLogs: [], habitPauses: [], attachments: [], createdAt: now(), updatedAt: now() }));
+const emptyWorkspace = (): WorkspaceSnapshot => addHabitDefaults(addFinanceDefaults({ schemaVersion: 1, id: id("ws"), name: "我的 LifeOS", revision: 0, projects: [], notes: [], goals: [], actions: [], workflows: [], timePlans: [], timeSessions: [], financeAccounts: [], financeCategories: [], projectBudgets: [], financeTransactions: [], habits: [], habitLogs: [], habitPauses: [], journalEntries: [], attachments: [], createdAt: now(), updatedAt: now() }));
 
 /** Front-end development adapter only. Formal desktop runs always use Tauri. */
 export class BrowserDevelopmentRepository implements WorkspaceRepository {
@@ -251,6 +255,10 @@ export class BrowserDevelopmentRepository implements WorkspaceRepository {
     if (paused) { if (open) throw browserError("validation", "习惯已经处于暂停状态"); return { ...ws, habitPauses: [...ws.habitPauses, { id: id("habitpause"), habitId, startDate: date, endDate: null, createdAt: stamp, updatedAt: stamp }] }; }
     if (!open) throw browserError("validation", "习惯当前未暂停"); if (date < open.startDate) throw browserError("validation", "恢复日期不能早于暂停日期"); return { ...ws, habitPauses: ws.habitPauses.map((item) => item.id === open.id ? { ...item, endDate: date, updatedAt: stamp } : item) };
   }); }
+  saveJournalEntry(expectedToken: StoreToken, input: { date: string; mood: number | null; energy: number | null; answers: string[] }) { return this.mutate(expectedToken, (ws) => {
+    validateDate(input.date); if (input.answers.length !== 7) throw browserError("validation", "日记必须包含七个固定问题的回答"); if ([input.mood, input.energy].some((value) => value != null && (!Number.isInteger(value) || value < 1 || value > 5))) throw browserError("validation", "心情和能量必须为 1—5"); const stamp = now(); const current = ws.journalEntries.find((item) => item.date === input.date); if (current) return { ...ws, journalEntries: ws.journalEntries.map((item) => item.id === current.id ? { ...item, mood: input.mood, energy: input.energy, answers: input.answers, updatedAt: stamp } : item) }; return { ...ws, journalEntries: [...ws.journalEntries, { id: id("journal"), date: input.date, mood: input.mood, energy: input.energy, promptVersion: "daily-v1", status: "draft", answers: input.answers, createdAt: stamp, updatedAt: stamp }] };
+  }); }
+  setJournalStatus(expectedToken: StoreToken, date: string, status: "draft" | "completed") { return this.mutate(expectedToken, (ws) => { validateDate(date); if (!ws.journalEntries.some((item) => item.date === date)) throw browserError("validation", "该日期尚未创建日记"); return { ...ws, journalEntries: ws.journalEntries.map((item) => item.date === date ? { ...item, status, updatedAt: now() } : item) }; }); }
 }
 
 export function commandErrorOf(reason: unknown): CommandError {
@@ -270,7 +278,7 @@ export interface BrowserLockManager {
 }
 
 function normalizeResult(result: WorkspaceResult): WorkspaceResult { return { ...result, snapshot: normalize(result.snapshot), notices: result.notices ?? [] }; }
-function normalize(snapshot: WorkspaceSnapshot): WorkspaceSnapshot { return { ...snapshot, projects: snapshot.projects.map((project) => ({ ...project, workflowId: project.workflowId ?? null, currentStageId: project.currentStageId ?? null })), goals: snapshot.goals.map((goal) => ({ ...goal, sourceNoteIds: goal.sourceNoteIds ?? [] })), actions: snapshot.actions.map((action) => ({ ...action, coreRank: action.coreRank ?? null, sourceNoteIds: action.sourceNoteIds ?? [] })), workflows: snapshot.workflows ?? [], timePlans: snapshot.timePlans ?? [], timeSessions: snapshot.timeSessions ?? [], financeAccounts: snapshot.financeAccounts ?? [], financeCategories: snapshot.financeCategories ?? [], projectBudgets: snapshot.projectBudgets ?? [], financeTransactions: snapshot.financeTransactions ?? [], habits: snapshot.habits ?? [], habitLogs: snapshot.habitLogs ?? [], habitPauses: snapshot.habitPauses ?? [], attachments: snapshot.attachments ?? [] }; }
+function normalize(snapshot: WorkspaceSnapshot): WorkspaceSnapshot { return { ...snapshot, projects: snapshot.projects.map((project) => ({ ...project, workflowId: project.workflowId ?? null, currentStageId: project.currentStageId ?? null })), goals: snapshot.goals.map((goal) => ({ ...goal, sourceNoteIds: goal.sourceNoteIds ?? [] })), actions: snapshot.actions.map((action) => ({ ...action, coreRank: action.coreRank ?? null, sourceNoteIds: action.sourceNoteIds ?? [] })), workflows: snapshot.workflows ?? [], timePlans: snapshot.timePlans ?? [], timeSessions: snapshot.timeSessions ?? [], financeAccounts: snapshot.financeAccounts ?? [], financeCategories: snapshot.financeCategories ?? [], projectBudgets: snapshot.projectBudgets ?? [], financeTransactions: snapshot.financeTransactions ?? [], habits: snapshot.habits ?? [], habitLogs: snapshot.habitLogs ?? [], habitPauses: snapshot.habitPauses ?? [], journalEntries: snapshot.journalEntries ?? [], attachments: snapshot.attachments ?? [] }; }
 export function parseValidatedSnapshot(raw: string): WorkspaceSnapshot {
   const parsed = JSON.parse(raw) as WorkspaceSnapshot;
   const snapshot = normalize(parsed);

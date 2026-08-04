@@ -59,6 +59,8 @@ pub fn run() {
             commands::record_habit_log,
             commands::clear_habit_log,
             commands::set_habit_paused,
+            commands::save_journal_entry,
+            commands::set_journal_status,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run LifeOS");

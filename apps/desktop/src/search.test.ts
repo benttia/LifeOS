@@ -32,6 +32,7 @@ function fixture(): WorkspaceSnapshot {
     habits: [],
     habitLogs: [],
     habitPauses: [],
+    journalEntries: [],
     attachments: [],
   };
 }

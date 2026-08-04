@@ -195,6 +195,16 @@ pub enum DomainMutation {
         paused: bool,
         date: String,
     },
+    SaveJournalEntry {
+        date: String,
+        mood: Option<u8>,
+        energy: Option<u8>,
+        answers: Vec<String>,
+    },
+    SetJournalStatus {
+        date: String,
+        status: String,
+    },
 }
 
 #[derive(Debug, Clone)]

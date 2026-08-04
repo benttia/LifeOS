@@ -36,6 +36,8 @@ pub struct WorkspaceSnapshot {
     #[serde(default)]
     pub habit_pauses: Vec<HabitPause>,
     #[serde(default)]
+    pub journal_entries: Vec<JournalEntry>,
+    #[serde(default)]
     pub attachments: Vec<Attachment>,
     pub created_at: String,
     pub updated_at: String,
@@ -224,6 +226,20 @@ pub struct HabitPause {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct JournalEntry {
+    pub id: String,
+    pub date: String,
+    pub mood: Option<u8>,
+    pub energy: Option<u8>,
+    pub prompt_version: String,
+    pub status: String,
+    pub answers: Vec<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Note {
@@ -311,6 +327,7 @@ impl Default for WorkspaceSnapshot {
             habits: vec![],
             habit_logs: vec![],
             habit_pauses: vec![],
+            journal_entries: vec![],
             attachments: vec![],
             created_at: stamp.clone(),
             updated_at: stamp,
@@ -381,7 +398,11 @@ impl WorkspaceSnapshot {
         for pause in &self.habit_pauses {
             register_id(&mut ids, &pause.id, "习惯暂停")?;
         }
+        for entry in &self.journal_entries {
+            register_id(&mut ids, &entry.id, "日记")?;
+        }
         self.validate_habits()?;
+        self.validate_journal_entries()?;
         for attachment in &self.attachments {
             register_id(&mut ids, &attachment.id, "附件")?;
         }
@@ -2236,6 +2257,77 @@ impl WorkspaceSnapshot {
         Ok(())
     }
 
+    pub fn save_journal_entry(
+        &mut self,
+        date: String,
+        mood: Option<u8>,
+        energy: Option<u8>,
+        answers: Vec<String>,
+    ) -> Result<String, String> {
+        validate_deadline(Some(&date))?;
+        validate_rating(mood, "心情")?;
+        validate_rating(energy, "能量")?;
+        let answers = normalize_journal_answers(answers)?;
+        let stamp = now();
+        if let Some(entry) = self
+            .journal_entries
+            .iter_mut()
+            .find(|item| item.date == date)
+        {
+            entry.mood = mood;
+            entry.energy = energy;
+            entry.answers = answers;
+            entry.updated_at = stamp;
+            return Ok(entry.id.clone());
+        }
+        let id = new_id("journal");
+        self.journal_entries.push(JournalEntry {
+            id: id.clone(),
+            date,
+            mood,
+            energy,
+            prompt_version: "daily-v1".into(),
+            status: "draft".into(),
+            answers,
+            created_at: stamp.clone(),
+            updated_at: stamp,
+        });
+        Ok(id)
+    }
+
+    pub fn set_journal_status(&mut self, date: &str, status: String) -> Result<(), String> {
+        validate_deadline(Some(date))?;
+        require_enum(&status, &["draft", "completed"], "日记状态")?;
+        let entry = self
+            .journal_entries
+            .iter_mut()
+            .find(|item| item.date == date)
+            .ok_or("该日期尚未创建日记")?;
+        entry.status = status;
+        entry.updated_at = now();
+        Ok(())
+    }
+
+    fn validate_journal_entries(&self) -> Result<(), String> {
+        let mut dates = HashSet::new();
+        for entry in &self.journal_entries {
+            validate_deadline(Some(&entry.date))?;
+            if !dates.insert(entry.date.as_str()) {
+                return Err(format!("日期 {} 存在重复日记", entry.date));
+            }
+            validate_rating(entry.mood, "心情")?;
+            validate_rating(entry.energy, "能量")?;
+            if entry.prompt_version != "daily-v1" {
+                return Err(format!("日记 {} 的问题版本不受支持", entry.id));
+            }
+            require_enum(&entry.status, &["draft", "completed"], "日记状态")?;
+            normalize_journal_answers(entry.answers.clone())?;
+            validate_timestamp(&entry.created_at, "日记创建时间")?;
+            validate_timestamp(&entry.updated_at, "日记更新时间")?;
+        }
+        Ok(())
+    }
+
     fn validate_habits(&self) -> Result<(), String> {
         let habits: HashMap<&str, &Habit> = self
             .habits
@@ -2511,6 +2603,22 @@ fn clean_optional(value: Option<String>, max: usize) -> Result<Option<String>, S
         Some(item) if item.chars().count() > max => Err(format!("字段不能超过 {} 字", max)),
         other => Ok(other),
     }
+}
+fn validate_rating(value: Option<u8>, label: &str) -> Result<(), String> {
+    if value.is_some_and(|value| !(1..=5).contains(&value)) {
+        Err(format!("{label}必须为 1—5"))
+    } else {
+        Ok(())
+    }
+}
+fn normalize_journal_answers(answers: Vec<String>) -> Result<Vec<String>, String> {
+    if answers.len() != 7 {
+        return Err("日记必须包含七个固定问题的回答".into());
+    }
+    if answers.iter().any(|answer| answer.chars().count() > 10_000) {
+        return Err("单段日记正文不能超过 10000 字".into());
+    }
+    Ok(answers)
 }
 fn validate_deadline(value: Option<&str>) -> Result<(), String> {
     if let Some(value) = value {
@@ -3246,6 +3354,7 @@ mod tests {
         value.as_object_mut().unwrap().remove("habits");
         value.as_object_mut().unwrap().remove("habitLogs");
         value.as_object_mut().unwrap().remove("habitPauses");
+        value.as_object_mut().unwrap().remove("journalEntries");
         value["projects"][0]
             .as_object_mut()
             .unwrap()
@@ -3269,6 +3378,7 @@ mod tests {
         assert!(restored.habits.is_empty());
         assert!(restored.habit_logs.is_empty());
         assert!(restored.habit_pauses.is_empty());
+        assert!(restored.journal_entries.is_empty());
         assert_eq!(restored.projects[0].workflow_id, None);
         restored.validate().unwrap();
     }
@@ -3342,6 +3452,28 @@ mod tests {
             .contains("非计划日"));
         ws.record_habit_log(&weekdays, "2026-08-05".into(), "completed".into(), None)
             .unwrap();
+        ws.validate().unwrap();
+    }
+
+    #[test]
+    fn journal_is_unique_per_date_and_completed_entries_remain_editable() {
+        let mut ws = WorkspaceSnapshot::default();
+        let answers = vec!["".to_string(); 7];
+        let id = ws
+            .save_journal_entry("2026-08-04".into(), Some(4), Some(3), answers)
+            .unwrap();
+        ws.set_journal_status("2026-08-04", "completed".into())
+            .unwrap();
+        let mut edited = vec!["".to_string(); 7];
+        edited[0] = "完成了日记闭环".into();
+        assert_eq!(
+            ws.save_journal_entry("2026-08-04".into(), Some(5), None, edited)
+                .unwrap(),
+            id
+        );
+        assert_eq!(ws.journal_entries.len(), 1);
+        assert_eq!(ws.journal_entries[0].status, "completed");
+        assert_eq!(ws.journal_entries[0].answers[0], "完成了日记闭环");
         ws.validate().unwrap();
     }
 }

@@ -11,7 +11,7 @@ use super::{
     DomainMutation, LoadedWorkspace, StoreError, StoreNotice, StoreToken, WorkspaceStore,
 };
 use crate::{
-    domain::{touch, Action, Goal, Note, Project, WorkspaceSnapshot},
+    domain::{touch, Action, Goal, JournalEntry, Note, Project, WorkspaceSnapshot},
     vault::{baseline_file, rebuild_workspace, safe_slug, FileBaseline, VaultRoot},
 };
 use serde::Serialize;
@@ -364,6 +364,11 @@ fn append_entity_changes(
             push_action(changes, after, action, index, root)?;
         }
     }
+    for entry in &after.journal_entries {
+        if changed_or_new(&before.journal_entries, &entry.id, entry)? {
+            push_journal(changes, after, entry, index, root)?;
+        }
+    }
     Ok(())
 }
 
@@ -402,6 +407,11 @@ impl EntityId for Goal {
     }
 }
 impl EntityId for Action {
+    fn entity_id(&self) -> &str {
+        &self.id
+    }
+}
+impl EntityId for JournalEntry {
     fn entity_id(&self) -> &str {
         &self.id
     }
@@ -531,6 +541,32 @@ fn push_action(
     )
 }
 
+fn push_journal(
+    changes: &mut Vec<FileChange>,
+    after: &WorkspaceSnapshot,
+    entry: &JournalEntry,
+    index: &HashMap<String, IndexedDocument>,
+    _root: &VaultRoot,
+) -> Result<(), StoreError> {
+    push_entity(
+        changes,
+        after,
+        index.get(&entry.id),
+        ManagedEntity::Journal {
+            workspace_id: &after.id,
+            entry,
+        },
+        || {
+            Ok(format!(
+                "日记/{}/{}/{}.md",
+                &entry.date[..4],
+                &entry.date[5..7],
+                entry.date
+            ))
+        },
+    )
+}
+
 fn push_entity(
     changes: &mut Vec<FileChange>,
     after: &WorkspaceSnapshot,
@@ -576,6 +612,7 @@ fn normalized(snapshot: &WorkspaceSnapshot) -> Result<serde_json::Value, StoreEr
     snapshot.notes.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.goals.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.actions.sort_by(|a, b| a.id.cmp(&b.id));
+    snapshot.journal_entries.sort_by(|a, b| a.date.cmp(&b.date));
     snapshot.attachments.sort_by(|a, b| a.id.cmp(&b.id));
     serde_json::to_value(snapshot).map_err(|error| StoreError::Repository(error.to_string()))
 }
@@ -1036,6 +1073,34 @@ mod tests {
                 },
             )
             .unwrap();
+        let mut journal_answers = vec![String::new(); 7];
+        journal_answers[0] = "完成 Vault 日记重启验证".into();
+        loaded = fixture
+            .store
+            .mutate(
+                loaded.token,
+                DomainMutation::SaveJournalEntry {
+                    date: "2026-08-04".into(),
+                    mood: Some(4),
+                    energy: Some(3),
+                    answers: journal_answers,
+                },
+            )
+            .unwrap();
+        loaded = fixture
+            .store
+            .mutate(
+                loaded.token,
+                DomainMutation::SetJournalStatus {
+                    date: "2026-08-04".into(),
+                    status: "completed".into(),
+                },
+            )
+            .unwrap();
+        assert!(fixture
+            .vault_path
+            .join("日记/2026/08/2026-08-04.md")
+            .exists());
         let restarted = VaultWorkspaceStore::new(&fixture.app_data, &fixture.vault_path)
             .unwrap()
             .load()
@@ -1049,6 +1114,8 @@ mod tests {
         assert_eq!(restarted.snapshot.finance_transactions.len(), 1);
         assert_eq!(restarted.snapshot.habit_logs.len(), 1);
         assert_eq!(restarted.snapshot.habit_pauses.len(), 1);
+        assert_eq!(restarted.snapshot.journal_entries.len(), 1);
+        assert_eq!(restarted.snapshot.journal_entries[0].status, "completed");
     }
 
     #[test]

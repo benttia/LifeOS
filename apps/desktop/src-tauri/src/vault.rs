@@ -6,8 +6,8 @@
 use crate::{
     domain::{
         Action, Attachment, FinanceAccount, FinanceCategory, FinanceTransaction, Goal, Habit,
-        HabitLog, HabitPause, Note, Project, ProjectBudget, TimePlan, TimeSession, Workflow,
-        WorkspaceSnapshot,
+        HabitLog, HabitPause, JournalEntry, Note, Project, ProjectBudget, TimePlan, TimeSession,
+        Workflow, WorkspaceSnapshot,
     },
     storage::transaction::{with_guard, VaultTransactionGuard},
 };
@@ -26,6 +26,7 @@ use yaml_serde::Value as YamlValue;
 
 const WORKSPACE_PATH: &str = "00-系统/LifeOS/workspace.md";
 const PROJECTS_PATH: &str = "02-项目";
+const JOURNALS_PATH: &str = "日记";
 const ACTIVATION_SEAL: &str = ".lifeos/activation-seal.json";
 
 #[derive(Debug, Clone)]
@@ -514,6 +515,7 @@ pub fn rebuild_workspace(root: &VaultRoot) -> Result<WorkspaceSnapshot, String> 
         habits: yaml_list_field(&workspace, "habits", "习惯")?,
         habit_logs: yaml_list_field(&workspace, "habit_logs", "习惯记录")?,
         habit_pauses: yaml_list_field(&workspace, "habit_pauses", "习惯暂停")?,
+        journal_entries: Vec::new(),
         attachments: attachment_vec_field(&workspace, "attachments")?,
         created_at: string_field(&workspace, "created_at")?,
         updated_at: string_field(&workspace, "updated_at")?,
@@ -603,10 +605,36 @@ pub fn rebuild_workspace(root: &VaultRoot) -> Result<WorkspaceSnapshot, String> 
             }
         }
     }
+    let journals_root = root.safe_path(Path::new(JOURNALS_PATH))?;
+    if journals_root.exists() {
+        for path in markdown_files(&journals_root)? {
+            let Some(parsed) = maybe_parse_managed_file(&path)? else {
+                continue;
+            };
+            require_schema(&parsed, "lifeos.journal/v1")?;
+            let entry = journal_from_markdown(&parsed)?;
+            let expected = format!(
+                "{}/{}/{}/{}.md",
+                JOURNALS_PATH,
+                &entry.date[..4],
+                &entry.date[5..7],
+                entry.date
+            );
+            let relative = path
+                .strip_prefix(root.path())
+                .map_err(|_| "日记路径不在 Vault 内")?
+                .to_string_lossy();
+            if relative != expected {
+                return Err(format!("日记 {} 的物理路径与日期不一致", entry.id));
+            }
+            snapshot.journal_entries.push(entry);
+        }
+    }
     snapshot.projects.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.notes.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.goals.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.actions.sort_by(|a, b| a.id.cmp(&b.id));
+    snapshot.journal_entries.sort_by(|a, b| a.date.cmp(&b.date));
     snapshot.attachments.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.validate()?;
     Ok(snapshot)
@@ -706,6 +734,7 @@ fn validate_pending_replacement(
         "lifeos.note/v1" => &["workspace_id", "project_id", "parent_id", "kind"],
         "lifeos.goal/v1" => &["workspace_id", "project_id", "type"],
         "lifeos.action/v1" => &["workspace_id", "project_id", "goal_id"],
+        "lifeos.journal/v1" => &["workspace_id", "date", "prompt_version"],
         _ => return Err(format!("未知 LifeOS schema：{pending_schema}")),
     };
     for key in frozen_fields {
@@ -779,6 +808,16 @@ fn validate_pending_replacement(
                 return Err("行动状态与 completed_at 不一致".into());
             }
         }
+        "lifeos.journal/v1" => {
+            let entry = journal_from_markdown(pending)?;
+            require_value(&entry.status, &["draft", "completed"], "日记状态")?;
+            if entry.prompt_version != "daily-v1"
+                || entry.mood.is_some_and(|value| !(1..=5).contains(&value))
+                || entry.energy.is_some_and(|value| !(1..=5).contains(&value))
+            {
+                return Err("日记元数据无效".into());
+            }
+        }
         _ => unreachable!(),
     }
     validate_candidate_snapshot(root, &pending_schema, &pending_id, pending)?;
@@ -848,6 +887,15 @@ fn validate_candidate_snapshot(
                 .iter_mut()
                 .find(|item| item.id == id)
                 .ok_or("待替换行动不在当前 Workspace")?;
+            *target = replacement;
+        }
+        "lifeos.journal/v1" => {
+            let replacement = journal_from_markdown(pending)?;
+            let target = snapshot
+                .journal_entries
+                .iter_mut()
+                .find(|item| item.id == id)
+                .ok_or("待替换日记不在当前 Workspace")?;
             *target = replacement;
         }
         _ => return Err(format!("未知 LifeOS schema：{schema}")),
@@ -951,6 +999,10 @@ fn plan_snapshot(snapshot: &WorkspaceSnapshot) -> Result<Vec<PlannedFile>, Strin
     for action in &snapshot.actions {
         validate_stable_id(&action.id)?;
         files.push(planned_action(snapshot, action, &projects)?);
+    }
+    for entry in &snapshot.journal_entries {
+        validate_stable_id(&entry.id)?;
+        files.push(planned_journal(snapshot, entry)?);
     }
     let mut casefolded = HashSet::new();
     for file in &files {
@@ -1134,6 +1186,40 @@ fn planned_action(
     planned("action", &action.id, &path, fields, "")
 }
 
+fn planned_journal(
+    snapshot: &WorkspaceSnapshot,
+    entry: &JournalEntry,
+) -> Result<PlannedFile, String> {
+    let path = format!(
+        "{}/{}/{}/{}.md",
+        JOURNALS_PATH,
+        &entry.date[..4],
+        &entry.date[5..7],
+        entry.date
+    );
+    let fields = fields([
+        ("lifeos_schema", yaml("lifeos.journal/v1")?),
+        ("lifeos_id", yaml(&entry.id)?),
+        ("workspace_id", yaml(&snapshot.id)?),
+        ("title", yaml(format!("{} 日记", entry.date))?),
+        ("date", yaml(&entry.date)?),
+        ("mood", yaml(entry.mood)?),
+        ("energy", yaml(entry.energy)?),
+        ("prompt_version", yaml(&entry.prompt_version)?),
+        ("status", yaml(&entry.status)?),
+        ("revision", yaml(snapshot.revision)?),
+        ("created_at", yaml(&entry.created_at)?),
+        ("updated_at", yaml(&entry.updated_at)?),
+    ]);
+    planned(
+        "journal",
+        &entry.id,
+        &path,
+        fields,
+        &journal_body(&entry.answers),
+    )
+}
+
 fn planned(
     object_type: &str,
     lifeos_id: &str,
@@ -1212,6 +1298,66 @@ fn action_from_markdown(parsed: &ParsedMarkdown) -> Result<Action, String> {
         created_at: string_field(parsed, "created_at")?,
         updated_at: string_field(parsed, "updated_at")?,
     })
+}
+
+fn journal_from_markdown(parsed: &ParsedMarkdown) -> Result<JournalEntry, String> {
+    Ok(JournalEntry {
+        id: string_field(parsed, "lifeos_id")?,
+        date: string_field(parsed, "date")?,
+        mood: optional_u8_field(parsed, "mood")?,
+        energy: optional_u8_field(parsed, "energy")?,
+        prompt_version: string_field(parsed, "prompt_version")?,
+        status: string_field(parsed, "status")?,
+        answers: journal_answers(&parsed.body)?,
+        created_at: string_field(parsed, "created_at")?,
+        updated_at: string_field(parsed, "updated_at")?,
+    })
+}
+
+const JOURNAL_PROMPTS: [&str; 7] = [
+    "今天发生了什么？",
+    "今天的情绪、能量和身体感受如何？",
+    "今天最值得肯定的一件事是什么？",
+    "什么事情让我卡住或被触发？我真正需要的是什么？",
+    "今天有什么反思、收获，或者想分享的观点？",
+    "明天最重要的调整是什么？",
+    "自由书写。",
+];
+
+fn journal_body(answers: &[String]) -> String {
+    JOURNAL_PROMPTS
+        .iter()
+        .zip(answers)
+        .map(|(prompt, answer)| format!("## {prompt}\n\n{answer}"))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+fn journal_answers(body: &str) -> Result<Vec<String>, String> {
+    let mut rest = body;
+    let mut answers = Vec::with_capacity(7);
+    for (index, prompt) in JOURNAL_PROMPTS.iter().enumerate() {
+        let heading = format!("## {prompt}\n\n");
+        if !rest.starts_with(&heading) {
+            return Err(format!("日记正文缺少或改变了固定问题：{prompt}"));
+        }
+        rest = &rest[heading.len()..];
+        let answer = if let Some(next) = JOURNAL_PROMPTS.get(index + 1) {
+            let marker = format!("\n\n## {next}\n\n");
+            let position = rest
+                .find(&marker)
+                .ok_or_else(|| format!("日记正文缺少固定问题：{next}"))?;
+            let answer = rest[..position].to_string();
+            rest = &rest[position + 2..];
+            answer
+        } else {
+            let answer = rest.trim_end_matches('\n').to_string();
+            rest = "";
+            answer
+        };
+        answers.push(answer);
+    }
+    Ok(answers)
 }
 
 fn attachment_vec_field(parsed: &ParsedMarkdown, key: &str) -> Result<Vec<Attachment>, String> {

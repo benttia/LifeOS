@@ -6,7 +6,7 @@ import { migrationResultOutcome, storageActionVisibility, storageSettingsApi, st
 import { buildNoteTree, goalProgress, habitCumulativeDays, habitDayState, isHabitScheduled, type ActionStatus, type GoalStatus, type Habit, type HabitDayState, type HabitFrequency, type NoteKind, type NoteNode, type WorkflowStageDraft, type WorkflowTone, type WorkspaceSnapshot } from "./types";
 
 type Tab = "notes" | "goals" | "actions" | "budget";
-type Screen = "today" | "goals" | "time" | "finance" | "habits" | "projects" | "workflows";
+type Screen = "today" | "goals" | "time" | "finance" | "habits" | "journal" | "projects" | "workflows";
 type ExternalChange = { kind: "changed" | "invalid"; message: string };
 
 const WORKSPACE_MONITOR_INTERVAL_MS = 2500;
@@ -225,6 +225,7 @@ export function App() {
           <button className={screen === "time" ? "active" : ""} onClick={() => { if (confirmLeave()) { setNoteDirty(false); setScreen("time"); } }}><span>◷</span><strong>时间管理</strong></button>
           <button className={screen === "finance" ? "active" : ""} onClick={() => { if (confirmLeave()) { setNoteDirty(false); setScreen("finance"); } }}><span>¥</span><strong>金钱管理</strong></button>
           <button className={screen === "habits" ? "active" : ""} onClick={() => { if (confirmLeave()) { setNoteDirty(false); setScreen("habits"); } }}><span>▦</span><strong>习惯追踪</strong></button>
+          <button className={screen === "journal" ? "active" : ""} onClick={() => { if (confirmLeave()) { setNoteDirty(false); setScreen("journal"); } }}><span>✎</span><strong>日记与复盘</strong></button>
           <button className={screen === "projects" ? "active" : ""} onClick={() => { if (confirmLeave()) { setNoteDirty(false); setScreen("projects"); } }}><span>◇</span><strong>项目工作台</strong></button>
           <button className={screen === "workflows" ? "active" : ""} onClick={() => { if (confirmLeave()) { setNoteDirty(false); setScreen("workflows"); } }}><span>⌁</span><strong>工作流设置</strong></button>
         </nav>
@@ -241,7 +242,7 @@ export function App() {
         {failure && <div className="error-banner" role="alert"><span>{failure.message}{failure.requiresReload ? " 请重新加载后再试。" : ""}</span><div>{failure.canRestoreBackup && <button className="text-button" disabled={busy} onClick={restore}>恢复备份</button>}<button className="text-button" disabled={busy} onClick={() => void reload()}>重新加载</button><button onClick={() => setFailure(null)}>×</button></div></div>}
         {notice && <div className="success-banner" role="status">{notice}<button onClick={() => setNotice("")}>×</button></div>}
         {(store?.notices ?? []).map((item) => <div className="storage-warning" role="status" key={`${item.kind}:${item.txid}`}><div><strong>数据已保存，存储清理待完成</strong><span>{item.message}</span></div><button aria-label="关闭存储警告" onClick={() => setStore((current) => { if (!current) return current; const next = { ...current, notices: current.notices.filter((notice) => !(notice.kind === item.kind && notice.txid === item.txid)) }; storeRef.current = next; return next; })}>×</button></div>)}
-        {screen === "today" ? <TodayWorkspace workspace={workspace} busy={busy} run={run} onOpenProject={openProject} /> : screen === "goals" ? <GlobalGoalsWorkspace workspace={workspace} onOpenProject={(id) => openProject(id, "goals")} /> : screen === "time" ? <TimeWorkspace workspace={workspace} busy={busy} run={run} /> : screen === "finance" ? <FinanceWorkspace workspace={workspace} busy={busy} run={run} /> : screen === "habits" ? <HabitWorkspace workspace={workspace} busy={busy} run={run} /> : screen === "workflows" ? <WorkflowWorkspace workspace={workspace} busy={busy} run={run} onOpenProject={openProject} /> : !project ? <EmptyWorkspace onCreate={openProjectForm} /> : <>
+        {screen === "today" ? <TodayWorkspace workspace={workspace} busy={busy} run={run} onOpenProject={openProject} onOpenJournal={() => { setNoteDirty(false); setScreen("journal"); }} /> : screen === "goals" ? <GlobalGoalsWorkspace workspace={workspace} onOpenProject={(id) => openProject(id, "goals")} /> : screen === "time" ? <TimeWorkspace workspace={workspace} busy={busy} run={run} /> : screen === "finance" ? <FinanceWorkspace workspace={workspace} busy={busy} run={run} /> : screen === "habits" ? <HabitWorkspace workspace={workspace} busy={busy} run={run} /> : screen === "journal" ? <JournalWorkspace workspace={workspace} busy={busy} run={run} onDirtyChange={setNoteDirty} /> : screen === "workflows" ? <WorkflowWorkspace workspace={workspace} busy={busy} run={run} onOpenProject={openProject} /> : !project ? <EmptyWorkspace onCreate={openProjectForm} /> : <>
           <header className="project-header"><div><span className="eyebrow">PROJECT WORKSPACE</span><h1>{project.name}</h1><p>{project.description || "在一个项目里连接资料、方向与下一步行动。"}</p></div><div className="project-header-side"><div className="header-stats"><span><b>{workspace.notes.filter((item) => item.projectId === project.id && item.kind === "document").length}</b> 笔记</span><span><b>{workspace.goals.filter((item) => item.projectId === project.id && item.status === "active").length}</b> 目标</span><span><b>{workspace.actions.filter((item) => item.projectId === project.id && !["completed", "cancelled"].includes(item.status)).length}</b> 待办</span></div><button className="archive-project-button" disabled={busy} onClick={archiveProject}>归档项目</button></div></header>
           <nav className="tabs" aria-label="项目内容"><button className={tab === "notes" ? "active" : ""} onClick={() => { if (tab === "notes") return; if (confirmLeave()) { setSourceContext(null); setNoteDirty(false); setTab("notes"); } }}>笔记</button><button className={tab === "goals" ? "active" : ""} onClick={() => { if (tab === "goals") return; if (confirmLeave()) { setSourceContext(null); setNoteDirty(false); setTab("goals"); } }}>目标</button><button className={tab === "actions" ? "active" : ""} onClick={() => { if (tab === "actions") return; if (confirmLeave()) { setSourceContext(null); setNoteDirty(false); setTab("actions"); } }}>行动</button><button className={tab === "budget" ? "active" : ""} onClick={() => { if (tab === "budget") return; if (confirmLeave()) { setSourceContext(null); setNoteDirty(false); setTab("budget"); } }}>预算</button><span className="tab-tools"><button onClick={() => setShowSearch(true)}>⌕ 搜索</button><button disabled={busy} onClick={() => void reload()}>↻ 重新加载</button></span></nav>
           {tab === "notes" && <NotesWorkspace workspace={workspace} projectId={project.id} requestedNoteId={requestedNoteId} desktop={desktop} busy={busy} run={run} onError={(reason) => setFailure(commandErrorOf(reason))} onDirtyChange={setNoteDirty} onCreateFromNote={(target, noteId) => { if (!confirmLeave()) return; setSourceContext({ target, noteId }); setNoteDirty(false); setTab(target); }} />}
@@ -423,7 +424,7 @@ function localDateKey(date = new Date()) {
   return `${year}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-function TodayWorkspace({ workspace, busy, run, onOpenProject }: { workspace: WorkspaceSnapshot; busy: boolean; run: Run; onOpenProject: (projectId: string, tab?: Tab) => void }) {
+function TodayWorkspace({ workspace, busy, run, onOpenProject, onOpenJournal }: { workspace: WorkspaceSnapshot; busy: boolean; run: Run; onOpenProject: (projectId: string, tab?: Tab) => void; onOpenJournal: () => void }) {
   const now = new Date();
   const today = localDateKey(now);
   const running = workspace.timeSessions.find((session) => session.captureMode === "timer" && session.endAt == null) ?? null;
@@ -439,6 +440,7 @@ function TodayWorkspace({ workspace, busy, run, onOpenProject }: { workspace: Wo
   const todayRecordedMinutes = todayExactMinutes + workspace.timeSessions.filter((session) => session.precision === "approximate" && session.date === today).reduce((sum, session) => sum + (session.durationMinutes ?? 0), 0);
   const todayHabits = workspace.habits.filter((habit) => habit.active && isHabitScheduled(habit, today) && habitDayState(workspace, habit, today) !== "paused");
   const completedHabits = todayHabits.filter((habit) => habitDayState(workspace, habit, today) === "completed");
+  const todayJournal = workspace.journalEntries.find((entry) => entry.date === today);
   const usedRanks = new Set(core.map((action) => action.coreRank));
   const birthday = new Date(1997, 7, 7);
   const livedDays = Math.max(1, Math.floor((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - birthday.getTime()) / 86_400_000) + 1);
@@ -460,6 +462,7 @@ function TodayWorkspace({ workspace, busy, run, onOpenProject }: { workspace: Wo
       <section className="today-card action-pool"><header><div><span className="eyebrow">INBOX</span><h2>任务收集箱</h2></div><span>{inbox.length}</span></header>{inbox.length ? inbox.map((action) => <article key={action.id}><div><strong>{action.title}</strong><small>{projectName(action.projectId)}</small></div><button className="pool-primary" disabled={busy} onClick={() => void scheduleToday(action.id)}>安排今天</button></article>) : <SmallEmpty text="收集箱已清空。" />}</section>
       <section className="today-card action-pool overdue-pool"><header><div><span className="eyebrow">OVERDUE</span><h2>昨日遗留</h2></div><span>{overdue.length}</span></header>{overdue.length ? overdue.map((action) => <article key={action.id}><div><strong>{action.title}</strong><small>{action.plannedDate} · {projectName(action.projectId)}</small></div><div><button className="pool-primary" disabled={busy} onClick={() => void scheduleToday(action.id)}>安排今天</button><button disabled={busy} onClick={() => void complete(action.id, false)}>完成</button></div></article>) : <SmallEmpty text="没有跨日未完成行动。" />}</section>
       <section className="today-card today-habits"><header><div><span className="eyebrow">HABITS</span><h2>今日习惯</h2></div><span>{completedHabits.length} / {todayHabits.length}</span></header>{todayHabits.length ? todayHabits.map((habit) => { const state = habitDayState(workspace, habit, today); return <article key={habit.id}><button className={`habit-check ${state}`} disabled={busy} onClick={() => state === "completed" ? void run((token) => repository.clearHabitLog(token, habit.id, today), undefined, "今日打卡已撤销") : void run((token) => repository.recordHabitLog(token, { habitId: habit.id, date: today, status: "completed", note: null }), undefined, "今日习惯已记录")}>{state === "completed" ? "✓" : state === "missed" ? "×" : ""}</button><div><strong>{habit.name}</strong><small>{habit.ruleText || habitFrequencyLabel(habit)}</small></div><b>{habitCumulativeDays(workspace, habit.id)} 天</b></article>; }) : <SmallEmpty text="今天没有待执行的习惯。" />}</section>
+      <section className="today-card today-journal"><header><div><span className="eyebrow">DAILY JOURNAL</span><h2>今日日记</h2></div><span>{todayJournal?.status === "completed" ? "已完成" : todayJournal ? "草稿" : "未开始"}</span></header><p>{todayJournal ? `已填写 ${todayJournal.answers.filter((answer) => answer.trim()).length} / 7 段${todayJournal.mood ? ` · 心情 ${todayJournal.mood}/5` : ""}` : "用七个固定问题收束今天，记录事实、感受和明日调整。"}</p><button className="primary" onClick={onOpenJournal}>{todayJournal ? "继续书写" : "开始记录"}</button></section>
     </div>
   </div>;
 }
@@ -506,6 +509,66 @@ function HabitWorkspace({ workspace, busy, run }: { workspace: WorkspaceSnapshot
     </div>
   </div>;
 }
+
+const JOURNAL_PROMPTS = [
+  "今天发生了什么？",
+  "今天的情绪、能量和身体感受如何？",
+  "今天最值得肯定的一件事是什么？",
+  "什么事情让我卡住或被触发？我真正需要的是什么？",
+  "今天有什么反思、收获，或者想分享的观点？",
+  "明天最重要的调整是什么？",
+  "自由书写。",
+];
+
+function JournalWorkspace({ workspace, busy, run, onDirtyChange }: { workspace: WorkspaceSnapshot; busy: boolean; run: Run; onDirtyChange: (dirty: boolean) => void }) {
+  const today = localDateKey();
+  const [date, setDate] = useState(today);
+  const entry = workspace.journalEntries.find((item) => item.date === date) ?? null;
+  const [answers, setAnswers] = useState<string[]>(() => entry?.answers ?? Array(7).fill(""));
+  const [mood, setMood] = useState<number | null>(entry?.mood ?? null);
+  const [energy, setEnergy] = useState<number | null>(entry?.energy ?? null);
+  const [dirty, setDirty] = useState(false);
+  const [savedAt, setSavedAt] = useState<string | null>(entry?.updatedAt ?? null);
+  const week = weekDates(); const weekStart = week[0]; const weekEnd = week[6];
+  const weekEntries = workspace.journalEntries.filter((item) => item.date >= weekStart && item.date <= weekEnd);
+  const plannedActions = workspace.actions.filter((item) => item.plannedDate != null && item.plannedDate >= weekStart && item.plannedDate <= weekEnd && item.status !== "cancelled");
+  const completedActions = plannedActions.filter((item) => item.status === "completed");
+  const weekMinutes = workspace.timeSessions.filter((item) => item.date >= weekStart && item.date <= weekEnd).reduce((sum, item) => sum + (item.precision === "approximate" ? item.durationMinutes ?? 0 : item.startAt && item.endAt ? Math.max(0, (new Date(item.endAt).getTime() - new Date(item.startAt).getTime()) / 60_000) : 0), 0);
+  const weekTransactions = workspace.financeTransactions.filter((item) => item.status === "posted" && item.occurredAt.slice(0, 10) >= weekStart && item.occurredAt.slice(0, 10) <= weekEnd);
+  const weekExpense = weekTransactions.filter((item) => item.type === "expense").reduce((sum, item) => sum + item.amountMinor, 0) - weekTransactions.filter((item) => item.type === "refund").reduce((sum, item) => sum + item.amountMinor, 0);
+  const weekIncome = weekTransactions.filter((item) => item.type === "income").reduce((sum, item) => sum + item.amountMinor, 0);
+  const scheduledHabitDays = workspace.habits.filter((item) => item.active).reduce((sum, habit) => sum + week.filter((day) => isHabitScheduled(habit, day) && habitDayState(workspace, habit, day) !== "paused").length, 0);
+  const completedHabitDays = workspace.habitLogs.filter((item) => item.status === "completed" && item.date >= weekStart && item.date <= weekEnd).length;
+
+  useEffect(() => {
+    if (dirty) return;
+    setAnswers(entry?.answers ?? Array(7).fill("")); setMood(entry?.mood ?? null); setEnergy(entry?.energy ?? null); setSavedAt(entry?.updatedAt ?? null);
+  }, [date, entry?.id, entry?.updatedAt, dirty]);
+  useEffect(() => { onDirtyChange(dirty); return () => onDirtyChange(false); }, [dirty, onDirtyChange]);
+  useEffect(() => {
+    if (!dirty || busy) return;
+    const timer = window.setTimeout(() => {
+      void run((token) => repository.saveJournalEntry(token, { date, mood, energy, answers }), (next) => { setDirty(false); setSavedAt(next.journalEntries.find((item) => item.date === date)?.updatedAt ?? null); });
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [dirty, busy, date, mood, energy, answers, run]);
+
+  function changeDate(next: string) { if (dirty && !window.confirm("当前日记仍在等待自动保存。放弃本次修改并切换日期吗？")) return; setDirty(false); setDate(next); }
+  function updateAnswer(index: number, value: string) { setAnswers((current) => current.map((answer, currentIndex) => currentIndex === index ? value : answer)); setDirty(true); }
+  function setRating(kind: "mood" | "energy", value: number) { if (kind === "mood") setMood((current) => current === value ? null : value); else setEnergy((current) => current === value ? null : value); setDirty(true); }
+  function save(success = "日记已保存") { void run((token) => repository.saveJournalEntry(token, { date, mood, energy, answers }), (next) => { setDirty(false); setSavedAt(next.journalEntries.find((item) => item.date === date)?.updatedAt ?? null); }, success); }
+  function setStatus(status: "draft" | "completed") { if (dirty) return; if (!entry) { save("日记草稿已创建，请确认保存后再标记完成"); return; } void run((token) => repository.setJournalStatus(token, date, status), undefined, status === "completed" ? "日记已完成，仍可继续编辑" : "日记已重新打开"); }
+
+  return <div className="journal-workspace">
+    <header className="today-header"><div><span className="eyebrow">DAILY JOURNAL · {date}</span><h1>日记与复盘</h1><p>每天一篇本地 Markdown；七段回答均可留空，完成后仍可编辑。</p></div><div className="journal-date-control"><input type="date" max={today} value={date} onChange={(event) => changeDate(event.target.value)} /><span className={`journal-status ${entry?.status ?? "empty"}`}>{entry?.status === "completed" ? "已完成" : entry ? "草稿" : "未创建"}</span></div></header>
+    <div className="journal-layout"><section className="journal-editor-card"><header><div><span className="eyebrow">SEVEN PROMPTS</span><h2>{date === today ? "记录今天" : `${date} 的日记`}</h2></div><div className="journal-save-state"><span>{dirty ? "等待自动保存…" : savedAt ? `已保存 ${new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(savedAt))}` : "尚未保存"}</span><button disabled={busy || !dirty} onClick={() => save()}>立即保存</button><button className="primary" disabled={busy || dirty} onClick={() => setStatus(entry?.status === "completed" ? "draft" : "completed")}>{entry?.status === "completed" ? "重新打开" : "标记完成"}</button></div></header><div className="journal-ratings"><Rating label="心情" value={mood} disabled={busy} onChange={(value) => setRating("mood", value)} /><Rating label="能量" value={energy} disabled={busy} onChange={(value) => setRating("energy", value)} /></div><div className="journal-prompts">{JOURNAL_PROMPTS.map((prompt, index) => <label key={prompt}><span><b>{String(index + 1).padStart(2, "0")}</b>{prompt}</span><textarea value={answers[index] ?? ""} disabled={busy} onChange={(event) => updateAnswer(index, event.target.value)} placeholder={index === 6 ? "写下任何此刻想保留的内容…" : "可选回答…"} /></label>)}</div></section>
+      <aside className="journal-side"><section><span className="eyebrow">THIS DAY</span><h2>当日事实</h2><Fact label="行动" value={`${workspace.actions.filter((item) => item.plannedDate === date && item.status === "completed").length} 项完成`} /><Fact label="时间" value={minutesLabel(workspace.timeSessions.filter((item) => item.date === date).reduce((sum, item) => sum + (item.durationMinutes ?? (item.startAt && item.endAt ? (new Date(item.endAt).getTime() - new Date(item.startAt).getTime()) / 60_000 : 0)), 0))} /><Fact label="习惯" value={`${workspace.habitLogs.filter((item) => item.date === date && item.status === "completed").length} 次完成`} /><Fact label="支出" value={`¥${(workspace.financeTransactions.filter((item) => item.status === "posted" && item.occurredAt.slice(0, 10) === date && item.type === "expense").reduce((sum, item) => sum + item.amountMinor, 0) / 100).toFixed(2)}`} /><p>这些事实只在侧栏展示，不会写入日记正文。</p></section><section className="journal-history"><span className="eyebrow">HISTORY</span><h2>最近记录</h2>{[...workspace.journalEntries].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8).map((item) => <button className={item.date === date ? "active" : ""} key={item.id} onClick={() => changeDate(item.date)}><span>{item.date}</span><small>{item.status === "completed" ? "已完成" : "草稿"} · {item.answers.filter((answer) => answer.trim()).length}/7</small></button>)}{!workspace.journalEntries.length && <p>还没有历史日记。</p>}</section></aside></div>
+    <section className="weekly-review"><header><div><span className="eyebrow">WEEKLY REVIEW · {weekStart} — {weekEnd}</span><h2>本周确定性摘要</h2></div><span>生成于 {new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" }).format(new Date())}</span></header><div><Fact label="行动" value={`${completedActions.length} / ${plannedActions.length} 完成`} /><Fact label="记录时间" value={minutesLabel(weekMinutes)} /><Fact label="收支" value={`收入 ¥${(weekIncome / 100).toFixed(2)} · 支出 ¥${(weekExpense / 100).toFixed(2)}`} /><Fact label="习惯" value={`${completedHabitDays} / ${scheduledHabitDays} 完成`} /><Fact label="日记" value={`${weekEntries.filter((item) => item.status === "completed").length} / ${weekEntries.length} 完成`} /></div><footer>来源：行动计划与状态、实际时间记录、有效财务流水、习惯日结果、日记状态。摘要不单独保存。</footer></section>
+  </div>;
+}
+
+function Rating({ label, value, disabled, onChange }: { label: string; value: number | null; disabled: boolean; onChange: (value: number) => void }) { return <div><span>{label}</span>{[1,2,3,4,5].map((item) => <button type="button" className={value === item ? "active" : ""} disabled={disabled} onClick={() => onChange(item)} key={item}>{item}</button>)}</div>; }
+function Fact({ label, value }: { label: string; value: string }) { return <div className="journal-fact"><span>{label}</span><strong>{value}</strong></div>; }
 
 function minutesLabel(minutes: number) { const safe = Math.max(0, Math.round(minutes)); return safe >= 60 ? `${Math.floor(safe / 60)} 小时 ${safe % 60} 分` : `${safe} 分钟`; }
 export function actionRecordedMinutes(workspace: WorkspaceSnapshot, actionId: string, clock = Date.now()) { const sessions = workspace.timeSessions.filter((session) => session.actionId === actionId); const exact = sessions.flatMap((session) => { if (session.precision !== "exact" || !session.startAt) return []; const start = new Date(session.startAt).getTime(); const end = new Date(session.endAt ?? clock).getTime(); return end > start ? [[start, end] as const] : []; }); const approximate = sessions.filter((session) => session.precision === "approximate").reduce((sum, session) => sum + (session.durationMinutes ?? 0), 0); return unionMinutes(exact) + approximate; }
