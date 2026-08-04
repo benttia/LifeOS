@@ -290,6 +290,22 @@ impl WorkspaceSnapshot {
         Ok(id)
     }
 
+    pub fn set_project_status(&mut self, project_id: &str, status: String) -> Result<(), String> {
+        require_enum(
+            &status,
+            &["active", "paused", "completed", "archived"],
+            "项目状态",
+        )?;
+        let project = self
+            .projects
+            .iter_mut()
+            .find(|project| project.id == project_id)
+            .ok_or("项目不存在")?;
+        project.status = status;
+        project.updated_at = now();
+        Ok(())
+    }
+
     pub fn create_note(
         &mut self,
         project_id: String,
@@ -670,6 +686,19 @@ mod tests {
         ws.set_action_status(&action, "completed".into()).unwrap();
         assert_eq!(ws.notes.len(), 2);
         assert!(ws.actions[0].completed_at.is_some());
+    }
+
+    #[test]
+    fn archives_and_restores_project_without_removing_related_content() {
+        let mut ws = WorkspaceSnapshot::default();
+        let project = ws.create_project("长期项目".into(), "".into()).unwrap();
+        ws.create_note(project.clone(), None, "document".into(), "项目笔记".into())
+            .unwrap();
+        ws.set_project_status(&project, "archived".into()).unwrap();
+        assert_eq!(ws.projects[0].status, "archived");
+        assert_eq!(ws.notes.len(), 1);
+        ws.set_project_status(&project, "active".into()).unwrap();
+        assert_eq!(ws.projects[0].status, "active");
     }
 
     #[test]

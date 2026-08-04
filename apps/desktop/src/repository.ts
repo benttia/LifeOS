@@ -1,11 +1,16 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { ActionStatus, GoalStatus, NoteKind, WorkspaceSnapshot } from "./types";
+import type { ActionStatus, GoalStatus, NoteKind, ProjectStatus, WorkspaceSnapshot } from "./types";
 
 export type GoalDraft = { projectId: string; title: string; currentValue: number | null; targetValue: number | null; unit: string | null; deadline: string | null; sourceNoteIds: string[] };
 export type GoalUpdate = Omit<GoalDraft, "projectId"> & { goalId: string; status: GoalStatus };
 export type StoreToken = { workspaceRevision: number; generationSha256: string };
 export type StoreNotice = { kind: "committedPendingCleanup"; txid: string; message: string };
 export type WorkspaceResult = { snapshot: WorkspaceSnapshot; token: StoreToken; notices: StoreNotice[] };
+
+export function sameStoreToken(left: StoreToken, right: StoreToken) {
+  return left.workspaceRevision === right.workspaceRevision
+    && left.generationSha256 === right.generationSha256;
+}
 export type CommandError = {
   code: string;
   message: string;
@@ -18,6 +23,7 @@ export interface WorkspaceRepository {
   load(): Promise<WorkspaceResult>;
   restoreLatestBackup(expectedToken?: StoreToken): Promise<WorkspaceResult>;
   createProject(expectedToken: StoreToken, name: string, description: string): Promise<WorkspaceResult>;
+  setProjectStatus(expectedToken: StoreToken, projectId: string, status: ProjectStatus): Promise<WorkspaceResult>;
   createNote(expectedToken: StoreToken, input: { projectId: string; parentId: string | null; kind: NoteKind; title: string }): Promise<WorkspaceResult>;
   updateNote(expectedToken: StoreToken, input: { noteId: string; title: string; content: string }): Promise<WorkspaceResult>;
   createGoal(expectedToken: StoreToken, input: GoalDraft): Promise<WorkspaceResult>;
@@ -30,6 +36,7 @@ class TauriWorkspaceRepository implements WorkspaceRepository {
   load = async () => normalizeResult(await invoke<WorkspaceResult>("load_workspace"));
   restoreLatestBackup = async (expectedToken?: StoreToken) => normalizeResult(await invoke<WorkspaceResult>("restore_latest_backup", { input: { expectedToken: expectedToken ?? null } }));
   createProject = async (expectedToken: StoreToken, name: string, description: string) => normalizeResult(await invoke<WorkspaceResult>("create_project", { input: { expectedToken, name, description } }));
+  setProjectStatus = async (expectedToken: StoreToken, projectId: string, status: ProjectStatus) => normalizeResult(await invoke<WorkspaceResult>("set_project_status", { input: { expectedToken, projectId, status } }));
   createNote = async (expectedToken: StoreToken, input: { projectId: string; parentId: string | null; kind: NoteKind; title: string }) => normalizeResult(await invoke<WorkspaceResult>("create_note", { input: { expectedToken, ...input } }));
   updateNote = async (expectedToken: StoreToken, input: { noteId: string; title: string; content: string }) => normalizeResult(await invoke<WorkspaceResult>("update_note", { input: { expectedToken, ...input } }));
   createGoal = async (expectedToken: StoreToken, input: GoalDraft) => normalizeResult(await invoke<WorkspaceResult>("create_goal", { input: { expectedToken, type: "numeric", ...input } }));
@@ -145,6 +152,7 @@ export class BrowserDevelopmentRepository implements WorkspaceRepository {
   }
 
   createProject(expectedToken: StoreToken, name: string, description: string) { return this.mutate(expectedToken, (ws) => { const stamp = now(); return { ...ws, projects: [...ws.projects, { id: id("prj"), workspaceId: ws.id, name: required(name, "项目名称"), description: description.trim(), status: "active", createdAt: stamp, updatedAt: stamp }] }; }); }
+  setProjectStatus(expectedToken: StoreToken, projectId: string, status: ProjectStatus) { return this.mutate(expectedToken, (ws) => { if (!ws.projects.some((item) => item.id === projectId)) throw browserError("validation", "项目不存在"); return { ...ws, projects: ws.projects.map((item) => item.id === projectId ? { ...item, status, updatedAt: now() } : item) }; }); }
   createNote(expectedToken: StoreToken, input: { projectId: string; parentId: string | null; kind: NoteKind; title: string }) { return this.mutate(expectedToken, (ws) => { const stamp = now(); if (!ws.projects.some((item) => item.id === input.projectId)) throw browserError("validation", "项目不存在"); if (input.parentId && !ws.notes.some((item) => item.id === input.parentId && item.projectId === input.projectId && item.kind === "folder")) throw browserError("validation", "父级必须是同一项目中的文件夹"); return { ...ws, notes: [...ws.notes, { id: id("note"), ...input, title: required(input.title, "笔记标题"), content: "", sortOrder: ws.notes.filter((item) => item.projectId === input.projectId && item.parentId === input.parentId).length, createdAt: stamp, updatedAt: stamp }] }; }); }
   updateNote(expectedToken: StoreToken, input: { noteId: string; title: string; content: string }) { return this.mutate(expectedToken, (ws) => { if (!ws.notes.some((item) => item.id === input.noteId)) throw browserError("validation", "笔记不存在"); return { ...ws, notes: ws.notes.map((item) => item.id === input.noteId ? { ...item, title: required(input.title, "笔记标题"), content: item.kind === "folder" ? "" : input.content, updatedAt: now() } : item) }; }); }
   createGoal(expectedToken: StoreToken, input: GoalDraft) { return this.mutate(expectedToken, (ws) => { validateSources(ws, input.projectId, input.sourceNoteIds); validateNumericGoal(input.currentValue, input.targetValue); validateDate(input.deadline); const stamp = now(); return { ...ws, goals: [...ws.goals, { id: id("goal"), ...input, type: "numeric", title: required(input.title, "目标名称"), status: "active", createdAt: stamp, updatedAt: stamp }] }; }); }

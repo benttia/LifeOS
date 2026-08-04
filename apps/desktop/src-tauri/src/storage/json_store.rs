@@ -141,6 +141,9 @@ pub(crate) fn apply_domain_mutation(
         DomainMutation::CreateProject { name, description } => {
             workspace.create_project(name, description)?;
         }
+        DomainMutation::SetProjectStatus { project_id, status } => {
+            workspace.set_project_status(&project_id, status)?;
+        }
         DomainMutation::CreateNote {
             project_id,
             parent_id,

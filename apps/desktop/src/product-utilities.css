@@ -1,0 +1,132 @@
+.side-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.archive-list {
+  margin: 12px 8px;
+  color: var(--muted);
+  font-size: 8px;
+}
+
+.archive-list summary {
+  cursor: pointer;
+  padding: 6px 0;
+}
+
+.archive-list > div {
+  align-items: center;
+  display: flex;
+  gap: 6px;
+  justify-content: space-between;
+  padding: 5px 0 5px 9px;
+}
+
+.archive-list button,
+.archive-project-button {
+  border: 0;
+  background: transparent;
+  color: var(--sage-dark);
+  cursor: pointer;
+  font-size: 8px;
+}
+
+.project-header-side {
+  align-items: flex-end;
+  display: grid;
+  gap: 7px;
+  justify-items: end;
+}
+
+.archive-project-button {
+  color: var(--muted);
+}
+
+.search-dialog {
+  gap: 10px;
+  max-height: min(680px, calc(100vh - 40px));
+  width: min(660px, 100%);
+}
+
+.search-input {
+  background: #fffdf8;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--ink);
+  font-size: 11px;
+  outline: 0;
+  padding: 12px 14px;
+  width: 100%;
+}
+
+.search-input:focus {
+  border-color: var(--sage);
+  box-shadow: 0 0 0 3px rgba(127, 152, 117, .12);
+}
+
+.search-results {
+  display: grid;
+  gap: 5px;
+  min-height: 150px;
+  max-height: 430px;
+  overflow: auto;
+}
+
+.search-results > button {
+  align-items: flex-start;
+  background: transparent;
+  border: 0;
+  border-radius: 9px;
+  color: var(--ink);
+  cursor: pointer;
+  display: grid;
+  gap: 10px;
+  grid-template-columns: 42px 1fr;
+  padding: 10px;
+  text-align: left;
+}
+
+.search-results > button:hover,
+.search-results > button:focus {
+  background: #f0ebe1;
+  outline: 0;
+}
+
+.search-results > button > span {
+  background: #dfe7d9;
+  border-radius: 99px;
+  color: var(--sage-dark);
+  font-size: 7px;
+  padding: 4px 6px;
+  text-align: center;
+}
+
+.search-results strong,
+.search-results small {
+  display: block;
+}
+
+.search-results strong {
+  font-size: 10px;
+}
+
+.search-results small {
+  color: var(--muted);
+  font-size: 8px;
+  line-height: 1.55;
+  margin-top: 4px;
+}
+
+.search-dialog footer {
+  color: var(--muted);
+  display: flex;
+  font-size: 8px;
+  justify-content: space-between;
+}
+
+@media (max-width: 680px) {
+  .project-header-side {
+    justify-items: stretch;
+    width: 100%;
+  }
+}

@@ -30,6 +30,7 @@ pub fn run() {
             commands::load_workspace,
             commands::restore_latest_backup,
             commands::create_project,
+            commands::set_project_status,
             commands::create_note,
             commands::update_note,
             commands::create_goal,

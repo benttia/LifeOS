@@ -723,7 +723,7 @@ mod tests {
     }
 
     #[test]
-    fn seven_mutations_each_change_workspace_and_one_entity_and_restart_consistently() {
+    fn eight_mutations_each_change_workspace_and_one_entity_and_restart_consistently() {
         let fixture = fixture(true);
         let mut loaded = fixture.store.load().unwrap();
         loaded = mutate_and_assert_two(
@@ -740,10 +740,19 @@ mod tests {
             .iter()
             .find(|item| item.name == "新增项目")
             .unwrap();
+        let created_project_id = created_project.id.clone();
         assert!(managed_document_paths(&fixture.store.root)
             .unwrap()
             .iter()
             .any(|path| path.contains(&created_project.id) && path.ends_with("项目.md")));
+        loaded = mutate_and_assert_two(
+            &fixture.store,
+            loaded.token,
+            DomainMutation::SetProjectStatus {
+                project_id: created_project_id,
+                status: "archived".into(),
+            },
+        );
         loaded = mutate_and_assert_two(
             &fixture.store,
             loaded.token,

@@ -17,6 +17,10 @@ pub enum DomainMutation {
         name: String,
         description: String,
     },
+    SetProjectStatus {
+        project_id: String,
+        status: String,
+    },
     CreateNote {
         project_id: String,
         parent_id: Option<String>,

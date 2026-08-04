@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { commandErrorOf, mergeStoreNotices, repository, type CommandError, type GoalUpdate, type StoreNotice, type StoreToken, type WorkspaceResult } from "./repository";
+import { commandErrorOf, mergeStoreNotices, repository, sameStoreToken, type CommandError, type GoalUpdate, type StoreNotice, type StoreToken, type WorkspaceResult } from "./repository";
 import { migrationResultOutcome, storageActionVisibility, storageSettingsApi, storageStateLabel, writeFailureRefreshOutcome, type MigrationSummary, type StorageMigrationResult, type StorageStatus } from "./storage-settings";
 import { buildNoteTree, goalProgress, type ActionStatus, type GoalStatus, type NoteKind, type NoteNode, type WorkspaceSnapshot } from "./types";
 
 type Tab = "notes" | "goals" | "actions";
+type ExternalChange = { kind: "changed" | "invalid"; message: string };
+
+const WORKSPACE_MONITOR_INTERVAL_MS = 2500;
 
 export function App() {
   const [store, setStore] = useState<{ snapshot: WorkspaceSnapshot; token: StoreToken; notices: StoreNotice[] } | null>(null);
@@ -14,10 +17,13 @@ export function App() {
   const [failure, setFailure] = useState<CommandError | null>(null);
   const [showProjectForm, setShowProjectForm] = useState(false);
   const [showStorageSettings, setShowStorageSettings] = useState(false);
+  const [showSearch, setShowSearch] = useState(false);
   const [noteDirty, setNoteDirty] = useState(false);
   const [notice, setNotice] = useState("");
+  const [externalChange, setExternalChange] = useState<ExternalChange | null>(null);
   const [actionGoalFilter, setActionGoalFilter] = useState("");
   const [sourceContext, setSourceContext] = useState<{ target: "goals" | "actions"; noteId: string } | null>(null);
+  const [requestedNoteId, setRequestedNoteId] = useState<string | null>(null);
   const storeRef = useRef(store);
   const busyRef = useRef(false);
   const requestRef = useRef(0);
@@ -58,6 +64,16 @@ export function App() {
     return () => window.removeEventListener("beforeunload", warn);
   }, [noteDirty]);
   useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setShowSearch(true);
+      }
+    };
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, []);
+  useEffect(() => {
     if (!window.__TAURI_INTERNALS__) return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
@@ -70,6 +86,42 @@ export function App() {
     }).then((next) => { if (disposed) next(); else unlisten = next; });
     return () => { disposed = true; unlisten?.(); };
   }, [noteDirty]);
+  useEffect(() => {
+    if (!desktop || !store) return;
+    let disposed = false;
+    let checking = false;
+    const check = async () => {
+      if (checking || busyRef.current) return;
+      const current = storeRef.current;
+      if (!current) return;
+      checking = true;
+      try {
+        const latest = await repository.load();
+        if (disposed || storeRef.current !== current) return;
+        setExternalChange(sameStoreToken(current.token, latest.token) ? null : {
+          kind: "changed",
+          message: "检测到工作区文件已被其他应用修改。重新加载后才能继续安全编辑。",
+        });
+      } catch (reason) {
+        if (disposed || storeRef.current !== current) return;
+        const error = commandErrorOf(reason);
+        setExternalChange({
+          kind: "invalid",
+          message: `检测到外部文件变化，但暂时无法读取：${error.message}`,
+        });
+      } finally {
+        checking = false;
+      }
+    };
+    const timer = window.setInterval(() => void check(), WORKSPACE_MONITOR_INTERVAL_MS);
+    const onFocus = () => void check();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [desktop, Boolean(store)]);
 
   const project = workspace?.projects.find((item) => item.id === projectId) ?? null;
 
@@ -104,6 +156,26 @@ export function App() {
 
   function confirmLeave() { return !noteDirty || window.confirm("当前笔记有未保存的修改。放弃修改并继续吗？"); }
   function openProjectForm() { if (confirmLeave()) setShowProjectForm(true); }
+  function archiveProject() {
+    if (!project || !confirmLeave()) return;
+    if (!window.confirm(`归档项目“${project.name}”？项目内容会完整保留，可随时恢复。`)) return;
+    void run(
+      (token) => repository.setProjectStatus(token, project.id, "archived"),
+      (next) => {
+        setProjectId(next.projects.find((item) => item.status !== "archived")?.id ?? null);
+        setNoteDirty(false);
+      },
+      "项目已归档",
+    );
+  }
+  function openSearchResult(result: SearchResult) {
+    if (!confirmLeave()) return;
+    setProjectId(result.projectId);
+    setTab(result.tab);
+    setRequestedNoteId(result.noteId ?? null);
+    setNoteDirty(false);
+    setShowSearch(false);
+  }
   async function reload(skipDirtyConfirm = false): Promise<boolean> {
     if (!skipDirtyConfirm && !confirmLeave()) return false;
     const requestId = beginRequest();
@@ -114,7 +186,7 @@ export function App() {
       if (requestRef.current !== requestId) return false;
       applyResult(result);
       setProjectId((current) => result.snapshot.projects.some((item) => item.id === current) ? current : result.snapshot.projects[0]?.id ?? null);
-      setNoteDirty(false); setNotice("已重新加载本地工作区");
+      setNoteDirty(false); setExternalChange(null); setNotice("已重新加载本地工作区");
       return true;
     } catch (reason) { setFailure(commandErrorOf(reason)); return false; }
     finally { finishRequest(requestId); }
@@ -139,33 +211,80 @@ export function App() {
     <main className="shell">
       <aside className="sidebar">
         <header className="brand"><span className="brand-orb">◒</span><div><strong>LifeOS</strong><small>正式产品 · 本地工作区</small></div></header>
-        <div className="side-heading"><span>项目</span><button aria-label="新建项目" onClick={openProjectForm}>＋</button></div>
+        <div className="side-heading"><span>项目</span><div className="side-actions"><button aria-label="搜索" title="搜索（⌘K）" onClick={() => setShowSearch(true)}>⌕</button><button aria-label="新建项目" onClick={openProjectForm}>＋</button></div></div>
         <nav className="project-nav">
           {workspace.projects.filter((item) => item.status !== "archived").map((item) => <button className={item.id === projectId ? "active" : ""} key={item.id} onClick={() => { if (!confirmLeave()) return; setNoteDirty(false); setActionGoalFilter(""); setProjectId(item.id); setTab("notes"); }}><span>◇</span><div><strong>{item.name}</strong><small>{workspace.notes.filter((note) => note.projectId === item.id && note.kind === "document").length} 篇笔记 · {workspace.actions.filter((action) => action.projectId === item.id && !["completed", "cancelled"].includes(action.status)).length} 项行动</small></div></button>)}
         </nav>
+        {workspace.projects.some((item) => item.status === "archived") && <details className="archive-list"><summary>已归档项目 · {workspace.projects.filter((item) => item.status === "archived").length}</summary>{workspace.projects.filter((item) => item.status === "archived").map((item) => <div key={item.id}><span>{item.name}</span><button disabled={busy} onClick={() => void run((token) => repository.setProjectStatus(token, item.id, "active"), (next) => setProjectId(next.projects.find((project) => project.id === item.id)?.id ?? null), "项目已恢复")}>恢复</button></div>)}</details>}
         <footer className="sidebar-footer"><div><span>本地数据</span><b>Revision {workspace.revision}</b></div><button className="storage-settings-button" disabled={busy} onClick={() => setShowStorageSettings(true)}>⚙ 存储设置</button></footer>
       </aside>
 
       <section className="workspace">
+        {externalChange && <div className="external-change-banner" role="alert"><div><strong>{externalChange.kind === "changed" ? "外部修改待同步" : "外部文件需要处理"}</strong><span>{externalChange.message}</span></div><button className="text-button" disabled={busy} onClick={() => void reload()}>{noteDirty ? "检查并重新加载" : "立即重新加载"}</button></div>}
         {failure && <div className="error-banner" role="alert"><span>{failure.message}{failure.requiresReload ? " 请重新加载后再试。" : ""}</span><div>{failure.canRestoreBackup && <button className="text-button" disabled={busy} onClick={restore}>恢复备份</button>}<button className="text-button" disabled={busy} onClick={() => void reload()}>重新加载</button><button onClick={() => setFailure(null)}>×</button></div></div>}
         {notice && <div className="success-banner" role="status">{notice}<button onClick={() => setNotice("")}>×</button></div>}
         {(store?.notices ?? []).map((item) => <div className="storage-warning" role="status" key={`${item.kind}:${item.txid}`}><div><strong>数据已保存，存储清理待完成</strong><span>{item.message}</span></div><button aria-label="关闭存储警告" onClick={() => setStore((current) => { if (!current) return current; const next = { ...current, notices: current.notices.filter((notice) => !(notice.kind === item.kind && notice.txid === item.txid)) }; storeRef.current = next; return next; })}>×</button></div>)}
         {!project ? <EmptyWorkspace onCreate={openProjectForm} /> : <>
-          <header className="project-header"><div><span className="eyebrow">PROJECT WORKSPACE</span><h1>{project.name}</h1><p>{project.description || "在一个项目里连接资料、方向与下一步行动。"}</p></div><div className="header-stats"><span><b>{workspace.notes.filter((item) => item.projectId === project.id && item.kind === "document").length}</b> 笔记</span><span><b>{workspace.goals.filter((item) => item.projectId === project.id && item.status === "active").length}</b> 目标</span><span><b>{workspace.actions.filter((item) => item.projectId === project.id && !["completed", "cancelled"].includes(item.status)).length}</b> 待办</span></div></header>
-          <nav className="tabs" aria-label="项目内容"><button className={tab === "notes" ? "active" : ""} onClick={() => { if (tab === "notes") return; if (confirmLeave()) { setSourceContext(null); setNoteDirty(false); setTab("notes"); } }}>笔记</button><button className={tab === "goals" ? "active" : ""} onClick={() => { if (tab === "goals") return; if (confirmLeave()) { setSourceContext(null); setNoteDirty(false); setTab("goals"); } }}>目标</button><button className={tab === "actions" ? "active" : ""} onClick={() => { if (tab === "actions") return; if (confirmLeave()) { setSourceContext(null); setNoteDirty(false); setTab("actions"); } }}>行动</button><span className="tab-tools"><button disabled={busy} onClick={() => void reload()}>↻ 重新加载</button></span></nav>
-          {tab === "notes" && <NotesWorkspace workspace={workspace} projectId={project.id} busy={busy} run={run} onDirtyChange={setNoteDirty} onCreateFromNote={(target, noteId) => { if (!confirmLeave()) return; setSourceContext({ target, noteId }); setNoteDirty(false); setTab(target); }} />}
+          <header className="project-header"><div><span className="eyebrow">PROJECT WORKSPACE</span><h1>{project.name}</h1><p>{project.description || "在一个项目里连接资料、方向与下一步行动。"}</p></div><div className="project-header-side"><div className="header-stats"><span><b>{workspace.notes.filter((item) => item.projectId === project.id && item.kind === "document").length}</b> 笔记</span><span><b>{workspace.goals.filter((item) => item.projectId === project.id && item.status === "active").length}</b> 目标</span><span><b>{workspace.actions.filter((item) => item.projectId === project.id && !["completed", "cancelled"].includes(item.status)).length}</b> 待办</span></div><button className="archive-project-button" disabled={busy} onClick={archiveProject}>归档项目</button></div></header>
+          <nav className="tabs" aria-label="项目内容"><button className={tab === "notes" ? "active" : ""} onClick={() => { if (tab === "notes") return; if (confirmLeave()) { setSourceContext(null); setNoteDirty(false); setTab("notes"); } }}>笔记</button><button className={tab === "goals" ? "active" : ""} onClick={() => { if (tab === "goals") return; if (confirmLeave()) { setSourceContext(null); setNoteDirty(false); setTab("goals"); } }}>目标</button><button className={tab === "actions" ? "active" : ""} onClick={() => { if (tab === "actions") return; if (confirmLeave()) { setSourceContext(null); setNoteDirty(false); setTab("actions"); } }}>行动</button><span className="tab-tools"><button onClick={() => setShowSearch(true)}>⌕ 搜索</button><button disabled={busy} onClick={() => void reload()}>↻ 重新加载</button></span></nav>
+          {tab === "notes" && <NotesWorkspace workspace={workspace} projectId={project.id} requestedNoteId={requestedNoteId} busy={busy} run={run} onDirtyChange={setNoteDirty} onCreateFromNote={(target, noteId) => { if (!confirmLeave()) return; setSourceContext({ target, noteId }); setNoteDirty(false); setTab(target); }} />}
           {tab === "goals" && <GoalsWorkspace workspace={workspace} projectId={project.id} busy={busy} run={run} initialSourceNoteId={sourceContext?.target === "goals" ? sourceContext.noteId : null} onShowActions={(goalId) => { setSourceContext(null); setActionGoalFilter(goalId); setTab("actions"); }} />}
           {tab === "actions" && <ActionsWorkspace workspace={workspace} projectId={project.id} busy={busy} run={run} initialSourceNoteId={sourceContext?.target === "actions" ? sourceContext.noteId : null} filterGoalId={actionGoalFilter} onFilterGoalId={setActionGoalFilter} />}
         </>}
       </section>
 
       {showProjectForm && <ProjectDialog busy={busy} onClose={() => setShowProjectForm(false)} onSubmit={(name, description) => run((token) => repository.createProject(token, name, description), (next) => { setProjectId(next.projects.at(-1)?.id ?? null); setShowProjectForm(false); }, "项目已创建") } />}
+      {showSearch && <SearchDialog workspace={workspace} onOpen={openSearchResult} onClose={() => setShowSearch(false)} />}
       {showStorageSettings && <StorageSettingsModal desktop={desktop} busy={busy} execute={executeStorage} confirmDiscard={confirmLeave} onReload={() => reload(true)} onClose={() => setShowStorageSettings(false)} />}
     </main>
   );
 }
 
 type ExecuteStorage = <T>(operation: () => Promise<T>) => Promise<T | null>;
+
+type SearchResult = {
+  id: string;
+  projectId: string;
+  tab: Tab;
+  noteId?: string;
+  kind: string;
+  title: string;
+  excerpt: string;
+};
+
+function SearchDialog({ workspace, onOpen, onClose }: { workspace: WorkspaceSnapshot; onOpen: (result: SearchResult) => void; onClose: () => void }) {
+  const [query, setQuery] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
+  const results = useMemo(() => searchWorkspace(workspace, query), [workspace, query]);
+  useEffect(() => inputRef.current?.focus(), []);
+  useEffect(() => {
+    const close = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [onClose]);
+  return <div className="dialog-backdrop search-backdrop" role="presentation"><section className="dialog search-dialog" role="dialog" aria-modal="true" aria-labelledby="search-title"><button type="button" className="dialog-close" onClick={onClose}>×</button><span className="eyebrow">FULL TEXT SEARCH</span><h2 id="search-title">搜索工作区</h2><input ref={inputRef} className="search-input" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索项目、笔记正文、目标或行动…" /><div className="search-results">{!query.trim() ? <SmallEmpty text="输入关键词开始搜索，快捷键 ⌘K。" /> : results.length ? results.map((result) => <button key={`${result.kind}:${result.id}`} onClick={() => onOpen(result)}><span>{result.kind}</span><div><strong>{result.title}</strong><small>{result.excerpt}</small></div></button>) : <SmallEmpty text="没有找到匹配内容。" />}</div><footer>{query.trim() && <span>找到 {results.length} 项结果</span>}<small>当前搜索活动项目中的项目、笔记、目标和行动</small></footer></section></div>;
+}
+
+export function searchWorkspace(workspace: WorkspaceSnapshot, rawQuery: string): SearchResult[] {
+  const query = rawQuery.trim().toLocaleLowerCase("zh-CN");
+  if (!query) return [];
+  const activeProjectIds = new Set(workspace.projects.filter((project) => project.status !== "archived").map((project) => project.id));
+  const projectName = (projectId: string) => workspace.projects.find((project) => project.id === projectId)?.name ?? "未知项目";
+  const matches = (...values: Array<string | null | undefined>) => values.some((value) => value?.toLocaleLowerCase("zh-CN").includes(query));
+  const excerpt = (value: string, fallback: string) => {
+    const normalized = value.replace(/\s+/g, " ").trim();
+    if (!normalized) return fallback;
+    const index = normalized.toLocaleLowerCase("zh-CN").indexOf(query);
+    const start = Math.max(0, index - 28);
+    return `${start > 0 ? "…" : ""}${normalized.slice(start, start + 90)}${start + 90 < normalized.length ? "…" : ""}`;
+  };
+  const results: SearchResult[] = [];
+  workspace.projects.filter((project) => project.status !== "archived" && matches(project.name, project.description)).forEach((project) => results.push({ id: project.id, projectId: project.id, tab: "notes", kind: "项目", title: project.name, excerpt: excerpt(project.description, "项目工作区") }));
+  workspace.notes.filter((note) => activeProjectIds.has(note.projectId) && matches(note.title, note.content)).forEach((note) => results.push({ id: note.id, projectId: note.projectId, tab: "notes", noteId: note.id, kind: note.kind === "folder" ? "文件夹" : "笔记", title: note.title, excerpt: excerpt(note.content, projectName(note.projectId)) }));
+  workspace.goals.filter((goal) => activeProjectIds.has(goal.projectId) && matches(goal.title, goal.unit)).forEach((goal) => results.push({ id: goal.id, projectId: goal.projectId, tab: "goals", kind: "目标", title: goal.title, excerpt: `${projectName(goal.projectId)} · ${goal.status}` }));
+  workspace.actions.filter((action) => activeProjectIds.has(action.projectId) && matches(action.title)).forEach((action) => results.push({ id: action.id, projectId: action.projectId, tab: "actions", kind: "行动", title: action.title, excerpt: `${projectName(action.projectId)} · ${action.status}` }));
+  return results.slice(0, 100);
+}
 
 function StorageSettingsModal({ desktop, busy, execute, confirmDiscard, onReload, onClose }: { desktop: boolean; busy: boolean; execute: ExecuteStorage; confirmDiscard: () => boolean; onReload: () => Promise<boolean>; onClose: () => void }) {
   const [status, setStatus] = useState<StorageStatus | null>(null);
@@ -292,7 +411,7 @@ function ProjectDialog({ busy, onClose, onSubmit }: { busy: boolean; onClose: ()
 
 type Run = (operation: (token: StoreToken) => Promise<WorkspaceResult>, after?: (next: WorkspaceSnapshot) => void, success?: string) => Promise<void>;
 
-function NotesWorkspace({ workspace, projectId, busy, run, onDirtyChange, onCreateFromNote }: { workspace: WorkspaceSnapshot; projectId: string; busy: boolean; run: Run; onDirtyChange: (dirty: boolean) => void; onCreateFromNote: (target: "goals" | "actions", noteId: string) => void }) {
+function NotesWorkspace({ workspace, projectId, requestedNoteId, busy, run, onDirtyChange, onCreateFromNote }: { workspace: WorkspaceSnapshot; projectId: string; requestedNoteId: string | null; busy: boolean; run: Run; onDirtyChange: (dirty: boolean) => void; onCreateFromNote: (target: "goals" | "actions", noteId: string) => void }) {
   const tree = useMemo(() => buildNoteTree(workspace.notes, projectId), [workspace.notes, projectId]);
   const projectNotes = workspace.notes.filter((item) => item.projectId === projectId);
   const [noteId, setNoteId] = useState<string | null>(projectNotes.find((item) => item.kind === "document")?.id ?? null);
@@ -303,6 +422,7 @@ function NotesWorkspace({ workspace, projectId, busy, run, onDirtyChange, onCrea
 
   useEffect(() => { setTitle(selected?.title ?? ""); setContent(selected?.content ?? ""); }, [selected?.id, selected?.title, selected?.content]);
   useEffect(() => { const first = workspace.notes.find((item) => item.projectId === projectId && item.kind === "document"); setNoteId(first?.id ?? null); setParentId(null); setNewTitle(""); onDirtyChange(false); }, [projectId]);
+  useEffect(() => { if (requestedNoteId && workspace.notes.some((item) => item.id === requestedNoteId && item.projectId === projectId)) setNoteId(requestedNoteId); }, [requestedNoteId, projectId, workspace.notes]);
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
 
   function selectNote(id: string) { if (dirty && !window.confirm("当前笔记有未保存的修改。放弃修改并切换吗？")) return; setNoteId(id); }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BrowserDevelopmentRepository, commandErrorOf, mergeStoreNotices, type BrowserLockManager, type CommandError, type StoreNotice } from "./repository";
+import { BrowserDevelopmentRepository, commandErrorOf, mergeStoreNotices, sameStoreToken, type BrowserLockManager, type CommandError, type StoreNotice } from "./repository";
 
 class MemoryStorage implements Storage {
   private values = new Map<string, string>();
@@ -25,6 +25,13 @@ class TestLockManager implements BrowserLockManager {
 }
 
 describe("browser development repository store contract", () => {
+  it("compares both revision and persisted generation when monitoring external edits", () => {
+    const token = { workspaceRevision: 3, generationSha256: "generation-a" };
+    expect(sameStoreToken(token, { ...token })).toBe(true);
+    expect(sameStoreToken(token, { ...token, workspaceRevision: 4 })).toBe(false);
+    expect(sameStoreToken(token, { ...token, generationSha256: "generation-b" })).toBe(false);
+  });
+
   it("returns a SHA-256 generation token and advances it with the revision", async () => {
     const repository = new BrowserDevelopmentRepository(new MemoryStorage(), new TestLockManager());
     const initial = await repository.load();
@@ -36,6 +43,20 @@ describe("browser development repository store contract", () => {
     expect(saved.token.workspaceRevision).toBe(1);
     expect(saved.token.generationSha256).not.toBe(initial.token.generationSha256);
     expect(saved.notices).toEqual([]);
+  });
+
+  it("archives and restores projects without deleting their content", async () => {
+    const repository = new BrowserDevelopmentRepository(new MemoryStorage(), new TestLockManager());
+    const initial = await repository.load();
+    const project = await repository.createProject(initial.token, "可归档项目", "");
+    const projectId = project.snapshot.projects[0].id;
+    const note = await repository.createNote(project.token, { projectId, parentId: null, kind: "document", title: "保留的笔记" });
+    const archived = await repository.setProjectStatus(note.token, projectId, "archived");
+    expect(archived.snapshot.projects[0].status).toBe("archived");
+    expect(archived.snapshot.notes).toHaveLength(1);
+    const restored = await repository.setProjectStatus(archived.token, projectId, "active");
+    expect(restored.snapshot.projects[0].status).toBe("active");
+    expect(restored.snapshot.notes[0].title).toBe("保留的笔记");
   });
 
   it("rejects same-revision bytes changed by another browser context", async () => {

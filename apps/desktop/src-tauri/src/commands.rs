@@ -438,6 +438,14 @@ pub struct CreateProjectInput {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SetProjectStatusInput {
+    expected_token: StoreToken,
+    project_id: String,
+    status: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CreateNoteInput {
     expected_token: StoreToken,
     project_id: String,
@@ -706,6 +714,24 @@ pub fn create_project(
             DomainMutation::CreateProject {
                 name: input.name,
                 description: input.description,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+pub fn set_project_status(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: SetProjectStatusInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::SetProjectStatus {
+                project_id: input.project_id,
+                status: input.status,
             },
         )
     })
