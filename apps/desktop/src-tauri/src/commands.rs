@@ -10,8 +10,13 @@ use crate::{
     AppState,
 };
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::OsString,
+    path::{Component, Path, PathBuf},
+};
 use tauri::{AppHandle, Manager, State};
+
+const APP_DATA_DIR_OVERRIDE_ENV: &str = "LIFEOS_APP_DATA_DIR";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -521,12 +526,45 @@ pub struct MigrationTransactionInput {
     txid: String,
 }
 
+fn resolve_app_data_dir(
+    default: PathBuf,
+    override_value: Option<OsString>,
+) -> Result<PathBuf, CommandError> {
+    let Some(raw_override) = override_value else {
+        return Ok(default);
+    };
+    let override_path = PathBuf::from(raw_override);
+    let invalid_shape = !override_path.is_absolute()
+        || override_path.parent().is_none()
+        || override_path
+            .components()
+            .any(|component| matches!(component, Component::CurDir | Component::ParentDir));
+    if invalid_shape {
+        return Err(CommandError::from(StoreError::Io(
+            "application data directory override invalid".into(),
+        )));
+    }
+    match std::fs::symlink_metadata(&override_path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            Err(CommandError::from(StoreError::Io(
+                "application data directory override invalid".into(),
+            )))
+        }
+        Ok(_) => Ok(override_path),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(override_path),
+        Err(_) => Err(CommandError::from(StoreError::Io(
+            "application data directory override unavailable".into(),
+        ))),
+    }
+}
+
 fn app_data_dir(app: &AppHandle) -> Result<PathBuf, CommandError> {
-    app.path().app_data_dir().map_err(|_| {
+    let default = app.path().app_data_dir().map_err(|_| {
         CommandError::from(StoreError::Io(
             "application data directory unavailable".into(),
         ))
-    })
+    })?;
+    resolve_app_data_dir(default, std::env::var_os(APP_DATA_DIR_OVERRIDE_ENV))
 }
 
 fn repository(app: &AppHandle) -> Result<RepositoryRouter, CommandError> {
@@ -820,6 +858,73 @@ mod tests {
         router::RepositoryRouter,
     };
     use crate::vault::{MigrationMapping, VaultConflict};
+
+    #[test]
+    fn app_data_override_uses_an_explicit_safe_absolute_directory() {
+        let default = PathBuf::from("/default/lifeos");
+        let directory = tempfile::tempdir().unwrap();
+
+        assert_eq!(
+            resolve_app_data_dir(default.clone(), None).unwrap(),
+            default
+        );
+        assert_eq!(
+            resolve_app_data_dir(
+                PathBuf::from("/unused/default"),
+                Some(directory.path().as_os_str().to_owned()),
+            )
+            .unwrap(),
+            directory.path()
+        );
+
+        let future_directory = directory.path().join("future");
+        assert_eq!(
+            resolve_app_data_dir(
+                PathBuf::from("/unused/default"),
+                Some(future_directory.as_os_str().to_owned()),
+            )
+            .unwrap(),
+            future_directory
+        );
+    }
+
+    #[test]
+    fn app_data_override_rejects_broad_ambiguous_or_non_directory_targets() {
+        let default = PathBuf::from("/default/lifeos");
+        for invalid in ["", ".", "relative/path", "/", "/private/tmp/../escape"] {
+            let error =
+                resolve_app_data_dir(default.clone(), Some(OsString::from(invalid))).unwrap_err();
+            assert_eq!(error.code, "io");
+            assert_eq!(error.message, "本地存储暂时不可用，请稍后重试");
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("not-a-directory");
+        std::fs::write(&file, b"evidence").unwrap();
+        let error = resolve_app_data_dir(default, Some(file.into_os_string())).unwrap_err();
+        assert_eq!(error.code, "io");
+        assert_eq!(error.message, "本地存储暂时不可用，请稍后重试");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn app_data_override_rejects_a_symlink_target() {
+        use std::os::unix::fs::symlink;
+
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("target");
+        let link = directory.path().join("link");
+        std::fs::create_dir(&target).unwrap();
+        symlink(&target, &link).unwrap();
+
+        let error = resolve_app_data_dir(
+            PathBuf::from("/default/lifeos"),
+            Some(link.into_os_string()),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "io");
+        assert_eq!(error.message, "本地存储暂时不可用，请稍后重试");
+    }
 
     #[test]
     fn workspace_result_serialization_hides_connection_details() {
