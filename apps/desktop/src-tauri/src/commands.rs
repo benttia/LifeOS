@@ -677,6 +677,50 @@ pub struct SetFinanceTransactionStatusInput {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct InitializeHabitDefaultsInput {
+    expected_token: StoreToken,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveHabitInput {
+    expected_token: StoreToken,
+    habit_id: Option<String>,
+    name: String,
+    group: String,
+    rule_text: Option<String>,
+    frequency_type: String,
+    weekdays: Vec<u8>,
+    weekly_target: Option<u8>,
+    start_date: String,
+    active: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordHabitLogInput {
+    expected_token: StoreToken,
+    habit_id: String,
+    date: String,
+    status: String,
+    note: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClearHabitLogInput {
+    expected_token: StoreToken,
+    habit_id: String,
+    date: String,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetHabitPausedInput {
+    expected_token: StoreToken,
+    habit_id: String,
+    paused: bool,
+    date: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RestoreLatestBackupInput {
     expected_token: Option<StoreToken>,
 }
@@ -1444,6 +1488,103 @@ pub fn set_finance_transaction_status(
 }
 
 #[tauri::command]
+pub fn initialize_habit_defaults(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: InitializeHabitDefaultsInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::InitializeHabitDefaults,
+        )
+    })
+}
+
+#[tauri::command]
+pub fn save_habit(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: SaveHabitInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::SaveHabit {
+                habit_id: input.habit_id,
+                name: input.name,
+                group: input.group,
+                rule_text: input.rule_text,
+                frequency_type: input.frequency_type,
+                weekdays: input.weekdays,
+                weekly_target: input.weekly_target,
+                start_date: input.start_date,
+                active: input.active,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+pub fn record_habit_log(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: RecordHabitLogInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::RecordHabitLog {
+                habit_id: input.habit_id,
+                date: input.date,
+                status: input.status,
+                note: input.note,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+pub fn clear_habit_log(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: ClearHabitLogInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::ClearHabitLog {
+                habit_id: input.habit_id,
+                date: input.date,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+pub fn set_habit_paused(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: SetHabitPausedInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::SetHabitPaused {
+                habit_id: input.habit_id,
+                paused: input.paused,
+                date: input.date,
+            },
+        )
+    })
+}
+
+#[tauri::command]
 pub fn restore_latest_backup(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1850,11 +1991,15 @@ mod tests {
             b"corrupt current workspace again",
         )
         .unwrap();
-        std::fs::write(
-            directory.path().join("lifeos/workspace-v1.json.backup.1"),
-            b"corrupt backup",
-        )
-        .unwrap();
+        for slot in 1..=3 {
+            std::fs::write(
+                directory
+                    .path()
+                    .join(format!("lifeos/workspace-v1.json.backup.{slot}")),
+                b"corrupt backup",
+            )
+            .unwrap();
+        }
         let error = load_store(&router).unwrap_err();
         assert_eq!(error.code, "repository");
         assert!(!error.can_restore_backup);

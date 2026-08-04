@@ -1,4 +1,4 @@
-use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path};
@@ -29,6 +29,12 @@ pub struct WorkspaceSnapshot {
     pub project_budgets: Vec<ProjectBudget>,
     #[serde(default)]
     pub finance_transactions: Vec<FinanceTransaction>,
+    #[serde(default)]
+    pub habits: Vec<Habit>,
+    #[serde(default)]
+    pub habit_logs: Vec<HabitLog>,
+    #[serde(default)]
+    pub habit_pauses: Vec<HabitPause>,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
     pub created_at: String,
@@ -176,6 +182,48 @@ pub struct FinanceTransaction {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Habit {
+    pub id: String,
+    pub name: String,
+    pub group: String,
+    pub rule_text: Option<String>,
+    pub frequency_type: String,
+    #[serde(default)]
+    pub weekdays: Vec<u8>,
+    pub weekly_target: Option<u8>,
+    pub start_date: String,
+    pub active: bool,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HabitLog {
+    pub id: String,
+    pub habit_id: String,
+    pub date: String,
+    pub status: String,
+    pub note: Option<String>,
+    pub recorded_at: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HabitPause {
+    pub id: String,
+    pub habit_id: String,
+    pub start_date: String,
+    /// Exclusive. None means the pause is currently open.
+    pub end_date: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Note {
@@ -260,6 +308,9 @@ impl Default for WorkspaceSnapshot {
             finance_categories: vec![],
             project_budgets: vec![],
             finance_transactions: vec![],
+            habits: vec![],
+            habit_logs: vec![],
+            habit_pauses: vec![],
             attachments: vec![],
             created_at: stamp.clone(),
             updated_at: stamp,
@@ -267,6 +318,9 @@ impl Default for WorkspaceSnapshot {
         snapshot
             .initialize_finance_defaults()
             .expect("default finance configuration must be valid");
+        snapshot
+            .initialize_habit_defaults()
+            .expect("default habit configuration must be valid");
         snapshot
     }
 }
@@ -318,6 +372,16 @@ impl WorkspaceSnapshot {
         for transaction in &self.finance_transactions {
             register_id(&mut ids, &transaction.id, "财务流水")?;
         }
+        for habit in &self.habits {
+            register_id(&mut ids, &habit.id, "习惯")?;
+        }
+        for log in &self.habit_logs {
+            register_id(&mut ids, &log.id, "习惯记录")?;
+        }
+        for pause in &self.habit_pauses {
+            register_id(&mut ids, &pause.id, "习惯暂停")?;
+        }
+        self.validate_habits()?;
         for attachment in &self.attachments {
             register_id(&mut ids, &attachment.id, "附件")?;
         }
@@ -1940,6 +2004,358 @@ impl WorkspaceSnapshot {
         Ok(())
     }
 
+    pub fn initialize_habit_defaults(&mut self) -> Result<(), String> {
+        if !self.habits.is_empty() {
+            return Ok(());
+        }
+        let start_date = Utc::now().date_naive().format("%Y-%m-%d").to_string();
+        for (name, group, rule_text, frequency_type, weekdays, weekly_target) in [
+            (
+                "23:00睡觉",
+                "health",
+                Some("23:00前入睡"),
+                "daily",
+                vec![],
+                None,
+            ),
+            ("泡脚", "health", None, "daily", vec![], None),
+            ("服药", "health", None, "daily", vec![], None),
+            ("护肤", "health", None, "daily", vec![], None),
+            ("健身", "health", None, "weekly_target", vec![], Some(3)),
+            ("羽毛球", "health", None, "weekly_target", vec![], Some(1)),
+            (
+                "公考复习",
+                "growth",
+                Some("至少30分钟"),
+                "daily",
+                vec![],
+                None,
+            ),
+            ("自媒体推进", "growth", None, "daily", vec![], None),
+            ("账目确认", "growth", None, "daily", vec![], None),
+        ] {
+            self.save_habit(
+                None,
+                name.into(),
+                group.into(),
+                rule_text.map(str::to_string),
+                frequency_type.into(),
+                weekdays,
+                weekly_target,
+                start_date.clone(),
+                true,
+            )?;
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_habit(
+        &mut self,
+        habit_id: Option<String>,
+        name: String,
+        group: String,
+        rule_text: Option<String>,
+        frequency_type: String,
+        mut weekdays: Vec<u8>,
+        weekly_target: Option<u8>,
+        start_date: String,
+        active: bool,
+    ) -> Result<String, String> {
+        let name = required(name, "习惯名称", 60)?;
+        let group = required(group, "习惯分组", 40)?;
+        validate_deadline(Some(&start_date))?;
+        require_enum(
+            &frequency_type,
+            &["daily", "weekdays", "weekly_target"],
+            "习惯频率",
+        )?;
+        weekdays.sort_unstable();
+        weekdays.dedup();
+        match frequency_type.as_str() {
+            "daily" if !weekdays.is_empty() || weekly_target.is_some() => {
+                return Err("每日习惯不能设置星期或周目标".into())
+            }
+            "weekdays"
+                if weekdays.is_empty()
+                    || weekdays.iter().any(|day| !(1..=7).contains(day))
+                    || weekly_target.is_some() =>
+            {
+                return Err("指定星期习惯必须选择 1—7 中的至少一天".into())
+            }
+            "weekly_target"
+                if !weekdays.is_empty()
+                    || weekly_target.is_none_or(|target| target == 0 || target > 7) =>
+            {
+                return Err("每周目标必须为 1—7 次".into())
+            }
+            _ => {}
+        }
+        let stamp = now();
+        let rule_text = clean_optional(rule_text, 120)?;
+        if let Some(habit_id) = habit_id {
+            let habit = self
+                .habits
+                .iter_mut()
+                .find(|item| item.id == habit_id)
+                .ok_or("习惯不存在")?;
+            habit.name = name;
+            habit.group = group;
+            habit.rule_text = rule_text;
+            habit.frequency_type = frequency_type;
+            habit.weekdays = weekdays;
+            habit.weekly_target = weekly_target;
+            habit.start_date = start_date;
+            habit.active = active;
+            habit.updated_at = stamp;
+            Ok(habit_id)
+        } else {
+            let id = new_id("habit");
+            self.habits.push(Habit {
+                id: id.clone(),
+                name,
+                group,
+                rule_text,
+                frequency_type,
+                weekdays,
+                weekly_target,
+                start_date,
+                active,
+                created_at: stamp.clone(),
+                updated_at: stamp,
+            });
+            Ok(id)
+        }
+    }
+
+    pub fn record_habit_log(
+        &mut self,
+        habit_id: &str,
+        date: String,
+        status: String,
+        note: Option<String>,
+    ) -> Result<String, String> {
+        validate_deadline(Some(&date))?;
+        require_enum(&status, &["completed", "missed"], "习惯记录状态")?;
+        let habit = self
+            .habits
+            .iter()
+            .find(|item| item.id == habit_id && item.active)
+            .ok_or("习惯不存在或已停用")?;
+        if date < habit.start_date {
+            return Err("记录日期不能早于习惯开始日期".into());
+        }
+        if !habit_scheduled_on(habit, &date)? {
+            return Err("非计划日不能记录结果".into());
+        }
+        if self.habit_pauses.iter().any(|pause| {
+            pause.habit_id == habit_id
+                && date >= pause.start_date
+                && pause.end_date.as_ref().is_none_or(|end| date < *end)
+        }) {
+            return Err("暂停日期不能记录结果".into());
+        }
+        let stamp = now();
+        let note = clean_optional(note, 300)?;
+        if let Some(log) = self
+            .habit_logs
+            .iter_mut()
+            .find(|item| item.habit_id == habit_id && item.date == date)
+        {
+            log.status = status;
+            log.note = note;
+            log.recorded_at = stamp.clone();
+            log.updated_at = stamp;
+            return Ok(log.id.clone());
+        }
+        let id = new_id("habitlog");
+        self.habit_logs.push(HabitLog {
+            id: id.clone(),
+            habit_id: habit_id.into(),
+            date,
+            status,
+            note,
+            recorded_at: stamp.clone(),
+            created_at: stamp.clone(),
+            updated_at: stamp,
+        });
+        Ok(id)
+    }
+
+    pub fn clear_habit_log(&mut self, habit_id: &str, date: &str) -> Result<(), String> {
+        validate_deadline(Some(date))?;
+        let before = self.habit_logs.len();
+        self.habit_logs
+            .retain(|item| !(item.habit_id == habit_id && item.date == date));
+        (self.habit_logs.len() < before)
+            .then_some(())
+            .ok_or_else(|| "该日期没有习惯记录".into())
+    }
+
+    pub fn set_habit_paused(
+        &mut self,
+        habit_id: &str,
+        paused: bool,
+        date: String,
+    ) -> Result<(), String> {
+        validate_deadline(Some(&date))?;
+        let habit = self
+            .habits
+            .iter()
+            .find(|item| item.id == habit_id && item.active)
+            .ok_or("习惯不存在或已停用")?;
+        if date < habit.start_date {
+            return Err("暂停日期不能早于习惯开始日期".into());
+        }
+        let open = self
+            .habit_pauses
+            .iter()
+            .position(|item| item.habit_id == habit_id && item.end_date.is_none());
+        let stamp = now();
+        if paused {
+            if open.is_some() {
+                return Err("习惯已经处于暂停状态".into());
+            }
+            let id = new_id("habitpause");
+            self.habit_pauses.push(HabitPause {
+                id,
+                habit_id: habit_id.into(),
+                start_date: date,
+                end_date: None,
+                created_at: stamp.clone(),
+                updated_at: stamp,
+            });
+        } else {
+            let index = open.ok_or("习惯当前未暂停")?;
+            if date < self.habit_pauses[index].start_date {
+                return Err("恢复日期不能早于暂停日期".into());
+            }
+            self.habit_pauses[index].end_date = Some(date);
+            self.habit_pauses[index].updated_at = stamp;
+        }
+        Ok(())
+    }
+
+    fn validate_habits(&self) -> Result<(), String> {
+        let habits: HashMap<&str, &Habit> = self
+            .habits
+            .iter()
+            .map(|item| (item.id.as_str(), item))
+            .collect();
+        for habit in &self.habits {
+            required(habit.name.clone(), "习惯名称", 60)?;
+            required(habit.group.clone(), "习惯分组", 40)?;
+            validate_deadline(Some(&habit.start_date))?;
+            require_enum(
+                &habit.frequency_type,
+                &["daily", "weekdays", "weekly_target"],
+                "习惯频率",
+            )?;
+            let mut days = habit.weekdays.clone();
+            days.sort_unstable();
+            days.dedup();
+            match habit.frequency_type.as_str() {
+                "daily" if !habit.weekdays.is_empty() || habit.weekly_target.is_some() => {
+                    return Err(format!("习惯 {} 的每日频率配置无效", habit.id))
+                }
+                "weekdays"
+                    if days != habit.weekdays
+                        || days.is_empty()
+                        || days.iter().any(|day| !(1..=7).contains(day))
+                        || habit.weekly_target.is_some() =>
+                {
+                    return Err(format!("习惯 {} 的指定星期配置无效", habit.id))
+                }
+                "weekly_target"
+                    if !days.is_empty()
+                        || habit
+                            .weekly_target
+                            .is_none_or(|target| target == 0 || target > 7) =>
+                {
+                    return Err(format!("习惯 {} 的每周目标配置无效", habit.id))
+                }
+                _ => {}
+            }
+            if habit
+                .rule_text
+                .as_ref()
+                .is_some_and(|value| value.chars().count() > 120)
+            {
+                return Err(format!("习惯 {} 的达标条件过长", habit.id));
+            }
+            validate_timestamp(&habit.created_at, "习惯创建时间")?;
+            validate_timestamp(&habit.updated_at, "习惯更新时间")?;
+        }
+        let mut slots = HashSet::new();
+        for log in &self.habit_logs {
+            let habit = habits
+                .get(log.habit_id.as_str())
+                .ok_or_else(|| format!("习惯记录 {} 引用了不存在的习惯", log.id))?;
+            validate_deadline(Some(&log.date))?;
+            require_enum(&log.status, &["completed", "missed"], "习惯记录状态")?;
+            if log.date < habit.start_date || !habit_scheduled_on(habit, &log.date)? {
+                return Err(format!("习惯记录 {} 的归属日期无效", log.id));
+            }
+            if !slots.insert((log.habit_id.as_str(), log.date.as_str())) {
+                return Err(format!(
+                    "习惯 {} 在 {} 存在重复有效记录",
+                    log.habit_id, log.date
+                ));
+            }
+            if log
+                .note
+                .as_ref()
+                .is_some_and(|value| value.chars().count() > 300)
+            {
+                return Err(format!("习惯记录 {} 的备注过长", log.id));
+            }
+            validate_timestamp(&log.recorded_at, "习惯实际录入时间")?;
+            validate_timestamp(&log.created_at, "习惯记录创建时间")?;
+            validate_timestamp(&log.updated_at, "习惯记录更新时间")?;
+        }
+        for pause in &self.habit_pauses {
+            let habit = habits
+                .get(pause.habit_id.as_str())
+                .ok_or_else(|| format!("习惯暂停 {} 引用了不存在的习惯", pause.id))?;
+            validate_deadline(Some(&pause.start_date))?;
+            validate_deadline(pause.end_date.as_deref())?;
+            if pause.start_date < habit.start_date
+                || pause
+                    .end_date
+                    .as_ref()
+                    .is_some_and(|end| end < &pause.start_date)
+            {
+                return Err(format!("习惯暂停 {} 的日期范围无效", pause.id));
+            }
+            validate_timestamp(&pause.created_at, "习惯暂停创建时间")?;
+            validate_timestamp(&pause.updated_at, "习惯暂停更新时间")?;
+        }
+        for (index, left) in self.habit_pauses.iter().enumerate() {
+            for right in self
+                .habit_pauses
+                .iter()
+                .skip(index + 1)
+                .filter(|item| item.habit_id == left.habit_id)
+            {
+                let left_end = left.end_date.as_deref().unwrap_or("9999-12-31");
+                let right_end = right.end_date.as_deref().unwrap_or("9999-12-31");
+                if left.start_date.as_str() < right_end && right.start_date.as_str() < left_end {
+                    return Err(format!("习惯 {} 存在重叠暂停区间", left.habit_id));
+                }
+            }
+        }
+        for log in &self.habit_logs {
+            if self.habit_pauses.iter().any(|pause| {
+                pause.habit_id == log.habit_id
+                    && log.date >= pause.start_date
+                    && pause.end_date.as_ref().is_none_or(|end| log.date < *end)
+            }) {
+                return Err(format!("习惯记录 {} 位于暂停区间", log.id));
+            }
+        }
+        Ok(())
+    }
+
     fn require_time_links(
         &self,
         project_id: Option<&str>,
@@ -2061,6 +2477,17 @@ pub fn touch(snapshot: &mut WorkspaceSnapshot) {
 }
 fn now() -> String {
     Utc::now().to_rfc3339()
+}
+fn habit_scheduled_on(habit: &Habit, date: &str) -> Result<bool, String> {
+    let parsed = NaiveDate::parse_from_str(date, "%Y-%m-%d")
+        .map_err(|_| "习惯日期必须是有效的 YYYY-MM-DD 日期".to_string())?;
+    Ok(match habit.frequency_type.as_str() {
+        "daily" | "weekly_target" => true,
+        "weekdays" => habit
+            .weekdays
+            .contains(&(parsed.weekday().number_from_monday() as u8)),
+        _ => false,
+    })
 }
 fn new_id(prefix: &str) -> String {
     format!("{}_{}", prefix, Ulid::new())
@@ -2816,6 +3243,9 @@ mod tests {
         value.as_object_mut().unwrap().remove("financeCategories");
         value.as_object_mut().unwrap().remove("projectBudgets");
         value.as_object_mut().unwrap().remove("financeTransactions");
+        value.as_object_mut().unwrap().remove("habits");
+        value.as_object_mut().unwrap().remove("habitLogs");
+        value.as_object_mut().unwrap().remove("habitPauses");
         value["projects"][0]
             .as_object_mut()
             .unwrap()
@@ -2836,7 +3266,82 @@ mod tests {
         assert!(restored.finance_categories.is_empty());
         assert!(restored.project_budgets.is_empty());
         assert!(restored.finance_transactions.is_empty());
+        assert!(restored.habits.is_empty());
+        assert!(restored.habit_logs.is_empty());
+        assert!(restored.habit_pauses.is_empty());
         assert_eq!(restored.projects[0].workflow_id, None);
         restored.validate().unwrap();
+    }
+
+    #[test]
+    fn habit_checkin_backfill_pause_and_frequency_form_one_consistent_history() {
+        let mut ws = WorkspaceSnapshot::default();
+        assert_eq!(ws.habits.len(), 9);
+        let sleep = ws
+            .habits
+            .iter()
+            .find(|item| item.name == "23:00睡觉")
+            .unwrap()
+            .id
+            .clone();
+        ws.habits
+            .iter_mut()
+            .find(|item| item.id == sleep)
+            .unwrap()
+            .start_date = "2026-08-01".into();
+        ws.record_habit_log(&sleep, "2026-08-01".into(), "completed".into(), None)
+            .unwrap();
+        ws.record_habit_log(
+            &sleep,
+            "2026-08-01".into(),
+            "missed".into(),
+            Some("补充事实".into()),
+        )
+        .unwrap();
+        assert_eq!(
+            ws.habit_logs
+                .iter()
+                .filter(|item| item.habit_id == sleep && item.date == "2026-08-01")
+                .count(),
+            1
+        );
+        assert_eq!(
+            ws.habit_logs
+                .iter()
+                .find(|item| item.habit_id == sleep)
+                .unwrap()
+                .status,
+            "missed"
+        );
+        ws.set_habit_paused(&sleep, true, "2026-08-02".into())
+            .unwrap();
+        assert!(ws
+            .record_habit_log(&sleep, "2026-08-02".into(), "completed".into(), None)
+            .unwrap_err()
+            .contains("暂停"));
+        ws.set_habit_paused(&sleep, false, "2026-08-03".into())
+            .unwrap();
+        ws.record_habit_log(&sleep, "2026-08-03".into(), "completed".into(), None)
+            .unwrap();
+        let weekdays = ws
+            .save_habit(
+                None,
+                "工作日阅读".into(),
+                "growth".into(),
+                None,
+                "weekdays".into(),
+                vec![1, 3, 5],
+                None,
+                "2026-08-01".into(),
+                true,
+            )
+            .unwrap();
+        assert!(ws
+            .record_habit_log(&weekdays, "2026-08-04".into(), "completed".into(), None)
+            .unwrap_err()
+            .contains("非计划日"));
+        ws.record_habit_log(&weekdays, "2026-08-05".into(), "completed".into(), None)
+            .unwrap();
+        ws.validate().unwrap();
     }
 }

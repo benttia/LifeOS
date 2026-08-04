@@ -168,6 +168,33 @@ pub enum DomainMutation {
         transaction_id: String,
         status: String,
     },
+    InitializeHabitDefaults,
+    SaveHabit {
+        habit_id: Option<String>,
+        name: String,
+        group: String,
+        rule_text: Option<String>,
+        frequency_type: String,
+        weekdays: Vec<u8>,
+        weekly_target: Option<u8>,
+        start_date: String,
+        active: bool,
+    },
+    RecordHabitLog {
+        habit_id: String,
+        date: String,
+        status: String,
+        note: Option<String>,
+    },
+    ClearHabitLog {
+        habit_id: String,
+        date: String,
+    },
+    SetHabitPaused {
+        habit_id: String,
+        paused: bool,
+        date: String,
+    },
 }
 
 #[derive(Debug, Clone)]

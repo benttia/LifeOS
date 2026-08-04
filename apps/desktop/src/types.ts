@@ -15,12 +15,17 @@ export type FinanceAccount = { id: string; name: string; type: "cash" | "bank" |
 export type FinanceCategory = { id: string; name: string; kind: "expense" | "income"; active: boolean; createdAt: string; updatedAt: string };
 export type ProjectBudget = { id: string; projectId: string; name: string; amountMinor: number; currency: "CNY"; categoryId: string | null; startDate: string; endDate: string | null; status: "active" | "closed"; createdAt: string; updatedAt: string };
 export type FinanceTransaction = { id: string; type: "expense" | "income" | "transfer" | "refund"; occurredAt: string; amountMinor: number; currency: "CNY"; accountId: string; targetAccountId: string | null; channel: "wechat" | "alipay" | "card" | "cash" | "other" | null; categoryId: string | null; projectId: string | null; projectBudgetId: string | null; merchant: string | null; note: string | null; status: "posted" | "voided"; linkedTransactionId: string | null; createdAt: string; updatedAt: string };
+export type HabitFrequency = "daily" | "weekdays" | "weekly_target";
+export type Habit = { id: string; name: string; group: string; ruleText: string | null; frequencyType: HabitFrequency; weekdays: number[]; weeklyTarget: number | null; startDate: string; active: boolean; createdAt: string; updatedAt: string };
+export type HabitLog = { id: string; habitId: string; date: string; status: "completed" | "missed"; note: string | null; recordedAt: string; createdAt: string; updatedAt: string };
+export type HabitPause = { id: string; habitId: string; startDate: string; endDate: string | null; createdAt: string; updatedAt: string };
+export type HabitDayState = "completed" | "missed" | "unrecorded" | "paused" | "not_scheduled";
 export type Project = { id: string; workspaceId: string; name: string; description: string; status: ProjectStatus; workflowId: string | null; currentStageId: string | null; createdAt: string; updatedAt: string };
 export type Note = { id: string; projectId: string; parentId: string | null; kind: NoteKind; title: string; content: string; sortOrder: number; createdAt: string; updatedAt: string };
 export type Goal = { id: string; projectId: string; title: string; type: GoalType; status: GoalStatus; currentValue: number | null; targetValue: number | null; unit: string | null; deadline: string | null; sourceNoteIds: string[]; createdAt: string; updatedAt: string };
 export type Action = { id: string; projectId: string; goalId: string | null; title: string; status: ActionStatus; priority: Priority; plannedDate: string | null; coreRank: number | null; completedAt: string | null; sourceNoteIds: string[]; createdAt: string; updatedAt: string };
 export type Attachment = { id: string; projectId: string; noteId: string; fileName: string; mediaType: string | null; byteSize: number; sha256: string; relativePath: string; createdAt: string };
-export type WorkspaceSnapshot = { schemaVersion: number; id: string; name: string; revision: number; projects: Project[]; notes: Note[]; goals: Goal[]; actions: Action[]; workflows: Workflow[]; timePlans: TimePlan[]; timeSessions: TimeSession[]; financeAccounts: FinanceAccount[]; financeCategories: FinanceCategory[]; projectBudgets: ProjectBudget[]; financeTransactions: FinanceTransaction[]; attachments: Attachment[]; createdAt: string; updatedAt: string };
+export type WorkspaceSnapshot = { schemaVersion: number; id: string; name: string; revision: number; projects: Project[]; notes: Note[]; goals: Goal[]; actions: Action[]; workflows: Workflow[]; timePlans: TimePlan[]; timeSessions: TimeSession[]; financeAccounts: FinanceAccount[]; financeCategories: FinanceCategory[]; projectBudgets: ProjectBudget[]; financeTransactions: FinanceTransaction[]; habits: Habit[]; habitLogs: HabitLog[]; habitPauses: HabitPause[]; attachments: Attachment[]; createdAt: string; updatedAt: string };
 
 export type NoteNode = Note & { children: NoteNode[] };
 
@@ -45,4 +50,22 @@ export function buildNoteTree(notes: Note[], projectId: string): NoteNode[] {
 export function goalProgress(goal: Goal) {
   if (goal.type !== "numeric" || goal.currentValue == null || goal.targetValue == null || goal.targetValue <= 0) return null;
   return Math.max(0, Math.min(100, Math.round((goal.currentValue / goal.targetValue) * 100)));
+}
+
+export function isHabitScheduled(habit: Habit, date: string) {
+  if (date < habit.startDate || !habit.active) return false;
+  if (habit.frequencyType !== "weekdays") return true;
+  const weekday = ((new Date(`${date}T12:00:00`).getDay() + 6) % 7) + 1;
+  return habit.weekdays.includes(weekday);
+}
+
+export function habitDayState(workspace: Pick<WorkspaceSnapshot, "habitLogs" | "habitPauses">, habit: Habit, date: string): HabitDayState {
+  const paused = workspace.habitPauses.some((item) => item.habitId === habit.id && date >= item.startDate && (item.endDate == null || date < item.endDate));
+  if (paused) return "paused";
+  if (!isHabitScheduled(habit, date)) return "not_scheduled";
+  return workspace.habitLogs.find((item) => item.habitId === habit.id && item.date === date)?.status ?? "unrecorded";
+}
+
+export function habitCumulativeDays(workspace: Pick<WorkspaceSnapshot, "habitLogs">, habitId: string) {
+  return workspace.habitLogs.filter((item) => item.habitId === habitId && item.status === "completed").length;
 }

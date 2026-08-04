@@ -29,6 +29,9 @@ function fixture(): WorkspaceSnapshot {
     financeCategories: [],
     projectBudgets: [],
     financeTransactions: [],
+    habits: [],
+    habitLogs: [],
+    habitPauses: [],
     attachments: [],
   };
 }

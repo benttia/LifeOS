@@ -1007,6 +1007,35 @@ mod tests {
                 core_rank: Some(1),
             },
         );
+        let habit = loaded.snapshot.habits[0].clone();
+        loaded = fixture
+            .store
+            .mutate(
+                loaded.token,
+                DomainMutation::RecordHabitLog {
+                    habit_id: habit.id.clone(),
+                    date: habit.start_date.clone(),
+                    status: "completed".into(),
+                    note: Some("Vault 重启验证".into()),
+                },
+            )
+            .unwrap();
+        let pause_date = (chrono::NaiveDate::parse_from_str(&habit.start_date, "%Y-%m-%d")
+            .unwrap()
+            + chrono::Duration::days(1))
+        .format("%Y-%m-%d")
+        .to_string();
+        loaded = fixture
+            .store
+            .mutate(
+                loaded.token,
+                DomainMutation::SetHabitPaused {
+                    habit_id: habit.id,
+                    paused: true,
+                    date: pause_date,
+                },
+            )
+            .unwrap();
         let restarted = VaultWorkspaceStore::new(&fixture.app_data, &fixture.vault_path)
             .unwrap()
             .load()
@@ -1018,6 +1047,8 @@ mod tests {
         assert_eq!(restarted.token, loaded.token);
         assert_eq!(restarted.snapshot.project_budgets.len(), 1);
         assert_eq!(restarted.snapshot.finance_transactions.len(), 1);
+        assert_eq!(restarted.snapshot.habit_logs.len(), 1);
+        assert_eq!(restarted.snapshot.habit_pauses.len(), 1);
     }
 
     #[test]

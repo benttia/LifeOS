@@ -81,6 +81,7 @@ revision: 1
 - `workflows` 保存在 `workspace.md` 的受管 YAML 中；阶段稳定 ID、顺序、名称和色调随工作区事务更新。项目文件中的工作流和阶段必须同时设置，且阶段必须属于所选流程。
 - 当前正式数据版本将 `time_plans/time_sessions` 作为工作区受管 YAML 数组，统一经过 Workspace revision、哈希冲突和 Vault journal。计划与实际分别保存，派生统计不写回。达到规模阈值后，只允许通过版本化迁移改为月文件，迁移期间仍保持单一可写事实源。
 - 当前财务闭环将账户、分类、项目预算和流水作为 `workspace.md` 受管 YAML 数组，使用同一 StoreToken、事务 journal 和恢复路径。金额以分保存，预算实际额、月收支、账期消费、账户余额和净资产均由有效流水派生；达到分页阈值后只允许版本化迁移为月文件，不能并行双写。
+- 当前习惯闭环将习惯配置、同日唯一结果和暂停区间分别作为 `workspace.md` 的 `habits`、`habit_logs`、`habit_pauses` 受管 YAML 数组，使用同一 StoreToken、事务 journal 和恢复路径。累计天数、最近 30 天五状态与周目标统计全部派生；达到分页阈值后只允许版本化迁移为月文件，不能并行双写。
 - 文件 revision 每次成功写入递增；workspace revision 表示一次完整领域事务。
 
 ## 4. 读取与冲突

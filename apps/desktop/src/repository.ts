@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { ActionStatus, GoalStatus, NoteKind, ProjectStatus, WorkflowStageDraft, WorkspaceSnapshot } from "./types";
+import type { ActionStatus, GoalStatus, HabitFrequency, NoteKind, ProjectStatus, WorkflowStageDraft, WorkspaceSnapshot } from "./types";
 
 export type GoalDraft = { projectId: string; title: string; currentValue: number | null; targetValue: number | null; unit: string | null; deadline: string | null; sourceNoteIds: string[] };
 export type GoalUpdate = Omit<GoalDraft, "projectId"> & { goalId: string; status: GoalStatus };
@@ -7,6 +7,7 @@ export type FinanceAccountDraft = { accountId: string | null; name: string; acco
 export type FinanceCategoryDraft = { categoryId: string | null; name: string; kind: "expense" | "income"; active: boolean };
 export type ProjectBudgetDraft = { budgetId: string | null; projectId: string; name: string; amountMinor: number; categoryId: string | null; startDate: string; endDate: string | null; status: "active" | "closed" };
 export type FinanceTransactionDraft = { transactionType: "expense" | "income" | "transfer" | "refund"; occurredAt: string; amountMinor: number; accountId: string; targetAccountId: string | null; channel: "wechat" | "alipay" | "card" | "cash" | "other" | null; categoryId: string | null; projectId: string | null; projectBudgetId: string | null; merchant: string | null; note: string | null; linkedTransactionId: string | null };
+export type HabitDraft = { habitId: string | null; name: string; group: string; ruleText: string | null; frequencyType: HabitFrequency; weekdays: number[]; weeklyTarget: number | null; startDate: string; active: boolean };
 export type StoreToken = { workspaceRevision: number; generationSha256: string };
 export type StoreNotice = { kind: "committedPendingCleanup"; txid: string; message: string };
 export type WorkspaceResult = { snapshot: WorkspaceSnapshot; token: StoreToken; notices: StoreNotice[] };
@@ -51,6 +52,11 @@ export interface WorkspaceRepository {
   saveProjectBudget(expectedToken: StoreToken, input: ProjectBudgetDraft): Promise<WorkspaceResult>;
   recordFinanceTransaction(expectedToken: StoreToken, input: FinanceTransactionDraft): Promise<WorkspaceResult>;
   setFinanceTransactionStatus(expectedToken: StoreToken, transactionId: string, status: "posted" | "voided"): Promise<WorkspaceResult>;
+  initializeHabitDefaults(expectedToken: StoreToken): Promise<WorkspaceResult>;
+  saveHabit(expectedToken: StoreToken, input: HabitDraft): Promise<WorkspaceResult>;
+  recordHabitLog(expectedToken: StoreToken, input: { habitId: string; date: string; status: "completed" | "missed"; note: string | null }): Promise<WorkspaceResult>;
+  clearHabitLog(expectedToken: StoreToken, habitId: string, date: string): Promise<WorkspaceResult>;
+  setHabitPaused(expectedToken: StoreToken, habitId: string, paused: boolean, date: string): Promise<WorkspaceResult>;
 }
 
 class TauriWorkspaceRepository implements WorkspaceRepository {
@@ -81,6 +87,11 @@ class TauriWorkspaceRepository implements WorkspaceRepository {
   saveProjectBudget = async (expectedToken: StoreToken, input: ProjectBudgetDraft) => normalizeResult(await invoke<WorkspaceResult>("save_project_budget", { input: { expectedToken, ...input } }));
   recordFinanceTransaction = async (expectedToken: StoreToken, input: FinanceTransactionDraft) => normalizeResult(await invoke<WorkspaceResult>("record_finance_transaction", { input: { expectedToken, ...input } }));
   setFinanceTransactionStatus = async (expectedToken: StoreToken, transactionId: string, status: "posted" | "voided") => normalizeResult(await invoke<WorkspaceResult>("set_finance_transaction_status", { input: { expectedToken, transactionId, status } }));
+  initializeHabitDefaults = async (expectedToken: StoreToken) => normalizeResult(await invoke<WorkspaceResult>("initialize_habit_defaults", { input: { expectedToken } }));
+  saveHabit = async (expectedToken: StoreToken, input: HabitDraft) => normalizeResult(await invoke<WorkspaceResult>("save_habit", { input: { expectedToken, ...input } }));
+  recordHabitLog = async (expectedToken: StoreToken, input: { habitId: string; date: string; status: "completed" | "missed"; note: string | null }) => normalizeResult(await invoke<WorkspaceResult>("record_habit_log", { input: { expectedToken, ...input } }));
+  clearHabitLog = async (expectedToken: StoreToken, habitId: string, date: string) => normalizeResult(await invoke<WorkspaceResult>("clear_habit_log", { input: { expectedToken, habitId, date } }));
+  setHabitPaused = async (expectedToken: StoreToken, habitId: string, paused: boolean, date: string) => normalizeResult(await invoke<WorkspaceResult>("set_habit_paused", { input: { expectedToken, habitId, paused, date } }));
 }
 
 const STORAGE_KEY = "lifeos-formal-workspace-v1";
@@ -88,7 +99,7 @@ const BACKUP_KEY = `${STORAGE_KEY}-backup`;
 const LOCK_KEY = `${STORAGE_KEY}-write`;
 const now = () => new Date().toISOString();
 const id = (prefix: string) => `${prefix}_${crypto.randomUUID().replaceAll("-", "")}`;
-const emptyWorkspace = (): WorkspaceSnapshot => addFinanceDefaults({ schemaVersion: 1, id: id("ws"), name: "我的 LifeOS", revision: 0, projects: [], notes: [], goals: [], actions: [], workflows: [], timePlans: [], timeSessions: [], financeAccounts: [], financeCategories: [], projectBudgets: [], financeTransactions: [], attachments: [], createdAt: now(), updatedAt: now() });
+const emptyWorkspace = (): WorkspaceSnapshot => addHabitDefaults(addFinanceDefaults({ schemaVersion: 1, id: id("ws"), name: "我的 LifeOS", revision: 0, projects: [], notes: [], goals: [], actions: [], workflows: [], timePlans: [], timeSessions: [], financeAccounts: [], financeCategories: [], projectBudgets: [], financeTransactions: [], habits: [], habitLogs: [], habitPauses: [], attachments: [], createdAt: now(), updatedAt: now() }));
 
 /** Front-end development adapter only. Formal desktop runs always use Tauri. */
 export class BrowserDevelopmentRepository implements WorkspaceRepository {
@@ -214,6 +225,32 @@ export class BrowserDevelopmentRepository implements WorkspaceRepository {
   saveProjectBudget(expectedToken: StoreToken, input: ProjectBudgetDraft) { return this.mutate(expectedToken, (ws) => { if (!ws.projects.some((item) => item.id === input.projectId)) throw browserError("validation", "项目不存在"); if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0) throw browserError("validation", "预算金额必须大于 0"); validateDate(input.startDate); validateDate(input.endDate); if (input.endDate && input.endDate < input.startDate) throw browserError("validation", "预算结束日期不能早于开始日期"); if (input.categoryId && !ws.financeCategories.some((item) => item.id === input.categoryId && item.kind === "expense")) throw browserError("validation", "预算分类必须是支出分类"); const stamp = now(); if (input.budgetId) { const existing = ws.projectBudgets.find((item) => item.id === input.budgetId); if (!existing || existing.projectId !== input.projectId) throw browserError("validation", "项目预算不存在或项目不匹配"); return { ...ws, projectBudgets: ws.projectBudgets.map((item) => item.id === input.budgetId ? { ...item, name: required(input.name, "预算名称"), amountMinor: input.amountMinor, categoryId: input.categoryId, startDate: input.startDate, endDate: input.endDate, status: input.status, updatedAt: stamp } : item) }; } return { ...ws, projectBudgets: [...ws.projectBudgets, { id: id("budget"), projectId: input.projectId, name: required(input.name, "预算名称"), amountMinor: input.amountMinor, currency: "CNY", categoryId: input.categoryId, startDate: input.startDate, endDate: input.endDate, status: input.status, createdAt: stamp, updatedAt: stamp }] }; }); }
   recordFinanceTransaction(expectedToken: StoreToken, input: FinanceTransactionDraft) { return this.mutate(expectedToken, (ws) => { if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0) throw browserError("validation", "交易金额必须大于 0"); requireTimestamp(input.occurredAt, "交易发生时间"); if (!ws.financeAccounts.some((item) => item.id === input.accountId && item.active)) throw browserError("validation", "交易账户不存在或已停用"); let normalized = { ...input }; if (input.transactionType === "refund") { const original = ws.financeTransactions.find((item) => item.id === input.linkedTransactionId && item.type === "expense" && item.status === "posted"); if (!original) throw browserError("validation", "退款必须关联有效原消费"); const refunded = ws.financeTransactions.filter((item) => item.type === "refund" && item.status === "posted" && item.linkedTransactionId === original.id).reduce((sum, item) => sum + item.amountMinor, 0); if (refunded + input.amountMinor > original.amountMinor) throw browserError("validation", "累计退款不能超过原消费"); normalized = { ...normalized, categoryId: original.categoryId, projectId: original.projectId, projectBudgetId: original.projectBudgetId, targetAccountId: null }; } const stamp = now(); return { ...ws, financeTransactions: [...ws.financeTransactions, { id: id("txn"), type: normalized.transactionType, occurredAt: normalized.occurredAt, amountMinor: normalized.amountMinor, currency: "CNY", accountId: normalized.accountId, targetAccountId: normalized.targetAccountId, channel: normalized.channel, categoryId: normalized.categoryId, projectId: normalized.projectId, projectBudgetId: normalized.projectBudgetId, merchant: cleanText(normalized.merchant), note: cleanText(normalized.note), status: "posted", linkedTransactionId: normalized.transactionType === "refund" ? normalized.linkedTransactionId : null, createdAt: stamp, updatedAt: stamp }] }; }); }
   setFinanceTransactionStatus(expectedToken: StoreToken, transactionId: string, status: "posted" | "voided") { return this.mutate(expectedToken, (ws) => { const transaction = ws.financeTransactions.find((item) => item.id === transactionId); if (!transaction) throw browserError("validation", "财务流水不存在"); if (transaction.type === "expense" && status === "voided" && ws.financeTransactions.some((item) => item.type === "refund" && item.status === "posted" && item.linkedTransactionId === transactionId)) throw browserError("validation", "存在有效退款时不能作废原消费"); return { ...ws, financeTransactions: ws.financeTransactions.map((item) => item.id === transactionId ? { ...item, status, updatedAt: now() } : item) }; }); }
+  initializeHabitDefaults(expectedToken: StoreToken) { return this.mutate(expectedToken, addHabitDefaults); }
+  saveHabit(expectedToken: StoreToken, input: HabitDraft) { return this.mutate(expectedToken, (ws) => {
+    const name = required(input.name, "习惯名称"); const group = required(input.group, "习惯分组"); validateDate(input.startDate);
+    const weekdays = [...new Set(input.weekdays)].sort((a, b) => a - b);
+    if (input.frequencyType === "daily" && (weekdays.length || input.weeklyTarget != null)) throw browserError("validation", "每日习惯不能设置星期或周目标");
+    if (input.frequencyType === "weekdays" && (!weekdays.length || weekdays.some((day) => day < 1 || day > 7) || input.weeklyTarget != null)) throw browserError("validation", "指定星期习惯配置无效");
+    if (input.frequencyType === "weekly_target" && (weekdays.length || input.weeklyTarget == null || input.weeklyTarget < 1 || input.weeklyTarget > 7)) throw browserError("validation", "每周目标必须为 1—7 次");
+    const stamp = now(); const normalized = { name, group, ruleText: cleanText(input.ruleText), frequencyType: input.frequencyType, weekdays, weeklyTarget: input.weeklyTarget, startDate: input.startDate, active: input.active, updatedAt: stamp };
+    if (input.habitId) { if (!ws.habits.some((item) => item.id === input.habitId)) throw browserError("validation", "习惯不存在"); return { ...ws, habits: ws.habits.map((item) => item.id === input.habitId ? { ...item, ...normalized } : item) }; }
+    return { ...ws, habits: [...ws.habits, { id: id("habit"), ...normalized, createdAt: stamp }] };
+  }); }
+  recordHabitLog(expectedToken: StoreToken, input: { habitId: string; date: string; status: "completed" | "missed"; note: string | null }) { return this.mutate(expectedToken, (ws) => {
+    validateDate(input.date); const habit = ws.habits.find((item) => item.id === input.habitId && item.active); if (!habit) throw browserError("validation", "习惯不存在或已停用");
+    if (!browserHabitScheduled(habit, input.date)) throw browserError("validation", "非计划日不能记录结果");
+    if (browserHabitPaused(ws, input.habitId, input.date)) throw browserError("validation", "暂停日期不能记录结果");
+    const stamp = now(); const existing = ws.habitLogs.find((item) => item.habitId === input.habitId && item.date === input.date);
+    if (existing) return { ...ws, habitLogs: ws.habitLogs.map((item) => item.id === existing.id ? { ...item, status: input.status, note: cleanText(input.note), recordedAt: stamp, updatedAt: stamp } : item) };
+    return { ...ws, habitLogs: [...ws.habitLogs, { id: id("habitlog"), habitId: input.habitId, date: input.date, status: input.status, note: cleanText(input.note), recordedAt: stamp, createdAt: stamp, updatedAt: stamp }] };
+  }); }
+  clearHabitLog(expectedToken: StoreToken, habitId: string, date: string) { return this.mutate(expectedToken, (ws) => { validateDate(date); if (!ws.habitLogs.some((item) => item.habitId === habitId && item.date === date)) throw browserError("validation", "该日期没有习惯记录"); return { ...ws, habitLogs: ws.habitLogs.filter((item) => !(item.habitId === habitId && item.date === date)) }; }); }
+  setHabitPaused(expectedToken: StoreToken, habitId: string, paused: boolean, date: string) { return this.mutate(expectedToken, (ws) => {
+    validateDate(date); const habit = ws.habits.find((item) => item.id === habitId && item.active); if (!habit) throw browserError("validation", "习惯不存在或已停用"); if (date < habit.startDate) throw browserError("validation", "暂停日期不能早于习惯开始日期");
+    const open = ws.habitPauses.find((item) => item.habitId === habitId && item.endDate == null); const stamp = now();
+    if (paused) { if (open) throw browserError("validation", "习惯已经处于暂停状态"); return { ...ws, habitPauses: [...ws.habitPauses, { id: id("habitpause"), habitId, startDate: date, endDate: null, createdAt: stamp, updatedAt: stamp }] }; }
+    if (!open) throw browserError("validation", "习惯当前未暂停"); if (date < open.startDate) throw browserError("validation", "恢复日期不能早于暂停日期"); return { ...ws, habitPauses: ws.habitPauses.map((item) => item.id === open.id ? { ...item, endDate: date, updatedAt: stamp } : item) };
+  }); }
 }
 
 export function commandErrorOf(reason: unknown): CommandError {
@@ -233,7 +270,7 @@ export interface BrowserLockManager {
 }
 
 function normalizeResult(result: WorkspaceResult): WorkspaceResult { return { ...result, snapshot: normalize(result.snapshot), notices: result.notices ?? [] }; }
-function normalize(snapshot: WorkspaceSnapshot): WorkspaceSnapshot { return { ...snapshot, projects: snapshot.projects.map((project) => ({ ...project, workflowId: project.workflowId ?? null, currentStageId: project.currentStageId ?? null })), goals: snapshot.goals.map((goal) => ({ ...goal, sourceNoteIds: goal.sourceNoteIds ?? [] })), actions: snapshot.actions.map((action) => ({ ...action, coreRank: action.coreRank ?? null, sourceNoteIds: action.sourceNoteIds ?? [] })), workflows: snapshot.workflows ?? [], timePlans: snapshot.timePlans ?? [], timeSessions: snapshot.timeSessions ?? [], financeAccounts: snapshot.financeAccounts ?? [], financeCategories: snapshot.financeCategories ?? [], projectBudgets: snapshot.projectBudgets ?? [], financeTransactions: snapshot.financeTransactions ?? [], attachments: snapshot.attachments ?? [] }; }
+function normalize(snapshot: WorkspaceSnapshot): WorkspaceSnapshot { return { ...snapshot, projects: snapshot.projects.map((project) => ({ ...project, workflowId: project.workflowId ?? null, currentStageId: project.currentStageId ?? null })), goals: snapshot.goals.map((goal) => ({ ...goal, sourceNoteIds: goal.sourceNoteIds ?? [] })), actions: snapshot.actions.map((action) => ({ ...action, coreRank: action.coreRank ?? null, sourceNoteIds: action.sourceNoteIds ?? [] })), workflows: snapshot.workflows ?? [], timePlans: snapshot.timePlans ?? [], timeSessions: snapshot.timeSessions ?? [], financeAccounts: snapshot.financeAccounts ?? [], financeCategories: snapshot.financeCategories ?? [], projectBudgets: snapshot.projectBudgets ?? [], financeTransactions: snapshot.financeTransactions ?? [], habits: snapshot.habits ?? [], habitLogs: snapshot.habitLogs ?? [], habitPauses: snapshot.habitPauses ?? [], attachments: snapshot.attachments ?? [] }; }
 export function parseValidatedSnapshot(raw: string): WorkspaceSnapshot {
   const parsed = JSON.parse(raw) as WorkspaceSnapshot;
   const snapshot = normalize(parsed);
@@ -247,7 +284,7 @@ function validateSnapshot(snapshot: WorkspaceSnapshot) {
   if (snapshot.schemaVersion !== 1) throw new Error("工作区版本无效");
   if (!Number.isSafeInteger(snapshot.revision) || snapshot.revision < 0) throw new Error("工作区 revision 无效");
   requireTimestamp(snapshot.createdAt, "工作区创建时间"); requireTimestamp(snapshot.updatedAt, "工作区更新时间");
-  if (!Array.isArray(snapshot.projects) || !Array.isArray(snapshot.notes) || !Array.isArray(snapshot.goals) || !Array.isArray(snapshot.actions) || !Array.isArray(snapshot.workflows) || !Array.isArray(snapshot.timePlans) || !Array.isArray(snapshot.timeSessions) || !Array.isArray(snapshot.financeAccounts) || !Array.isArray(snapshot.financeCategories) || !Array.isArray(snapshot.projectBudgets) || !Array.isArray(snapshot.financeTransactions) || !Array.isArray(snapshot.attachments)) throw new Error("工作区集合结构无效");
+  if (!Array.isArray(snapshot.projects) || !Array.isArray(snapshot.notes) || !Array.isArray(snapshot.goals) || !Array.isArray(snapshot.actions) || !Array.isArray(snapshot.workflows) || !Array.isArray(snapshot.timePlans) || !Array.isArray(snapshot.timeSessions) || !Array.isArray(snapshot.financeAccounts) || !Array.isArray(snapshot.financeCategories) || !Array.isArray(snapshot.projectBudgets) || !Array.isArray(snapshot.financeTransactions) || !Array.isArray(snapshot.habits) || !Array.isArray(snapshot.habitLogs) || !Array.isArray(snapshot.habitPauses) || !Array.isArray(snapshot.attachments)) throw new Error("工作区集合结构无效");
 
   const ids = new Set<string>(); requireUniqueId(snapshot.id, ids);
   const workflows = new Map(snapshot.workflows.map((workflow) => { requireUniqueId(workflow.id, ids); requireString(workflow.name, "工作流名称"); if (!Array.isArray(workflow.stages) || workflow.stages.length < 1 || workflow.stages.length > 12) throw new Error("工作流阶段数量无效"); const names = new Set<string>(); workflow.stages.forEach((stage, index) => { requireUniqueId(stage.id, ids); requireString(stage.name, "阶段名称"); if (names.has(stage.name)) throw new Error("阶段名称重复"); names.add(stage.name); requireEnum(stage.tone, ["neutral", "blue", "peach", "sage", "rose"], "阶段颜色"); if (stage.sortOrder !== index) throw new Error("阶段排序无效"); }); requireTimestamp(workflow.createdAt, "工作流创建时间"); requireTimestamp(workflow.updatedAt, "工作流更新时间"); return [workflow.id, workflow] as const; }));
@@ -316,6 +353,7 @@ function validateSnapshot(snapshot: WorkspaceSnapshot) {
   }
   if (running > 1) throw new Error("运行中的计时器超过一个");
   validateFinance(snapshot, ids, projects);
+  validateHabits(snapshot, ids);
   for (const attachment of snapshot.attachments) {
     requireUniqueId(attachment.id, ids);
     const note = notes.get(attachment.noteId);
@@ -378,6 +416,13 @@ function validateFinance(snapshot: WorkspaceSnapshot, ids: Set<string>, projects
   }
   for (const original of transactions.values()) { if (original.type !== "expense" || original.status !== "posted") continue; const refunded = snapshot.financeTransactions.filter((item) => item.type === "refund" && item.status === "posted" && item.linkedTransactionId === original.id).reduce((sum, item) => sum + item.amountMinor, 0); if (refunded > original.amountMinor) throw new Error("累计退款超过原消费"); }
 }
+function validateHabits(snapshot: WorkspaceSnapshot, ids: Set<string>) {
+  const habits = new Map(snapshot.habits.map((habit) => { requireUniqueId(habit.id, ids); requireString(habit.name, "习惯名称"); requireString(habit.group, "习惯分组"); validateDate(habit.startDate); requireEnum(habit.frequencyType, ["daily", "weekdays", "weekly_target"], "习惯频率"); const days = [...new Set(habit.weekdays)].sort((a, b) => a - b); if (habit.frequencyType === "daily" && (days.length || habit.weeklyTarget != null)) throw new Error("每日习惯配置无效"); if (habit.frequencyType === "weekdays" && (!days.length || days.some((day) => day < 1 || day > 7) || days.some((day, index) => day !== habit.weekdays[index]) || habit.weeklyTarget != null)) throw new Error("指定星期习惯配置无效"); if (habit.frequencyType === "weekly_target" && (days.length || habit.weeklyTarget == null || habit.weeklyTarget < 1 || habit.weeklyTarget > 7)) throw new Error("每周目标习惯配置无效"); requireTimestamp(habit.createdAt, "习惯创建时间"); requireTimestamp(habit.updatedAt, "习惯更新时间"); return [habit.id, habit] as const; }));
+  const slots = new Set<string>();
+  snapshot.habitLogs.forEach((log) => { requireUniqueId(log.id, ids); const habit = habits.get(log.habitId); if (!habit || !browserHabitScheduled(habit, log.date)) throw new Error("习惯记录日期无效"); validateDate(log.date); requireEnum(log.status, ["completed", "missed"], "习惯记录状态"); const slot = `${log.habitId}:${log.date}`; if (slots.has(slot)) throw new Error("习惯记录重复"); slots.add(slot); requireTimestamp(log.recordedAt, "习惯实际录入时间"); requireTimestamp(log.createdAt, "习惯记录创建时间"); requireTimestamp(log.updatedAt, "习惯记录更新时间"); });
+  snapshot.habitPauses.forEach((pause) => { requireUniqueId(pause.id, ids); const habit = habits.get(pause.habitId); if (!habit) throw new Error("习惯暂停引用无效"); validateDate(pause.startDate); validateDate(pause.endDate); if (pause.startDate < habit.startDate || (pause.endDate && pause.endDate < pause.startDate)) throw new Error("习惯暂停日期范围无效"); requireTimestamp(pause.createdAt, "习惯暂停创建时间"); requireTimestamp(pause.updatedAt, "习惯暂停更新时间"); });
+  snapshot.habitLogs.forEach((log) => { if (browserHabitPaused(snapshot, log.habitId, log.date)) throw new Error("暂停日期不能存在习惯记录"); });
+}
 function addFinanceDefaults(ws: WorkspaceSnapshot): WorkspaceSnapshot {
   const stamp = now();
   const accounts = ws.financeAccounts.length ? ws.financeAccounts : ([
@@ -389,6 +434,16 @@ function addFinanceDefaults(ws: WorkspaceSnapshot): WorkspaceSnapshot {
   ]).map(([name, kind]) => ({ id: id("category"), name, kind, active: true, createdAt: stamp, updatedAt: stamp }));
   return { ...ws, financeAccounts: accounts, financeCategories: categories };
 }
+function addHabitDefaults(ws: WorkspaceSnapshot): WorkspaceSnapshot {
+  if (ws.habits.length) return ws;
+  const stamp = now(); const startDate = stamp.slice(0, 10);
+  const defaults: Array<[string, string, string | null, HabitFrequency, number | null]> = [
+    ["23:00睡觉", "health", "23:00前入睡", "daily", null], ["泡脚", "health", null, "daily", null], ["服药", "health", null, "daily", null], ["护肤", "health", null, "daily", null], ["健身", "health", null, "weekly_target", 3], ["羽毛球", "health", null, "weekly_target", 1], ["公考复习", "growth", "至少30分钟", "daily", null], ["自媒体推进", "growth", null, "daily", null], ["账目确认", "growth", null, "daily", null],
+  ];
+  return { ...ws, habits: defaults.map(([name, group, ruleText, frequencyType, weeklyTarget]) => ({ id: id("habit"), name, group, ruleText, frequencyType, weekdays: [], weeklyTarget, startDate, active: true, createdAt: stamp, updatedAt: stamp })) };
+}
+function browserHabitScheduled(habit: WorkspaceSnapshot["habits"][number], date: string) { if (date < habit.startDate) return false; if (habit.frequencyType !== "weekdays") return true; const weekday = ((new Date(`${date}T12:00:00`).getDay() + 6) % 7) + 1; return habit.weekdays.includes(weekday); }
+function browserHabitPaused(ws: Pick<WorkspaceSnapshot, "habitPauses">, habitId: string, date: string) { return ws.habitPauses.some((item) => item.habitId === habitId && date >= item.startDate && (item.endDate == null || date < item.endDate)); }
 function cleanText(value: string | null) { const trimmed = value?.trim(); return trimmed ? trimmed : null; }
 function validateDate(value: string | null) {
   if (!value) return;

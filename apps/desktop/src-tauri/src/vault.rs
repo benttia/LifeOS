@@ -5,8 +5,9 @@
 
 use crate::{
     domain::{
-        Action, Attachment, FinanceAccount, FinanceCategory, FinanceTransaction, Goal, Note,
-        Project, ProjectBudget, TimePlan, TimeSession, Workflow, WorkspaceSnapshot,
+        Action, Attachment, FinanceAccount, FinanceCategory, FinanceTransaction, Goal, Habit,
+        HabitLog, HabitPause, Note, Project, ProjectBudget, TimePlan, TimeSession, Workflow,
+        WorkspaceSnapshot,
     },
     storage::transaction::{with_guard, VaultTransactionGuard},
 };
@@ -510,6 +511,9 @@ pub fn rebuild_workspace(root: &VaultRoot) -> Result<WorkspaceSnapshot, String> 
         finance_categories: finance_category_vec_field(&workspace, "finance_categories")?,
         project_budgets: project_budget_vec_field(&workspace, "project_budgets")?,
         finance_transactions: finance_transaction_vec_field(&workspace, "finance_transactions")?,
+        habits: yaml_list_field(&workspace, "habits", "习惯")?,
+        habit_logs: yaml_list_field(&workspace, "habit_logs", "习惯记录")?,
+        habit_pauses: yaml_list_field(&workspace, "habit_pauses", "习惯暂停")?,
         attachments: attachment_vec_field(&workspace, "attachments")?,
         created_at: string_field(&workspace, "created_at")?,
         updated_at: string_field(&workspace, "updated_at")?,
@@ -802,6 +806,10 @@ fn validate_candidate_snapshot(
             snapshot.project_budgets = project_budget_vec_field(pending, "project_budgets")?;
             snapshot.finance_transactions =
                 finance_transaction_vec_field(pending, "finance_transactions")?;
+            snapshot.habits = yaml_list_field::<Habit>(pending, "habits", "习惯")?;
+            snapshot.habit_logs = yaml_list_field::<HabitLog>(pending, "habit_logs", "习惯记录")?;
+            snapshot.habit_pauses =
+                yaml_list_field::<HabitPause>(pending, "habit_pauses", "习惯暂停")?;
             snapshot.attachments = attachment_vec_field(pending, "attachments")?;
             snapshot.created_at = string_field(pending, "created_at")?;
             snapshot.updated_at = string_field(pending, "updated_at")?;
@@ -971,6 +979,9 @@ fn planned_workspace(snapshot: &WorkspaceSnapshot) -> Result<PlannedFile, String
             "finance_transactions",
             yaml(&snapshot.finance_transactions)?,
         ),
+        ("habits", yaml(&snapshot.habits)?),
+        ("habit_logs", yaml(&snapshot.habit_logs)?),
+        ("habit_pauses", yaml(&snapshot.habit_pauses)?),
         ("attachments", yaml(&snapshot.attachments)?),
         ("revision", yaml(snapshot.revision)?),
         ("created_at", yaml(&snapshot.created_at)?),

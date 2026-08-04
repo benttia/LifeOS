@@ -112,6 +112,14 @@ impl WorkspaceRepository {
         let _lock = self
             .acquire_lock()
             .map_err(VersionedRepositoryError::Operation)?;
+        if !self.path.exists() {
+            let snapshot = WorkspaceSnapshot::default();
+            snapshot
+                .validate()
+                .map_err(VersionedRepositoryError::Validation)?;
+            self.write_atomic(&snapshot)
+                .map_err(VersionedRepositoryError::Operation)?;
+        }
         self.read_current_versioned_unlocked()
             .map_err(VersionedRepositoryError::Operation)
     }
@@ -556,6 +564,31 @@ mod tests {
             loaded.generation_sha256,
             format!("json-sha256:{:x}", Sha256::digest(raw))
         );
+    }
+
+    #[test]
+    fn first_versioned_load_materializes_stable_default_entity_ids() {
+        let directory = tempfile::tempdir().unwrap();
+        let repository = WorkspaceRepository::new(directory.path());
+        let initial = repository.load_versioned().unwrap();
+        let habit_id = initial.snapshot.habits[0].id.clone();
+        assert!(repository.path.exists());
+        let saved = repository
+            .mutate_versioned(
+                initial.snapshot.revision,
+                &initial.generation_sha256,
+                |workspace| {
+                    workspace.record_habit_log(
+                        &habit_id,
+                        workspace.habits[0].start_date.clone(),
+                        "completed".into(),
+                        None,
+                    )?;
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(saved.snapshot.habit_logs[0].habit_id, habit_id);
     }
 
     #[test]

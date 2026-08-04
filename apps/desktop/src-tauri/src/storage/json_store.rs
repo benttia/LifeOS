@@ -390,6 +390,46 @@ pub(crate) fn apply_domain_mutation(
             transaction_id,
             status,
         } => workspace.set_finance_transaction_status(&transaction_id, status)?,
+        DomainMutation::InitializeHabitDefaults => workspace.initialize_habit_defaults()?,
+        DomainMutation::SaveHabit {
+            habit_id,
+            name,
+            group,
+            rule_text,
+            frequency_type,
+            weekdays,
+            weekly_target,
+            start_date,
+            active,
+        } => {
+            workspace.save_habit(
+                habit_id,
+                name,
+                group,
+                rule_text,
+                frequency_type,
+                weekdays,
+                weekly_target,
+                start_date,
+                active,
+            )?;
+        }
+        DomainMutation::RecordHabitLog {
+            habit_id,
+            date,
+            status,
+            note,
+        } => {
+            workspace.record_habit_log(&habit_id, date, status, note)?;
+        }
+        DomainMutation::ClearHabitLog { habit_id, date } => {
+            workspace.clear_habit_log(&habit_id, &date)?
+        }
+        DomainMutation::SetHabitPaused {
+            habit_id,
+            paused,
+            date,
+        } => workspace.set_habit_paused(&habit_id, paused, date)?,
     }
     Ok(())
 }
@@ -534,7 +574,7 @@ mod tests {
                 }
             ),
             Err(StoreError::GenerationConflict { expected, actual })
-                if expected == "json-sha256:wrong" && actual == "json:0"
+                if expected == "json-sha256:wrong" && actual.starts_with("json-sha256:")
         ));
         assert_eq!(store.load().unwrap().snapshot.revision, 0);
     }

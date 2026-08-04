@@ -258,6 +258,9 @@ fn fill_new_fields(
             put(fields, "finance_categories", &item.finance_categories)?;
             put(fields, "project_budgets", &item.project_budgets)?;
             put(fields, "finance_transactions", &item.finance_transactions)?;
+            put(fields, "habits", &item.habits)?;
+            put(fields, "habit_logs", &item.habit_logs)?;
+            put(fields, "habit_pauses", &item.habit_pauses)?;
             put(fields, "attachments", &item.attachments)?;
             put(fields, "created_at", &item.created_at)?;
             put(fields, "updated_at", &item.updated_at)?;
@@ -335,6 +338,9 @@ fn fill_patch_fields(
             put(fields, "finance_categories", &item.finance_categories)?;
             put(fields, "project_budgets", &item.project_budgets)?;
             put(fields, "finance_transactions", &item.finance_transactions)?;
+            put(fields, "habits", &item.habits)?;
+            put(fields, "habit_logs", &item.habit_logs)?;
+            put(fields, "habit_pauses", &item.habit_pauses)?;
             put(fields, "attachments", &item.attachments)?;
             put(fields, "updated_at", &item.updated_at)?;
             Ok(original_body.into())
@@ -566,6 +572,9 @@ mod tests {
             finance_categories: vec![],
             project_budgets: vec![],
             finance_transactions: vec![],
+            habits: vec![],
+            habit_logs: vec![],
+            habit_pauses: vec![],
             attachments: vec![],
             created_at: STAMP.into(),
             updated_at: STAMP.into(),

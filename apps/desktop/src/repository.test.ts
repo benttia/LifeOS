@@ -25,6 +25,22 @@ class TestLockManager implements BrowserLockManager {
 }
 
 describe("browser development repository store contract", () => {
+  it("keeps one current habit result and preserves pause history", async () => {
+    const repository = new BrowserDevelopmentRepository(new MemoryStorage(), new TestLockManager());
+    const initial = await repository.load();
+    expect(initial.snapshot.habits).toHaveLength(9);
+    const habit = initial.snapshot.habits[0];
+    const checked = await repository.recordHabitLog(initial.token, { habitId: habit.id, date: habit.startDate, status: "completed", note: null });
+    const corrected = await repository.recordHabitLog(checked.token, { habitId: habit.id, date: habit.startDate, status: "missed", note: "事实修正" });
+    expect(corrected.snapshot.habitLogs).toHaveLength(1);
+    expect(corrected.snapshot.habitLogs[0]).toMatchObject({ status: "missed", note: "事实修正" });
+    const next = new Date(`${habit.startDate}T12:00:00`); next.setDate(next.getDate() + 1); const pauseDate = `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, "0")}-${String(next.getDate()).padStart(2, "0")}`;
+    const paused = await repository.setHabitPaused(corrected.token, habit.id, true, pauseDate);
+    await expect(repository.recordHabitLog(paused.token, { habitId: habit.id, date: pauseDate, status: "completed", note: null })).rejects.toMatchObject({ code: "validation" });
+    next.setDate(next.getDate() + 1); const resumeDate = `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, "0")}-${String(next.getDate()).padStart(2, "0")}`;
+    const resumed = await repository.setHabitPaused(paused.token, habit.id, false, resumeDate);
+    expect(resumed.snapshot.habitPauses[0]).toMatchObject({ startDate: pauseDate, endDate: resumeDate });
+  });
   it("compares both revision and persisted generation when monitoring external edits", () => {
     const token = { workspaceRevision: 3, generationSha256: "generation-a" };
     expect(sameStoreToken(token, { ...token })).toBe(true);
