@@ -602,6 +602,73 @@ pub struct StopTimerInput {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct InitializeFinanceDefaultsInput {
+    expected_token: StoreToken,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveFinanceAccountInput {
+    expected_token: StoreToken,
+    account_id: Option<String>,
+    name: String,
+    account_type: String,
+    opening_balance_minor: Option<i64>,
+    active: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveFinanceCategoryInput {
+    expected_token: StoreToken,
+    category_id: Option<String>,
+    name: String,
+    kind: String,
+    active: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveProjectBudgetInput {
+    expected_token: StoreToken,
+    budget_id: Option<String>,
+    project_id: String,
+    name: String,
+    amount_minor: i64,
+    category_id: Option<String>,
+    start_date: String,
+    end_date: Option<String>,
+    status: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordFinanceTransactionInput {
+    expected_token: StoreToken,
+    transaction_type: String,
+    occurred_at: String,
+    amount_minor: i64,
+    account_id: String,
+    target_account_id: Option<String>,
+    channel: Option<String>,
+    category_id: Option<String>,
+    project_id: Option<String>,
+    project_budget_id: Option<String>,
+    merchant: Option<String>,
+    note: Option<String>,
+    linked_transaction_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetFinanceTransactionStatusInput {
+    expected_token: StoreToken,
+    transaction_id: String,
+    status: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RestoreLatestBackupInput {
     expected_token: Option<StoreToken>,
 }
@@ -1219,6 +1286,132 @@ pub fn stop_timer(
             input.expected_token,
             DomainMutation::StopTimer {
                 session_id: input.session_id,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+pub fn initialize_finance_defaults(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: InitializeFinanceDefaultsInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::InitializeFinanceDefaults,
+        )
+    })
+}
+
+#[tauri::command]
+pub fn save_finance_account(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: SaveFinanceAccountInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::SaveFinanceAccount {
+                account_id: input.account_id,
+                name: input.name,
+                account_type: input.account_type,
+                opening_balance_minor: input.opening_balance_minor,
+                active: input.active,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+pub fn save_finance_category(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: SaveFinanceCategoryInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::SaveFinanceCategory {
+                category_id: input.category_id,
+                name: input.name,
+                kind: input.kind,
+                active: input.active,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+pub fn save_project_budget(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: SaveProjectBudgetInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::SaveProjectBudget {
+                budget_id: input.budget_id,
+                project_id: input.project_id,
+                name: input.name,
+                amount_minor: input.amount_minor,
+                category_id: input.category_id,
+                start_date: input.start_date,
+                end_date: input.end_date,
+                status: input.status,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+pub fn record_finance_transaction(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: RecordFinanceTransactionInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::RecordFinanceTransaction {
+                transaction_type: input.transaction_type,
+                occurred_at: input.occurred_at,
+                amount_minor: input.amount_minor,
+                account_id: input.account_id,
+                target_account_id: input.target_account_id,
+                channel: input.channel,
+                category_id: input.category_id,
+                project_id: input.project_id,
+                project_budget_id: input.project_budget_id,
+                merchant: input.merchant,
+                note: input.note,
+                linked_transaction_id: input.linked_transaction_id,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+pub fn set_finance_transaction_status(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: SetFinanceTransactionStatusInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::SetFinanceTransactionStatus {
+                transaction_id: input.transaction_id,
+                status: input.status,
             },
         )
     })

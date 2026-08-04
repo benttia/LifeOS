@@ -134,6 +134,26 @@ describe("browser development repository store contract", () => {
     expect(timer.snapshot.timePlans).toHaveLength(1); expect(timer.snapshot.timeSessions).toHaveLength(2); expect(timer.snapshot.timeSessions[0].durationMinutes).toBe(25);
   });
 
+  it("records project budget expense refund and transfer without double counting", async () => {
+    const repository = new BrowserDevelopmentRepository(new MemoryStorage(), new TestLockManager());
+    const initial = await repository.load();
+    expect(initial.snapshot.financeAccounts.map((item) => item.type)).toEqual(["cash", "bank", "credit"]);
+    const project = await repository.createProject(initial.token, "预算项目", "");
+    const projectId = project.snapshot.projects[0].id;
+    const account = project.snapshot.financeAccounts.find((item) => item.type === "credit")!;
+    const bank = project.snapshot.financeAccounts.find((item) => item.type === "bank")!;
+    const category = project.snapshot.financeCategories.find((item) => item.kind === "expense")!;
+    const budget = await repository.saveProjectBudget(project.token, { budgetId: null, projectId, name: "制作预算", amountMinor: 10000, categoryId: category.id, startDate: "2026-08-01", endDate: null, status: "active" });
+    const budgetId = budget.snapshot.projectBudgets[0].id;
+    const expense = await repository.recordFinanceTransaction(budget.token, { transactionType: "expense", occurredAt: "2026-08-04T12:00:00+08:00", amountMinor: 6000, accountId: account.id, targetAccountId: null, channel: "wechat", categoryId: category.id, projectId, projectBudgetId: budgetId, merchant: "器材店", note: null, linkedTransactionId: null });
+    const expenseId = expense.snapshot.financeTransactions[0].id;
+    const refund = await repository.recordFinanceTransaction(expense.token, { transactionType: "refund", occurredAt: "2026-08-05T12:00:00+08:00", amountMinor: 1000, accountId: account.id, targetAccountId: null, channel: null, categoryId: null, projectId: null, projectBudgetId: null, merchant: "退款", note: null, linkedTransactionId: expenseId });
+    const transfer = await repository.recordFinanceTransaction(refund.token, { transactionType: "transfer", occurredAt: "2026-08-29T12:00:00+08:00", amountMinor: 5000, accountId: bank.id, targetAccountId: account.id, channel: null, categoryId: null, projectId: null, projectBudgetId: null, merchant: "信用卡还款", note: null, linkedTransactionId: null });
+    expect(transfer.snapshot.financeTransactions).toHaveLength(3);
+    expect(transfer.snapshot.financeTransactions.filter((item) => item.projectBudgetId === budgetId).reduce((sum, item) => sum + (item.type === "refund" ? -item.amountMinor : item.amountMinor), 0)).toBe(5000);
+    await expect(repository.recordFinanceTransaction(transfer.token, { transactionType: "refund", occurredAt: "2026-08-06T12:00:00+08:00", amountMinor: 5100, accountId: account.id, targetAccountId: null, channel: null, categoryId: null, projectId: null, projectBudgetId: null, merchant: null, note: null, linkedTransactionId: expenseId })).rejects.toMatchObject({ code: "validation" });
+  });
+
   it("validates a candidate completely before writing it", async () => {
     const storage = new MemoryStorage();
     const repository = new BrowserDevelopmentRepository(storage, new TestLockManager());

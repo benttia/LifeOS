@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { overlappingIntervalCount, searchWorkspace, unionMinutes } from "./App";
+import { financeAccountBalances, financeMonthSummary, overlappingIntervalCount, projectBudgetActualMinor, searchWorkspace, unionMinutes } from "./App";
 import type { WorkspaceSnapshot } from "./types";
 
 const stamp = "2026-08-04T08:00:00Z";
@@ -25,6 +25,10 @@ function fixture(): WorkspaceSnapshot {
     workflows: [],
     timePlans: [],
     timeSessions: [],
+    financeAccounts: [],
+    financeCategories: [],
+    projectBudgets: [],
+    financeTransactions: [],
     attachments: [],
   };
 }
@@ -48,5 +52,23 @@ describe("time summary intervals", () => {
     const intervals = [[0, 10 * minute], [1 * minute, 2 * minute], [3 * minute, 4 * minute], [12 * minute, 14 * minute]] as const;
     expect(unionMinutes(intervals)).toBe(12);
     expect(overlappingIntervalCount(intervals)).toBe(2);
+  });
+});
+
+describe("finance derived summaries", () => {
+  it("subtracts refunds and excludes transfers from income and spending", () => {
+    const workspace = fixture();
+    workspace.financeAccounts = [
+      { id: "account_bank", name: "银行卡", type: "bank", currency: "CNY", openingBalanceMinor: 20000, billingStartDay: null, billingEndDay: null, dueDay: null, active: true, createdAt: stamp, updatedAt: stamp },
+      { id: "account_credit", name: "信用卡", type: "credit", currency: "CNY", openingBalanceMinor: 0, billingStartDay: 11, billingEndDay: 10, dueDay: 29, active: true, createdAt: stamp, updatedAt: stamp },
+    ];
+    workspace.financeTransactions = [
+      { id: "txn_expense", type: "expense", occurredAt: "2026-08-04T10:00:00+08:00", amountMinor: 10000, currency: "CNY", accountId: "account_credit", targetAccountId: null, channel: null, categoryId: "category_food", projectId: "prj_active", projectBudgetId: "budget_1", merchant: null, note: null, status: "posted", linkedTransactionId: null, createdAt: stamp, updatedAt: stamp },
+      { id: "txn_refund", type: "refund", occurredAt: "2026-08-05T10:00:00+08:00", amountMinor: 2500, currency: "CNY", accountId: "account_credit", targetAccountId: null, channel: null, categoryId: "category_food", projectId: "prj_active", projectBudgetId: "budget_1", merchant: null, note: null, status: "posted", linkedTransactionId: "txn_expense", createdAt: stamp, updatedAt: stamp },
+      { id: "txn_transfer", type: "transfer", occurredAt: "2026-08-06T10:00:00+08:00", amountMinor: 7500, currency: "CNY", accountId: "account_bank", targetAccountId: "account_credit", channel: null, categoryId: null, projectId: null, projectBudgetId: null, merchant: null, note: null, status: "posted", linkedTransactionId: null, createdAt: stamp, updatedAt: stamp },
+    ];
+    expect(financeMonthSummary(workspace, "2026-08")).toMatchObject({ income: 0, expense: 7500, balance: -7500, recorded: true });
+    expect(projectBudgetActualMinor(workspace, "budget_1")).toBe(7500);
+    expect(financeAccountBalances(workspace)).toEqual(new Map([["account_bank", 12500], ["account_credit", 0]]));
   });
 });

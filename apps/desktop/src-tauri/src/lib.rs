@@ -47,6 +47,12 @@ pub fn run() {
             commands::record_time_session,
             commands::start_timer,
             commands::stop_timer,
+            commands::initialize_finance_defaults,
+            commands::save_finance_account,
+            commands::save_finance_category,
+            commands::save_project_budget,
+            commands::record_finance_transaction,
+            commands::set_finance_transaction_status,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run LifeOS");

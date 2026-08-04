@@ -254,6 +254,10 @@ fn fill_new_fields(
             put(fields, "workflows", &item.workflows)?;
             put(fields, "time_plans", &item.time_plans)?;
             put(fields, "time_sessions", &item.time_sessions)?;
+            put(fields, "finance_accounts", &item.finance_accounts)?;
+            put(fields, "finance_categories", &item.finance_categories)?;
+            put(fields, "project_budgets", &item.project_budgets)?;
+            put(fields, "finance_transactions", &item.finance_transactions)?;
             put(fields, "attachments", &item.attachments)?;
             put(fields, "created_at", &item.created_at)?;
             put(fields, "updated_at", &item.updated_at)?;
@@ -327,6 +331,10 @@ fn fill_patch_fields(
             put(fields, "workflows", &item.workflows)?;
             put(fields, "time_plans", &item.time_plans)?;
             put(fields, "time_sessions", &item.time_sessions)?;
+            put(fields, "finance_accounts", &item.finance_accounts)?;
+            put(fields, "finance_categories", &item.finance_categories)?;
+            put(fields, "project_budgets", &item.project_budgets)?;
+            put(fields, "finance_transactions", &item.finance_transactions)?;
             put(fields, "attachments", &item.attachments)?;
             put(fields, "updated_at", &item.updated_at)?;
             Ok(original_body.into())
@@ -554,6 +562,10 @@ mod tests {
             workflows: vec![],
             time_plans: vec![],
             time_sessions: vec![],
+            finance_accounts: vec![],
+            finance_categories: vec![],
+            project_budgets: vec![],
+            finance_transactions: vec![],
             attachments: vec![],
             created_at: STAMP.into(),
             updated_at: STAMP.into(),

@@ -5,7 +5,8 @@
 
 use crate::{
     domain::{
-        Action, Attachment, Goal, Note, Project, TimePlan, TimeSession, Workflow, WorkspaceSnapshot,
+        Action, Attachment, FinanceAccount, FinanceCategory, FinanceTransaction, Goal, Note,
+        Project, ProjectBudget, TimePlan, TimeSession, Workflow, WorkspaceSnapshot,
     },
     storage::transaction::{with_guard, VaultTransactionGuard},
 };
@@ -505,6 +506,10 @@ pub fn rebuild_workspace(root: &VaultRoot) -> Result<WorkspaceSnapshot, String> 
         workflows: workflow_vec_field(&workspace, "workflows")?,
         time_plans: time_plan_vec_field(&workspace, "time_plans")?,
         time_sessions: time_session_vec_field(&workspace, "time_sessions")?,
+        finance_accounts: finance_account_vec_field(&workspace, "finance_accounts")?,
+        finance_categories: finance_category_vec_field(&workspace, "finance_categories")?,
+        project_budgets: project_budget_vec_field(&workspace, "project_budgets")?,
+        finance_transactions: finance_transaction_vec_field(&workspace, "finance_transactions")?,
         attachments: attachment_vec_field(&workspace, "attachments")?,
         created_at: string_field(&workspace, "created_at")?,
         updated_at: string_field(&workspace, "updated_at")?,
@@ -791,6 +796,12 @@ fn validate_candidate_snapshot(
             snapshot.workflows = workflow_vec_field(pending, "workflows")?;
             snapshot.time_plans = time_plan_vec_field(pending, "time_plans")?;
             snapshot.time_sessions = time_session_vec_field(pending, "time_sessions")?;
+            snapshot.finance_accounts = finance_account_vec_field(pending, "finance_accounts")?;
+            snapshot.finance_categories =
+                finance_category_vec_field(pending, "finance_categories")?;
+            snapshot.project_budgets = project_budget_vec_field(pending, "project_budgets")?;
+            snapshot.finance_transactions =
+                finance_transaction_vec_field(pending, "finance_transactions")?;
             snapshot.attachments = attachment_vec_field(pending, "attachments")?;
             snapshot.created_at = string_field(pending, "created_at")?;
             snapshot.updated_at = string_field(pending, "updated_at")?;
@@ -953,6 +964,13 @@ fn planned_workspace(snapshot: &WorkspaceSnapshot) -> Result<PlannedFile, String
         ("workflows", yaml(&snapshot.workflows)?),
         ("time_plans", yaml(&snapshot.time_plans)?),
         ("time_sessions", yaml(&snapshot.time_sessions)?),
+        ("finance_accounts", yaml(&snapshot.finance_accounts)?),
+        ("finance_categories", yaml(&snapshot.finance_categories)?),
+        ("project_budgets", yaml(&snapshot.project_budgets)?),
+        (
+            "finance_transactions",
+            yaml(&snapshot.finance_transactions)?,
+        ),
         ("attachments", yaml(&snapshot.attachments)?),
         ("revision", yaml(snapshot.revision)?),
         ("created_at", yaml(&snapshot.created_at)?),
@@ -1213,6 +1231,46 @@ fn time_session_vec_field(parsed: &ParsedMarkdown, key: &str) -> Result<Vec<Time
     match parsed.fields.get(key) {
         Some(value) => yaml_serde::from_value(value.clone())
             .map_err(|_| format!("YAML 字段 {key} 必须是实际时间列表")),
+        None => Ok(Vec::new()),
+    }
+}
+
+fn finance_account_vec_field(
+    parsed: &ParsedMarkdown,
+    key: &str,
+) -> Result<Vec<FinanceAccount>, String> {
+    yaml_list_field(parsed, key, "财务账户")
+}
+
+fn finance_category_vec_field(
+    parsed: &ParsedMarkdown,
+    key: &str,
+) -> Result<Vec<FinanceCategory>, String> {
+    yaml_list_field(parsed, key, "财务分类")
+}
+
+fn project_budget_vec_field(
+    parsed: &ParsedMarkdown,
+    key: &str,
+) -> Result<Vec<ProjectBudget>, String> {
+    yaml_list_field(parsed, key, "项目预算")
+}
+
+fn finance_transaction_vec_field(
+    parsed: &ParsedMarkdown,
+    key: &str,
+) -> Result<Vec<FinanceTransaction>, String> {
+    yaml_list_field(parsed, key, "财务流水")
+}
+
+fn yaml_list_field<T: for<'de> Deserialize<'de>>(
+    parsed: &ParsedMarkdown,
+    key: &str,
+    label: &str,
+) -> Result<Vec<T>, String> {
+    match parsed.fields.get(key) {
+        Some(value) => yaml_serde::from_value(value.clone())
+            .map_err(|_| format!("YAML 字段 {key} 必须是{label}列表")),
         None => Ok(Vec::new()),
     }
 }

@@ -122,6 +122,48 @@ pub enum DomainMutation {
     StopTimer {
         session_id: String,
     },
+    InitializeFinanceDefaults,
+    SaveFinanceAccount {
+        account_id: Option<String>,
+        name: String,
+        account_type: String,
+        opening_balance_minor: Option<i64>,
+        active: bool,
+    },
+    SaveFinanceCategory {
+        category_id: Option<String>,
+        name: String,
+        kind: String,
+        active: bool,
+    },
+    SaveProjectBudget {
+        budget_id: Option<String>,
+        project_id: String,
+        name: String,
+        amount_minor: i64,
+        category_id: Option<String>,
+        start_date: String,
+        end_date: Option<String>,
+        status: String,
+    },
+    RecordFinanceTransaction {
+        transaction_type: String,
+        occurred_at: String,
+        amount_minor: i64,
+        account_id: String,
+        target_account_id: Option<String>,
+        channel: Option<String>,
+        category_id: Option<String>,
+        project_id: Option<String>,
+        project_budget_id: Option<String>,
+        merchant: Option<String>,
+        note: Option<String>,
+        linked_transaction_id: Option<String>,
+    },
+    SetFinanceTransactionStatus {
+        transaction_id: String,
+        status: String,
+    },
 }
 
 #[derive(Debug, Clone)]

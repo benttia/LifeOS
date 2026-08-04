@@ -839,6 +839,59 @@ mod tests {
                 },
             )
             .unwrap();
+        let credit_id = loaded
+            .snapshot
+            .finance_accounts
+            .iter()
+            .find(|item| item.r#type == "credit")
+            .unwrap()
+            .id
+            .clone();
+        let expense_category_id = loaded
+            .snapshot
+            .finance_categories
+            .iter()
+            .find(|item| item.kind == "expense")
+            .unwrap()
+            .id
+            .clone();
+        loaded = fixture
+            .store
+            .mutate(
+                loaded.token,
+                DomainMutation::SaveProjectBudget {
+                    budget_id: None,
+                    project_id: fixture.project_id.clone(),
+                    name: "项目预算".into(),
+                    amount_minor: 20_000,
+                    category_id: Some(expense_category_id.clone()),
+                    start_date: "2026-08-01".into(),
+                    end_date: None,
+                    status: "active".into(),
+                },
+            )
+            .unwrap();
+        let budget_id = loaded.snapshot.project_budgets[0].id.clone();
+        loaded = fixture
+            .store
+            .mutate(
+                loaded.token,
+                DomainMutation::RecordFinanceTransaction {
+                    transaction_type: "expense".into(),
+                    occurred_at: "2026-08-04T12:00:00+08:00".into(),
+                    amount_minor: 8_000,
+                    account_id: credit_id,
+                    target_account_id: None,
+                    channel: Some("alipay".into()),
+                    category_id: Some(expense_category_id),
+                    project_id: Some(fixture.project_id.clone()),
+                    project_budget_id: Some(budget_id),
+                    merchant: Some("测试商户".into()),
+                    note: None,
+                    linked_transaction_id: None,
+                },
+            )
+            .unwrap();
         let created_project = loaded
             .snapshot
             .projects
@@ -962,6 +1015,8 @@ mod tests {
             normalized(&loaded.snapshot).unwrap()
         );
         assert_eq!(restarted.token, loaded.token);
+        assert_eq!(restarted.snapshot.project_budgets.len(), 1);
+        assert_eq!(restarted.snapshot.finance_transactions.len(), 1);
     }
 
     #[test]

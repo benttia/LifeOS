@@ -308,6 +308,84 @@ pub(crate) fn apply_domain_mutation(
             workspace.start_timer(title, action_id, plan_id, project_id, date)?;
         }
         DomainMutation::StopTimer { session_id } => workspace.stop_timer(&session_id)?,
+        DomainMutation::InitializeFinanceDefaults => workspace.initialize_finance_defaults()?,
+        DomainMutation::SaveFinanceAccount {
+            account_id,
+            name,
+            account_type,
+            opening_balance_minor,
+            active,
+        } => {
+            workspace.save_finance_account(
+                account_id,
+                name,
+                account_type,
+                opening_balance_minor,
+                active,
+            )?;
+        }
+        DomainMutation::SaveFinanceCategory {
+            category_id,
+            name,
+            kind,
+            active,
+        } => {
+            workspace.save_finance_category(category_id, name, kind, active)?;
+        }
+        DomainMutation::SaveProjectBudget {
+            budget_id,
+            project_id,
+            name,
+            amount_minor,
+            category_id,
+            start_date,
+            end_date,
+            status,
+        } => {
+            workspace.save_project_budget(
+                budget_id,
+                project_id,
+                name,
+                amount_minor,
+                category_id,
+                start_date,
+                end_date,
+                status,
+            )?;
+        }
+        DomainMutation::RecordFinanceTransaction {
+            transaction_type,
+            occurred_at,
+            amount_minor,
+            account_id,
+            target_account_id,
+            channel,
+            category_id,
+            project_id,
+            project_budget_id,
+            merchant,
+            note,
+            linked_transaction_id,
+        } => {
+            workspace.record_finance_transaction(
+                transaction_type,
+                occurred_at,
+                amount_minor,
+                account_id,
+                target_account_id,
+                channel,
+                category_id,
+                project_id,
+                project_budget_id,
+                merchant,
+                note,
+                linked_transaction_id,
+            )?;
+        }
+        DomainMutation::SetFinanceTransactionStatus {
+            transaction_id,
+            status,
+        } => workspace.set_finance_transaction_status(&transaction_id, status)?,
     }
     Ok(())
 }

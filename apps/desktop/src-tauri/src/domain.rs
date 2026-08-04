@@ -22,6 +22,14 @@ pub struct WorkspaceSnapshot {
     #[serde(default)]
     pub time_sessions: Vec<TimeSession>,
     #[serde(default)]
+    pub finance_accounts: Vec<FinanceAccount>,
+    #[serde(default)]
+    pub finance_categories: Vec<FinanceCategory>,
+    #[serde(default)]
+    pub project_budgets: Vec<ProjectBudget>,
+    #[serde(default)]
+    pub finance_transactions: Vec<FinanceTransaction>,
+    #[serde(default)]
     pub attachments: Vec<Attachment>,
     pub created_at: String,
     pub updated_at: String,
@@ -103,6 +111,71 @@ pub struct TimeSession {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FinanceAccount {
+    pub id: String,
+    pub name: String,
+    pub r#type: String,
+    pub currency: String,
+    pub opening_balance_minor: Option<i64>,
+    pub billing_start_day: Option<u8>,
+    pub billing_end_day: Option<u8>,
+    pub due_day: Option<u8>,
+    pub active: bool,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FinanceCategory {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub active: bool,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectBudget {
+    pub id: String,
+    pub project_id: String,
+    pub name: String,
+    pub amount_minor: i64,
+    pub currency: String,
+    pub category_id: Option<String>,
+    pub start_date: String,
+    pub end_date: Option<String>,
+    pub status: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FinanceTransaction {
+    pub id: String,
+    pub r#type: String,
+    pub occurred_at: String,
+    pub amount_minor: i64,
+    pub currency: String,
+    pub account_id: String,
+    pub target_account_id: Option<String>,
+    pub channel: Option<String>,
+    pub category_id: Option<String>,
+    pub project_id: Option<String>,
+    pub project_budget_id: Option<String>,
+    pub merchant: Option<String>,
+    pub note: Option<String>,
+    pub status: String,
+    pub linked_transaction_id: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Note {
@@ -171,7 +244,7 @@ pub struct Attachment {
 impl Default for WorkspaceSnapshot {
     fn default() -> Self {
         let stamp = now();
-        Self {
+        let mut snapshot = Self {
             schema_version: 1,
             id: new_id("ws"),
             name: "我的 LifeOS".into(),
@@ -183,10 +256,18 @@ impl Default for WorkspaceSnapshot {
             workflows: vec![],
             time_plans: vec![],
             time_sessions: vec![],
+            finance_accounts: vec![],
+            finance_categories: vec![],
+            project_budgets: vec![],
+            finance_transactions: vec![],
             attachments: vec![],
             created_at: stamp.clone(),
             updated_at: stamp,
-        }
+        };
+        snapshot
+            .initialize_finance_defaults()
+            .expect("default finance configuration must be valid");
+        snapshot
     }
 }
 
@@ -224,6 +305,18 @@ impl WorkspaceSnapshot {
         }
         for session in &self.time_sessions {
             register_id(&mut ids, &session.id, "实际时间段")?;
+        }
+        for account in &self.finance_accounts {
+            register_id(&mut ids, &account.id, "财务账户")?;
+        }
+        for category in &self.finance_categories {
+            register_id(&mut ids, &category.id, "财务分类")?;
+        }
+        for budget in &self.project_budgets {
+            register_id(&mut ids, &budget.id, "项目预算")?;
+        }
+        for transaction in &self.finance_transactions {
+            register_id(&mut ids, &transaction.id, "财务流水")?;
         }
         for attachment in &self.attachments {
             register_id(&mut ids, &attachment.id, "附件")?;
@@ -550,6 +643,225 @@ impl WorkspaceSnapshot {
         }
         if running > 1 {
             return Err("同一时刻只能有一个运行中的计时器".into());
+        }
+
+        let accounts: HashMap<&str, &FinanceAccount> = self
+            .finance_accounts
+            .iter()
+            .map(|item| (item.id.as_str(), item))
+            .collect();
+        for account in &self.finance_accounts {
+            required(account.name.clone(), "账户名称", 60)?;
+            require_enum(&account.r#type, &["cash", "bank", "credit"], "账户类型")?;
+            validate_currency(&account.currency)?;
+            match account.r#type.as_str() {
+                "credit"
+                    if account.billing_start_day != Some(11)
+                        || account.billing_end_day != Some(10)
+                        || account.due_day != Some(29) =>
+                {
+                    return Err(format!(
+                        "信用卡账户 {} 必须使用 11—10 账期和 29 日还款",
+                        account.id
+                    ));
+                }
+                "credit" => {}
+                _ if account.billing_start_day.is_some()
+                    || account.billing_end_day.is_some()
+                    || account.due_day.is_some() =>
+                {
+                    return Err(format!("非信用卡账户 {} 不能包含账期配置", account.id));
+                }
+                _ => {}
+            }
+            validate_timestamp(&account.created_at, "账户创建时间")?;
+            validate_timestamp(&account.updated_at, "账户更新时间")?;
+        }
+
+        let categories: HashMap<&str, &FinanceCategory> = self
+            .finance_categories
+            .iter()
+            .map(|item| (item.id.as_str(), item))
+            .collect();
+        for category in &self.finance_categories {
+            required(category.name.clone(), "财务分类名称", 40)?;
+            require_enum(&category.kind, &["expense", "income"], "财务分类类型")?;
+            validate_timestamp(&category.created_at, "财务分类创建时间")?;
+            validate_timestamp(&category.updated_at, "财务分类更新时间")?;
+        }
+
+        let budgets: HashMap<&str, &ProjectBudget> = self
+            .project_budgets
+            .iter()
+            .map(|item| (item.id.as_str(), item))
+            .collect();
+        for budget in &self.project_budgets {
+            if !projects.contains_key(budget.project_id.as_str()) {
+                return Err(format!("项目预算 {} 引用了不存在的项目", budget.id));
+            }
+            required(budget.name.clone(), "预算名称", 80)?;
+            if budget.amount_minor <= 0 {
+                return Err(format!("项目预算 {} 的金额必须大于 0", budget.id));
+            }
+            validate_currency(&budget.currency)?;
+            validate_deadline(Some(&budget.start_date))?;
+            validate_deadline(budget.end_date.as_deref())?;
+            if budget
+                .end_date
+                .as_ref()
+                .is_some_and(|end| end < &budget.start_date)
+            {
+                return Err(format!("项目预算 {} 的结束日期不能早于开始日期", budget.id));
+            }
+            require_enum(&budget.status, &["active", "closed"], "预算状态")?;
+            if let Some(category_id) = &budget.category_id {
+                let category = categories
+                    .get(category_id.as_str())
+                    .ok_or_else(|| format!("项目预算 {} 引用了不存在的分类", budget.id))?;
+                if category.kind != "expense" {
+                    return Err(format!("项目预算 {} 只能限定支出分类", budget.id));
+                }
+            }
+            validate_timestamp(&budget.created_at, "预算创建时间")?;
+            validate_timestamp(&budget.updated_at, "预算更新时间")?;
+        }
+
+        let transactions: HashMap<&str, &FinanceTransaction> = self
+            .finance_transactions
+            .iter()
+            .map(|item| (item.id.as_str(), item))
+            .collect();
+        for transaction in &self.finance_transactions {
+            require_enum(
+                &transaction.r#type,
+                &["expense", "income", "transfer", "refund"],
+                "流水类型",
+            )?;
+            if transaction.amount_minor <= 0 {
+                return Err(format!("财务流水 {} 的金额必须大于 0", transaction.id));
+            }
+            validate_currency(&transaction.currency)?;
+            validate_timestamp(&transaction.occurred_at, "交易发生时间")?;
+            validate_timestamp(&transaction.created_at, "流水创建时间")?;
+            validate_timestamp(&transaction.updated_at, "流水更新时间")?;
+            require_enum(&transaction.status, &["posted", "voided"], "流水状态")?;
+            if !accounts.contains_key(transaction.account_id.as_str()) {
+                return Err(format!("财务流水 {} 引用了不存在的账户", transaction.id));
+            }
+            if let Some(channel) = &transaction.channel {
+                require_enum(
+                    channel,
+                    &["wechat", "alipay", "card", "cash", "other"],
+                    "支付渠道",
+                )?;
+            }
+            if transaction
+                .merchant
+                .as_ref()
+                .is_some_and(|value| value.chars().count() > 100)
+                || transaction
+                    .note
+                    .as_ref()
+                    .is_some_and(|value| value.chars().count() > 500)
+            {
+                return Err(format!("财务流水 {} 的文本字段过长", transaction.id));
+            }
+            if let Some(project_id) = &transaction.project_id {
+                if !projects.contains_key(project_id.as_str()) {
+                    return Err(format!("财务流水 {} 引用了不存在的项目", transaction.id));
+                }
+            }
+            if let Some(budget_id) = &transaction.project_budget_id {
+                let budget = budgets
+                    .get(budget_id.as_str())
+                    .ok_or_else(|| format!("财务流水 {} 引用了不存在的项目预算", transaction.id))?;
+                if transaction.project_id.as_deref() != Some(budget.project_id.as_str()) {
+                    return Err(format!("财务流水 {} 的项目与预算不一致", transaction.id));
+                }
+                if budget.category_id.is_some() && budget.category_id != transaction.category_id {
+                    return Err(format!("财务流水 {} 不符合预算限定分类", transaction.id));
+                }
+            }
+            match transaction.r#type.as_str() {
+                "expense" | "income" => {
+                    if transaction.target_account_id.is_some()
+                        || transaction.linked_transaction_id.is_some()
+                    {
+                        return Err(format!("收支流水 {} 包含不适用的关联字段", transaction.id));
+                    }
+                    let category_id = transaction
+                        .category_id
+                        .as_deref()
+                        .ok_or_else(|| format!("收支流水 {} 缺少分类", transaction.id))?;
+                    let category = categories
+                        .get(category_id)
+                        .ok_or_else(|| format!("财务流水 {} 引用了不存在的分类", transaction.id))?;
+                    if category.kind != transaction.r#type {
+                        return Err(format!("财务流水 {} 的分类类型不匹配", transaction.id));
+                    }
+                    if transaction.r#type == "income" && transaction.project_budget_id.is_some() {
+                        return Err(format!("收入流水 {} 不能占用项目预算", transaction.id));
+                    }
+                }
+                "transfer" => {
+                    let target = transaction
+                        .target_account_id
+                        .as_deref()
+                        .ok_or_else(|| format!("转账流水 {} 缺少转入账户", transaction.id))?;
+                    if target == transaction.account_id || !accounts.contains_key(target) {
+                        return Err(format!("转账流水 {} 的转入账户无效", transaction.id));
+                    }
+                    if transaction.category_id.is_some()
+                        || transaction.linked_transaction_id.is_some()
+                        || transaction.project_budget_id.is_some()
+                    {
+                        return Err(format!("转账流水 {} 包含不适用的关联字段", transaction.id));
+                    }
+                }
+                "refund" => {
+                    if transaction.target_account_id.is_some() {
+                        return Err(format!("退款流水 {} 不能包含转入账户", transaction.id));
+                    }
+                    let linked_id = transaction
+                        .linked_transaction_id
+                        .as_deref()
+                        .ok_or_else(|| format!("退款流水 {} 缺少原消费", transaction.id))?;
+                    let original = transactions.get(linked_id).ok_or_else(|| {
+                        format!("退款流水 {} 引用了不存在的原消费", transaction.id)
+                    })?;
+                    if original.r#type != "expense"
+                        || original.status != "posted"
+                        || transaction.category_id != original.category_id
+                        || transaction.project_id != original.project_id
+                        || transaction.project_budget_id != original.project_budget_id
+                    {
+                        return Err(format!(
+                            "退款流水 {} 必须继承原消费的分类、项目和预算",
+                            transaction.id
+                        ));
+                    }
+                }
+                _ => unreachable!(),
+            }
+        }
+        for original in self
+            .finance_transactions
+            .iter()
+            .filter(|item| item.r#type == "expense" && item.status == "posted")
+        {
+            let refunded: i64 = self
+                .finance_transactions
+                .iter()
+                .filter(|item| {
+                    item.r#type == "refund"
+                        && item.status == "posted"
+                        && item.linked_transaction_id.as_deref() == Some(original.id.as_str())
+                })
+                .map(|item| item.amount_minor)
+                .sum();
+            if refunded > original.amount_minor {
+                return Err(format!("原消费 {} 的累计退款不能超过消费金额", original.id));
+            }
         }
 
         for attachment in &self.attachments {
@@ -1189,6 +1501,371 @@ impl WorkspaceSnapshot {
         Ok(())
     }
 
+    pub fn initialize_finance_defaults(&mut self) -> Result<(), String> {
+        if self.finance_accounts.is_empty() {
+            for (name, account_type) in [("现金", "cash"), ("银行卡", "bank"), ("信用卡", "credit")]
+            {
+                self.save_finance_account(None, name.into(), account_type.into(), None, true)?;
+            }
+        }
+        if self.finance_categories.is_empty() {
+            for name in [
+                "餐饮",
+                "交通",
+                "居住",
+                "日用",
+                "学习",
+                "健康",
+                "娱乐",
+                "其他支出",
+            ] {
+                self.save_finance_category(None, name.into(), "expense".into(), true)?;
+            }
+            for name in ["工资", "副业", "其他收入"] {
+                self.save_finance_category(None, name.into(), "income".into(), true)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn save_finance_account(
+        &mut self,
+        account_id: Option<String>,
+        name: String,
+        account_type: String,
+        opening_balance_minor: Option<i64>,
+        active: bool,
+    ) -> Result<String, String> {
+        let name = required(name, "账户名称", 60)?;
+        require_enum(&account_type, &["cash", "bank", "credit"], "账户类型")?;
+        let stamp = now();
+        let billing = if account_type == "credit" {
+            (Some(11), Some(10), Some(29))
+        } else {
+            (None, None, None)
+        };
+        if let Some(account_id) = account_id {
+            let account = self
+                .finance_accounts
+                .iter_mut()
+                .find(|item| item.id == account_id)
+                .ok_or("财务账户不存在")?;
+            account.name = name;
+            account.r#type = account_type;
+            account.opening_balance_minor = opening_balance_minor;
+            account.billing_start_day = billing.0;
+            account.billing_end_day = billing.1;
+            account.due_day = billing.2;
+            account.active = active;
+            account.updated_at = stamp;
+            Ok(account_id)
+        } else {
+            let id = new_id("account");
+            self.finance_accounts.push(FinanceAccount {
+                id: id.clone(),
+                name,
+                r#type: account_type,
+                currency: "CNY".into(),
+                opening_balance_minor,
+                billing_start_day: billing.0,
+                billing_end_day: billing.1,
+                due_day: billing.2,
+                active,
+                created_at: stamp.clone(),
+                updated_at: stamp,
+            });
+            Ok(id)
+        }
+    }
+
+    pub fn save_finance_category(
+        &mut self,
+        category_id: Option<String>,
+        name: String,
+        kind: String,
+        active: bool,
+    ) -> Result<String, String> {
+        let name = required(name, "财务分类名称", 40)?;
+        require_enum(&kind, &["expense", "income"], "财务分类类型")?;
+        let stamp = now();
+        if let Some(category_id) = category_id {
+            let category = self
+                .finance_categories
+                .iter_mut()
+                .find(|item| item.id == category_id)
+                .ok_or("财务分类不存在")?;
+            category.name = name;
+            category.kind = kind;
+            category.active = active;
+            category.updated_at = stamp;
+            Ok(category_id)
+        } else {
+            let id = new_id("category");
+            self.finance_categories.push(FinanceCategory {
+                id: id.clone(),
+                name,
+                kind,
+                active,
+                created_at: stamp.clone(),
+                updated_at: stamp,
+            });
+            Ok(id)
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_project_budget(
+        &mut self,
+        budget_id: Option<String>,
+        project_id: String,
+        name: String,
+        amount_minor: i64,
+        category_id: Option<String>,
+        start_date: String,
+        end_date: Option<String>,
+        status: String,
+    ) -> Result<String, String> {
+        self.require_project(&project_id)?;
+        let name = required(name, "预算名称", 80)?;
+        if amount_minor <= 0 {
+            return Err("预算金额必须大于 0".into());
+        }
+        validate_deadline(Some(&start_date))?;
+        validate_deadline(end_date.as_deref())?;
+        if end_date.as_ref().is_some_and(|end| end < &start_date) {
+            return Err("预算结束日期不能早于开始日期".into());
+        }
+        require_enum(&status, &["active", "closed"], "预算状态")?;
+        if let Some(category_id) = &category_id {
+            let category = self
+                .finance_categories
+                .iter()
+                .find(|item| &item.id == category_id)
+                .ok_or("预算分类不存在")?;
+            if category.kind != "expense" {
+                return Err("预算只能限定支出分类".into());
+            }
+        }
+        let stamp = now();
+        if let Some(budget_id) = budget_id {
+            let budget = self
+                .project_budgets
+                .iter_mut()
+                .find(|item| item.id == budget_id)
+                .ok_or("项目预算不存在")?;
+            if budget.project_id != project_id {
+                return Err("不能把预算移动到其他项目".into());
+            }
+            budget.name = name;
+            budget.amount_minor = amount_minor;
+            budget.category_id = category_id;
+            budget.start_date = start_date;
+            budget.end_date = end_date;
+            budget.status = status;
+            budget.updated_at = stamp;
+            Ok(budget_id)
+        } else {
+            let id = new_id("budget");
+            self.project_budgets.push(ProjectBudget {
+                id: id.clone(),
+                project_id,
+                name,
+                amount_minor,
+                currency: "CNY".into(),
+                category_id,
+                start_date,
+                end_date,
+                status,
+                created_at: stamp.clone(),
+                updated_at: stamp,
+            });
+            Ok(id)
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_finance_transaction(
+        &mut self,
+        transaction_type: String,
+        occurred_at: String,
+        amount_minor: i64,
+        account_id: String,
+        target_account_id: Option<String>,
+        channel: Option<String>,
+        category_id: Option<String>,
+        project_id: Option<String>,
+        project_budget_id: Option<String>,
+        merchant: Option<String>,
+        note: Option<String>,
+        linked_transaction_id: Option<String>,
+    ) -> Result<String, String> {
+        require_enum(
+            &transaction_type,
+            &["expense", "income", "transfer", "refund"],
+            "流水类型",
+        )?;
+        validate_timestamp(&occurred_at, "交易发生时间")?;
+        if amount_minor <= 0 {
+            return Err("交易金额必须大于 0".into());
+        }
+        if !self
+            .finance_accounts
+            .iter()
+            .any(|item| item.id == account_id && item.active)
+        {
+            return Err("交易账户不存在或已停用".into());
+        }
+        if let Some(channel) = &channel {
+            require_enum(
+                channel,
+                &["wechat", "alipay", "card", "cash", "other"],
+                "支付渠道",
+            )?;
+        }
+        let (category_id, project_id, project_budget_id, linked_transaction_id) =
+            if transaction_type == "refund" {
+                let linked_id = linked_transaction_id
+                    .as_deref()
+                    .ok_or("退款必须关联原消费")?;
+                let original = self
+                    .finance_transactions
+                    .iter()
+                    .find(|item| {
+                        item.id == linked_id && item.r#type == "expense" && item.status == "posted"
+                    })
+                    .ok_or("退款关联的原消费不存在或已作废")?;
+                let refunded: i64 = self
+                    .finance_transactions
+                    .iter()
+                    .filter(|item| {
+                        item.r#type == "refund"
+                            && item.status == "posted"
+                            && item.linked_transaction_id.as_deref() == Some(linked_id)
+                    })
+                    .map(|item| item.amount_minor)
+                    .sum();
+                if refunded + amount_minor > original.amount_minor {
+                    return Err("累计退款金额不能超过原消费".into());
+                }
+                (
+                    original.category_id.clone(),
+                    original.project_id.clone(),
+                    original.project_budget_id.clone(),
+                    Some(linked_id.to_string()),
+                )
+            } else {
+                (category_id, project_id, project_budget_id, None)
+            };
+        if let Some(project_id) = &project_id {
+            self.require_project(project_id)?;
+        }
+        if let Some(budget_id) = &project_budget_id {
+            let budget = self
+                .project_budgets
+                .iter()
+                .find(|item| &item.id == budget_id && item.status == "active")
+                .ok_or("项目预算不存在或已关闭")?;
+            if project_id.as_deref() != Some(budget.project_id.as_str()) {
+                return Err("交易项目与预算不一致".into());
+            }
+            if budget.category_id.is_some() && budget.category_id != category_id {
+                return Err("交易分类不符合预算限定分类".into());
+            }
+        }
+        match transaction_type.as_str() {
+            "expense" | "income" => {
+                let category_id = category_id.as_deref().ok_or("收入或支出必须选择分类")?;
+                let category = self
+                    .finance_categories
+                    .iter()
+                    .find(|item| item.id == category_id && item.active)
+                    .ok_or("交易分类不存在或已停用")?;
+                if category.kind != transaction_type {
+                    return Err("交易分类类型不匹配".into());
+                }
+                if target_account_id.is_some() {
+                    return Err("收入或支出不能设置转入账户".into());
+                }
+                if transaction_type == "income" && project_budget_id.is_some() {
+                    return Err("收入不能占用项目预算".into());
+                }
+            }
+            "transfer" => {
+                let target = target_account_id.as_deref().ok_or("转账必须选择转入账户")?;
+                if target == account_id
+                    || !self
+                        .finance_accounts
+                        .iter()
+                        .any(|item| item.id == target && item.active)
+                {
+                    return Err("转入账户无效".into());
+                }
+                if category_id.is_some() || project_budget_id.is_some() {
+                    return Err("转账不能设置收支分类或项目预算".into());
+                }
+            }
+            "refund" => {
+                if target_account_id.is_some() {
+                    return Err("退款不能设置转入账户".into());
+                }
+            }
+            _ => unreachable!(),
+        }
+        let stamp = now();
+        let id = new_id("txn");
+        self.finance_transactions.push(FinanceTransaction {
+            id: id.clone(),
+            r#type: transaction_type,
+            occurred_at,
+            amount_minor,
+            currency: "CNY".into(),
+            account_id,
+            target_account_id,
+            channel,
+            category_id,
+            project_id,
+            project_budget_id,
+            merchant: clean_optional(merchant, 100)?,
+            note: clean_optional(note, 500)?,
+            status: "posted".into(),
+            linked_transaction_id,
+            created_at: stamp.clone(),
+            updated_at: stamp,
+        });
+        Ok(id)
+    }
+
+    pub fn set_finance_transaction_status(
+        &mut self,
+        transaction_id: &str,
+        status: String,
+    ) -> Result<(), String> {
+        require_enum(&status, &["posted", "voided"], "流水状态")?;
+        let transaction = self
+            .finance_transactions
+            .iter()
+            .find(|item| item.id == transaction_id)
+            .ok_or("财务流水不存在")?;
+        if transaction.r#type == "expense"
+            && status == "voided"
+            && self.finance_transactions.iter().any(|item| {
+                item.r#type == "refund"
+                    && item.status == "posted"
+                    && item.linked_transaction_id.as_deref() == Some(transaction_id)
+            })
+        {
+            return Err("存在有效退款时不能作废原消费，请先作废退款".into());
+        }
+        let transaction = self
+            .finance_transactions
+            .iter_mut()
+            .find(|item| item.id == transaction_id)
+            .ok_or("财务流水不存在")?;
+        transaction.status = status;
+        transaction.updated_at = now();
+        Ok(())
+    }
+
     fn require_time_links(
         &self,
         project_id: Option<&str>,
@@ -1338,6 +2015,12 @@ fn validate_deadline(value: Option<&str>) -> Result<(), String> {
     if let Some(value) = value {
         NaiveDate::parse_from_str(value, "%Y-%m-%d")
             .map_err(|_| "截止日期必须是有效的 YYYY-MM-DD 日期".to_string())?;
+    }
+    Ok(())
+}
+fn validate_currency(value: &str) -> Result<(), String> {
+    if value != "CNY" {
+        return Err("当前版本仅支持 CNY".into());
     }
     Ok(())
 }
@@ -1867,6 +2550,132 @@ mod tests {
     }
 
     #[test]
+    fn finance_links_project_budget_transactions_refunds_and_credit_cycle_config() {
+        let mut ws = WorkspaceSnapshot::default();
+        let project = ws.create_project("财务项目".into(), "".into()).unwrap();
+        let bank = ws
+            .finance_accounts
+            .iter()
+            .find(|item| item.r#type == "bank")
+            .unwrap()
+            .id
+            .clone();
+        let credit = ws
+            .finance_accounts
+            .iter()
+            .find(|item| item.r#type == "credit")
+            .unwrap()
+            .clone();
+        assert_eq!(
+            (
+                credit.billing_start_day,
+                credit.billing_end_day,
+                credit.due_day
+            ),
+            (Some(11), Some(10), Some(29))
+        );
+        let category = ws
+            .finance_categories
+            .iter()
+            .find(|item| item.kind == "expense")
+            .unwrap()
+            .id
+            .clone();
+        let budget = ws
+            .save_project_budget(
+                None,
+                project.clone(),
+                "制作预算".into(),
+                10_000,
+                Some(category.clone()),
+                "2026-08-01".into(),
+                None,
+                "active".into(),
+            )
+            .unwrap();
+        let expense = ws
+            .record_finance_transaction(
+                "expense".into(),
+                "2026-08-04T12:00:00+08:00".into(),
+                6_000,
+                credit.id.clone(),
+                None,
+                Some("wechat".into()),
+                Some(category),
+                Some(project),
+                Some(budget.clone()),
+                Some("器材店".into()),
+                None,
+                None,
+            )
+            .unwrap();
+        ws.record_finance_transaction(
+            "refund".into(),
+            "2026-08-05T12:00:00+08:00".into(),
+            1_000,
+            credit.id.clone(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some("部分退款".into()),
+            None,
+            Some(expense.clone()),
+        )
+        .unwrap();
+        ws.record_finance_transaction(
+            "transfer".into(),
+            "2026-08-29T12:00:00+08:00".into(),
+            5_000,
+            bank,
+            Some(credit.id),
+            None,
+            None,
+            None,
+            None,
+            Some("信用卡还款".into()),
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(ws
+            .record_finance_transaction(
+                "refund".into(),
+                "2026-08-06T12:00:00+08:00".into(),
+                5_100,
+                ws.finance_accounts[0].id.clone(),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(expense.clone())
+            )
+            .unwrap_err()
+            .contains("不能超过"));
+        assert!(ws
+            .set_finance_transaction_status(&expense, "voided".into())
+            .unwrap_err()
+            .contains("先作废退款"));
+        assert_eq!(
+            ws.finance_transactions
+                .iter()
+                .filter(|item| item.project_budget_id.as_deref() == Some(budget.as_str()))
+                .map(|item| if item.r#type == "refund" {
+                    -item.amount_minor
+                } else {
+                    item.amount_minor
+                })
+                .sum::<i64>(),
+            5_000
+        );
+        ws.validate().unwrap();
+    }
+
+    #[test]
     fn legacy_schema_v1_defaults_missing_source_note_ids() {
         let mut ws = WorkspaceSnapshot::default();
         let project = ws.create_project("兼容性".into(), "".into()).unwrap();
@@ -1899,6 +2708,10 @@ mod tests {
         value.as_object_mut().unwrap().remove("workflows");
         value.as_object_mut().unwrap().remove("timePlans");
         value.as_object_mut().unwrap().remove("timeSessions");
+        value.as_object_mut().unwrap().remove("financeAccounts");
+        value.as_object_mut().unwrap().remove("financeCategories");
+        value.as_object_mut().unwrap().remove("projectBudgets");
+        value.as_object_mut().unwrap().remove("financeTransactions");
         value["projects"][0]
             .as_object_mut()
             .unwrap()
@@ -1915,6 +2728,10 @@ mod tests {
         assert!(restored.workflows.is_empty());
         assert!(restored.time_plans.is_empty());
         assert!(restored.time_sessions.is_empty());
+        assert!(restored.finance_accounts.is_empty());
+        assert!(restored.finance_categories.is_empty());
+        assert!(restored.project_budgets.is_empty());
+        assert!(restored.finance_transactions.is_empty());
         assert_eq!(restored.projects[0].workflow_id, None);
         restored.validate().unwrap();
     }
