@@ -1,3 +1,4 @@
+pub mod attachment;
 pub mod connection;
 pub mod document;
 pub mod json_store;
@@ -20,6 +21,16 @@ pub enum DomainMutation {
     SetProjectStatus {
         project_id: String,
         status: String,
+    },
+    AddAttachment {
+        id: String,
+        project_id: String,
+        note_id: String,
+        file_name: String,
+        media_type: Option<String>,
+        byte_size: u64,
+        sha256: String,
+        relative_path: String,
     },
     CreateNote {
         project_id: String,

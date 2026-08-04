@@ -24,6 +24,8 @@ export interface WorkspaceRepository {
   restoreLatestBackup(expectedToken?: StoreToken): Promise<WorkspaceResult>;
   createProject(expectedToken: StoreToken, name: string, description: string): Promise<WorkspaceResult>;
   setProjectStatus(expectedToken: StoreToken, projectId: string, status: ProjectStatus): Promise<WorkspaceResult>;
+  importAttachment(expectedToken: StoreToken, noteId: string, sourcePath: string): Promise<WorkspaceResult>;
+  revealAttachment(attachmentId: string): Promise<void>;
   createNote(expectedToken: StoreToken, input: { projectId: string; parentId: string | null; kind: NoteKind; title: string }): Promise<WorkspaceResult>;
   updateNote(expectedToken: StoreToken, input: { noteId: string; title: string; content: string }): Promise<WorkspaceResult>;
   createGoal(expectedToken: StoreToken, input: GoalDraft): Promise<WorkspaceResult>;
@@ -37,6 +39,8 @@ class TauriWorkspaceRepository implements WorkspaceRepository {
   restoreLatestBackup = async (expectedToken?: StoreToken) => normalizeResult(await invoke<WorkspaceResult>("restore_latest_backup", { input: { expectedToken: expectedToken ?? null } }));
   createProject = async (expectedToken: StoreToken, name: string, description: string) => normalizeResult(await invoke<WorkspaceResult>("create_project", { input: { expectedToken, name, description } }));
   setProjectStatus = async (expectedToken: StoreToken, projectId: string, status: ProjectStatus) => normalizeResult(await invoke<WorkspaceResult>("set_project_status", { input: { expectedToken, projectId, status } }));
+  importAttachment = async (expectedToken: StoreToken, noteId: string, sourcePath: string) => normalizeResult(await invoke<WorkspaceResult>("import_attachment", { input: { expectedToken, noteId, sourcePath } }));
+  revealAttachment = async (attachmentId: string) => invoke<void>("reveal_attachment", { attachmentId });
   createNote = async (expectedToken: StoreToken, input: { projectId: string; parentId: string | null; kind: NoteKind; title: string }) => normalizeResult(await invoke<WorkspaceResult>("create_note", { input: { expectedToken, ...input } }));
   updateNote = async (expectedToken: StoreToken, input: { noteId: string; title: string; content: string }) => normalizeResult(await invoke<WorkspaceResult>("update_note", { input: { expectedToken, ...input } }));
   createGoal = async (expectedToken: StoreToken, input: GoalDraft) => normalizeResult(await invoke<WorkspaceResult>("create_goal", { input: { expectedToken, type: "numeric", ...input } }));
@@ -50,7 +54,7 @@ const BACKUP_KEY = `${STORAGE_KEY}-backup`;
 const LOCK_KEY = `${STORAGE_KEY}-write`;
 const now = () => new Date().toISOString();
 const id = (prefix: string) => `${prefix}_${crypto.randomUUID().replaceAll("-", "")}`;
-const emptyWorkspace = (): WorkspaceSnapshot => ({ schemaVersion: 1, id: id("ws"), name: "我的 LifeOS", revision: 0, projects: [], notes: [], goals: [], actions: [], createdAt: now(), updatedAt: now() });
+const emptyWorkspace = (): WorkspaceSnapshot => ({ schemaVersion: 1, id: id("ws"), name: "我的 LifeOS", revision: 0, projects: [], notes: [], goals: [], actions: [], attachments: [], createdAt: now(), updatedAt: now() });
 
 /** Front-end development adapter only. Formal desktop runs always use Tauri. */
 export class BrowserDevelopmentRepository implements WorkspaceRepository {
@@ -153,6 +157,8 @@ export class BrowserDevelopmentRepository implements WorkspaceRepository {
 
   createProject(expectedToken: StoreToken, name: string, description: string) { return this.mutate(expectedToken, (ws) => { const stamp = now(); return { ...ws, projects: [...ws.projects, { id: id("prj"), workspaceId: ws.id, name: required(name, "项目名称"), description: description.trim(), status: "active", createdAt: stamp, updatedAt: stamp }] }; }); }
   setProjectStatus(expectedToken: StoreToken, projectId: string, status: ProjectStatus) { return this.mutate(expectedToken, (ws) => { if (!ws.projects.some((item) => item.id === projectId)) throw browserError("validation", "项目不存在"); return { ...ws, projects: ws.projects.map((item) => item.id === projectId ? { ...item, status, updatedAt: now() } : item) }; }); }
+  importAttachment(_expectedToken: StoreToken, _noteId: string, _sourcePath: string): Promise<WorkspaceResult> { return Promise.reject(browserError("unsupportedOperation", "附件导入仅在 LifeOS 桌面 App 中可用")); }
+  revealAttachment(_attachmentId: string): Promise<void> { return Promise.reject(browserError("unsupportedOperation", "附件定位仅在 LifeOS 桌面 App 中可用")); }
   createNote(expectedToken: StoreToken, input: { projectId: string; parentId: string | null; kind: NoteKind; title: string }) { return this.mutate(expectedToken, (ws) => { const stamp = now(); if (!ws.projects.some((item) => item.id === input.projectId)) throw browserError("validation", "项目不存在"); if (input.parentId && !ws.notes.some((item) => item.id === input.parentId && item.projectId === input.projectId && item.kind === "folder")) throw browserError("validation", "父级必须是同一项目中的文件夹"); return { ...ws, notes: [...ws.notes, { id: id("note"), ...input, title: required(input.title, "笔记标题"), content: "", sortOrder: ws.notes.filter((item) => item.projectId === input.projectId && item.parentId === input.parentId).length, createdAt: stamp, updatedAt: stamp }] }; }); }
   updateNote(expectedToken: StoreToken, input: { noteId: string; title: string; content: string }) { return this.mutate(expectedToken, (ws) => { if (!ws.notes.some((item) => item.id === input.noteId)) throw browserError("validation", "笔记不存在"); return { ...ws, notes: ws.notes.map((item) => item.id === input.noteId ? { ...item, title: required(input.title, "笔记标题"), content: item.kind === "folder" ? "" : input.content, updatedAt: now() } : item) }; }); }
   createGoal(expectedToken: StoreToken, input: GoalDraft) { return this.mutate(expectedToken, (ws) => { validateSources(ws, input.projectId, input.sourceNoteIds); validateNumericGoal(input.currentValue, input.targetValue); validateDate(input.deadline); const stamp = now(); return { ...ws, goals: [...ws.goals, { id: id("goal"), ...input, type: "numeric", title: required(input.title, "目标名称"), status: "active", createdAt: stamp, updatedAt: stamp }] }; }); }
@@ -178,7 +184,7 @@ export interface BrowserLockManager {
 }
 
 function normalizeResult(result: WorkspaceResult): WorkspaceResult { return { ...result, snapshot: normalize(result.snapshot), notices: result.notices ?? [] }; }
-function normalize(snapshot: WorkspaceSnapshot): WorkspaceSnapshot { return { ...snapshot, goals: snapshot.goals.map((goal) => ({ ...goal, sourceNoteIds: goal.sourceNoteIds ?? [] })), actions: snapshot.actions.map((action) => ({ ...action, sourceNoteIds: action.sourceNoteIds ?? [] })) }; }
+function normalize(snapshot: WorkspaceSnapshot): WorkspaceSnapshot { return { ...snapshot, goals: snapshot.goals.map((goal) => ({ ...goal, sourceNoteIds: goal.sourceNoteIds ?? [] })), actions: snapshot.actions.map((action) => ({ ...action, sourceNoteIds: action.sourceNoteIds ?? [] })), attachments: snapshot.attachments ?? [] }; }
 export function parseValidatedSnapshot(raw: string): WorkspaceSnapshot {
   const parsed = JSON.parse(raw) as WorkspaceSnapshot;
   const snapshot = normalize(parsed);
@@ -192,7 +198,7 @@ function validateSnapshot(snapshot: WorkspaceSnapshot) {
   if (snapshot.schemaVersion !== 1) throw new Error("工作区版本无效");
   if (!Number.isSafeInteger(snapshot.revision) || snapshot.revision < 0) throw new Error("工作区 revision 无效");
   requireTimestamp(snapshot.createdAt, "工作区创建时间"); requireTimestamp(snapshot.updatedAt, "工作区更新时间");
-  if (!Array.isArray(snapshot.projects) || !Array.isArray(snapshot.notes) || !Array.isArray(snapshot.goals) || !Array.isArray(snapshot.actions)) throw new Error("工作区集合结构无效");
+  if (!Array.isArray(snapshot.projects) || !Array.isArray(snapshot.notes) || !Array.isArray(snapshot.goals) || !Array.isArray(snapshot.actions) || !Array.isArray(snapshot.attachments)) throw new Error("工作区集合结构无效");
 
   const ids = new Set<string>(); requireUniqueId(snapshot.id, ids);
   const projects = new Map(snapshot.projects.map((project) => {
@@ -242,6 +248,18 @@ function validateSnapshot(snapshot: WorkspaceSnapshot) {
     if (action.status === "completed" && action.completedAt == null) throw new Error("已完成行动缺少完成时间");
     if (action.status !== "completed" && action.completedAt != null) throw new Error("未完成行动不能带完成时间");
     validateSourceNotes(action.sourceNoteIds, action.projectId, notes); requireTimestamp(action.createdAt, "行动创建时间"); requireTimestamp(action.updatedAt, "行动更新时间");
+  }
+  for (const attachment of snapshot.attachments) {
+    requireUniqueId(attachment.id, ids);
+    const note = notes.get(attachment.noteId);
+    if (!projects.has(attachment.projectId) || !note || note.projectId !== attachment.projectId || note.kind !== "document") throw new Error("附件关联无效");
+    requireString(attachment.fileName, "附件文件名");
+    if (attachment.mediaType != null) requireString(attachment.mediaType, "附件媒体类型");
+    if (!Number.isSafeInteger(attachment.byteSize) || attachment.byteSize < 0) throw new Error("附件大小无效");
+    if (!/^[a-f0-9]{64}$/i.test(attachment.sha256)) throw new Error("附件 SHA-256 无效");
+    const expectedPrefix = `90-附件/LifeOS/项目附件/${attachment.projectId}/${attachment.id}--`;
+    if (!attachment.relativePath.startsWith(expectedPrefix) || attachment.relativePath.includes("../") || attachment.relativePath.startsWith("/")) throw new Error("附件路径无效");
+    requireTimestamp(attachment.createdAt, "附件创建时间");
   }
 }
 

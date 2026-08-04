@@ -251,6 +251,7 @@ fn fill_new_fields(
     match entity {
         ManagedEntity::Workspace(item) => {
             put(fields, "name", &item.name)?;
+            put(fields, "attachments", &item.attachments)?;
             put(fields, "created_at", &item.created_at)?;
             put(fields, "updated_at", &item.updated_at)?;
             Ok("LifeOS 工作区\n".into())
@@ -317,6 +318,7 @@ fn fill_patch_fields(
     match entity {
         ManagedEntity::Workspace(item) => {
             put(fields, "name", &item.name)?;
+            put(fields, "attachments", &item.attachments)?;
             put(fields, "updated_at", &item.updated_at)?;
             Ok(original_body.into())
         }
@@ -534,6 +536,7 @@ mod tests {
             notes: vec![note()],
             goals: vec![goal()],
             actions: vec![action()],
+            attachments: vec![],
             created_at: STAMP.into(),
             updated_at: STAMP.into(),
         }

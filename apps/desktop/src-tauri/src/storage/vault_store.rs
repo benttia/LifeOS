@@ -1,4 +1,5 @@
 use super::{
+    attachment::{recover_attachment_imports, verify_attachments_at_root},
     connection::{ConnectionSnapshot, ConnectionStore, StorageConnection},
     document::{ManagedDocument, ManagedEntity, ManagedSchema},
     json_store::apply_domain_mutation,
@@ -24,6 +25,7 @@ use ulid::Ulid;
 const WORKSPACE_PATH: &str = "00-系统/LifeOS/workspace.md";
 
 pub struct VaultWorkspaceStore {
+    app_data_dir: PathBuf,
     connection: ConnectionStore,
     root: VaultRoot,
     candidate_base: PathBuf,
@@ -46,6 +48,7 @@ impl VaultWorkspaceStore {
     pub fn new(app_data_dir: &Path, vault_path: &Path) -> Result<Self, StoreError> {
         let root = VaultRoot::open(vault_path).map_err(StoreError::VaultUnavailable)?;
         Ok(Self {
+            app_data_dir: app_data_dir.to_path_buf(),
             connection: ConnectionStore::new(app_data_dir),
             root,
             candidate_base: app_data_dir.join("lifeos-vault-candidates"),
@@ -72,6 +75,12 @@ impl VaultWorkspaceStore {
         ensure_no_unfinished_transactions_guarded(guard).map_err(StoreError::RecoveryRequired)?;
         let generation_before = managed_generation(&self.root).map_err(StoreError::Repository)?;
         let snapshot = rebuild_workspace(&self.root).map_err(StoreError::Repository)?;
+        recover_attachment_imports(
+            &self.app_data_dir,
+            &connection.connection,
+            &snapshot.attachments,
+        )?;
+        verify_attachments_at_root(self.root.path(), &snapshot.attachments)?;
         self.require_workspace_id(&connection, &snapshot)?;
         let index = if include_index {
             self.index_documents()?
@@ -567,6 +576,7 @@ fn normalized(snapshot: &WorkspaceSnapshot) -> Result<serde_json::Value, StoreEr
     snapshot.notes.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.goals.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.actions.sort_by(|a, b| a.id.cmp(&b.id));
+    snapshot.attachments.sort_by(|a, b| a.id.cmp(&b.id));
     serde_json::to_value(snapshot).map_err(|error| StoreError::Repository(error.to_string()))
 }
 

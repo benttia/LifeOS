@@ -1,6 +1,7 @@
 use crate::{
     domain::WorkspaceSnapshot,
     storage::{
+        attachment::{attachment_path, PreparedAttachment},
         connection::{ConnectionSnapshot, RecoveryContext, StorageConnection},
         migration::{MigrationCoordinator, MigrationOutcome},
         router::RepositoryRouter,
@@ -446,6 +447,14 @@ pub struct SetProjectStatusInput {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ImportAttachmentInput {
+    expected_token: StoreToken,
+    note_id: String,
+    source_path: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CreateNoteInput {
     expected_token: StoreToken,
     project_id: String,
@@ -735,6 +744,116 @@ pub fn set_project_status(
             },
         )
     })
+}
+
+#[tauri::command]
+pub fn import_attachment(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: ImportAttachmentInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        let app_data = app_data_dir(&app)?;
+        let repository = RepositoryRouter::new(&app_data);
+        let current = repository.load()?;
+        if current.token.workspace_revision != input.expected_token.workspace_revision {
+            return Err(StoreError::RevisionConflict {
+                expected: input.expected_token.workspace_revision,
+                actual: current.token.workspace_revision,
+            }
+            .into());
+        }
+        if current.token.generation_sha256 != input.expected_token.generation_sha256 {
+            return Err(StoreError::GenerationConflict {
+                expected: input.expected_token.generation_sha256.clone(),
+                actual: current.token.generation_sha256,
+            }
+            .into());
+        }
+        let note = current
+            .snapshot
+            .notes
+            .iter()
+            .find(|note| note.id == input.note_id)
+            .ok_or_else(|| StoreError::Validation("笔记不存在".into()))?;
+        if note.kind != "document" {
+            return Err(StoreError::Validation("只有文档可以添加附件".into()).into());
+        }
+        let prepared = PreparedAttachment::from_source(
+            Path::new(&input.source_path),
+            &note.project_id,
+            &note.id,
+        )?;
+        let attachment = prepared.metadata.clone();
+        let intent = prepared.begin_intent(&app_data, &current.connection.connection)?;
+        let installed = match prepared.install(&app_data, &current.connection.connection) {
+            Ok(installed) => installed,
+            Err(error) => {
+                intent.complete()?;
+                return Err(error.into());
+            }
+        };
+        let mutation = DomainMutation::AddAttachment {
+            id: attachment.id.clone(),
+            project_id: attachment.project_id,
+            note_id: attachment.note_id,
+            file_name: attachment.file_name,
+            media_type: attachment.media_type,
+            byte_size: attachment.byte_size,
+            sha256: attachment.sha256.clone(),
+            relative_path: attachment.relative_path,
+        };
+        match repository.mutate(input.expected_token, mutation) {
+            Ok(mut result) => {
+                if let Err(error) = intent.complete() {
+                    result.notices.push(StoreNotice::CommittedPendingCleanup {
+                        txid: attachment.id,
+                        warning: format!("附件已保存，但导入日志清理待恢复：{error}"),
+                    });
+                }
+                Ok(result.into())
+            }
+            Err(error) => {
+                installed.rollback(&attachment.sha256)?;
+                intent.complete()?;
+                Err(error.into())
+            }
+        }
+    })
+}
+
+#[tauri::command]
+pub fn reveal_attachment(app: AppHandle, attachment_id: String) -> Result<(), CommandError> {
+    let app_data = app_data_dir(&app)?;
+    let current = RepositoryRouter::new(&app_data).load()?;
+    let attachment = current
+        .snapshot
+        .attachments
+        .iter()
+        .find(|attachment| attachment.id == attachment_id)
+        .ok_or_else(|| StoreError::Validation("附件不存在".into()))?;
+    let path = attachment_path(
+        &app_data,
+        &current.connection.connection,
+        &attachment.relative_path,
+    )?;
+    #[cfg(target_os = "macos")]
+    {
+        let status = std::process::Command::new("/usr/bin/open")
+            .arg("-R")
+            .arg(path)
+            .status()
+            .map_err(|error| StoreError::Io(format!("无法调用 Finder：{error}")))?;
+        if !status.success() {
+            return Err(StoreError::Io("Finder 未能显示附件".into()).into());
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        Err(StoreError::UnsupportedOperation("当前平台暂不支持显示附件".into()).into())
+    }
 }
 
 #[tauri::command]

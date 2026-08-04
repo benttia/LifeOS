@@ -1,6 +1,7 @@
 use chrono::{NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::path::{Component, Path};
 use ulid::Ulid;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -14,6 +15,8 @@ pub struct WorkspaceSnapshot {
     pub notes: Vec<Note>,
     pub goals: Vec<Goal>,
     pub actions: Vec<Action>,
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -79,6 +82,20 @@ pub struct Action {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Attachment {
+    pub id: String,
+    pub project_id: String,
+    pub note_id: String,
+    pub file_name: String,
+    pub media_type: Option<String>,
+    pub byte_size: u64,
+    pub sha256: String,
+    pub relative_path: String,
+    pub created_at: String,
+}
+
 impl Default for WorkspaceSnapshot {
     fn default() -> Self {
         let stamp = now();
@@ -91,6 +108,7 @@ impl Default for WorkspaceSnapshot {
             notes: vec![],
             goals: vec![],
             actions: vec![],
+            attachments: vec![],
             created_at: stamp.clone(),
             updated_at: stamp,
         }
@@ -118,6 +136,9 @@ impl WorkspaceSnapshot {
         }
         for action in &self.actions {
             register_id(&mut ids, &action.id, "行动")?;
+        }
+        for attachment in &self.attachments {
+            register_id(&mut ids, &attachment.id, "附件")?;
         }
 
         let projects: HashMap<&str, &Project> = self
@@ -266,6 +287,29 @@ impl WorkspaceSnapshot {
                 "行动",
                 &action.id,
             )?;
+        }
+
+        for attachment in &self.attachments {
+            if !projects.contains_key(attachment.project_id.as_str()) {
+                return Err(format!("附件 {} 引用了不存在的项目", attachment.id));
+            }
+            let note = notes
+                .get(attachment.note_id.as_str())
+                .ok_or_else(|| format!("附件 {} 引用了不存在的笔记", attachment.id))?;
+            if note.project_id != attachment.project_id || note.kind != "document" {
+                return Err(format!("附件 {} 必须关联同项目文档", attachment.id));
+            }
+            required(attachment.file_name.clone(), "附件文件名", 255)?;
+            if attachment.sha256.len() != 64
+                || !attachment
+                    .sha256
+                    .chars()
+                    .all(|value| value.is_ascii_hexdigit())
+            {
+                return Err(format!("附件 {} 的 SHA-256 无效", attachment.id));
+            }
+            validate_attachment_path(attachment)?;
+            validate_timestamp(&attachment.created_at, "附件创建时间")?;
         }
 
         Ok(())
@@ -531,6 +575,53 @@ impl WorkspaceSnapshot {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_attachment(
+        &mut self,
+        id: String,
+        project_id: String,
+        note_id: String,
+        file_name: String,
+        media_type: Option<String>,
+        byte_size: u64,
+        sha256: String,
+        relative_path: String,
+    ) -> Result<(), String> {
+        if self.attachments.iter().any(|item| item.id == id) {
+            return Err("附件 ID 已存在".into());
+        }
+        let note = self
+            .notes
+            .iter()
+            .find(|item| item.id == note_id)
+            .ok_or("笔记不存在")?;
+        if note.project_id != project_id || note.kind != "document" {
+            return Err("附件必须关联同项目文档".into());
+        }
+        let attachment = Attachment {
+            id,
+            project_id,
+            note_id,
+            file_name: required(file_name, "附件文件名", 255)?,
+            media_type: clean_optional(media_type, 120)?,
+            byte_size,
+            sha256,
+            relative_path,
+            created_at: now(),
+        };
+        validate_attachment_path(&attachment)?;
+        if attachment.sha256.len() != 64
+            || !attachment
+                .sha256
+                .chars()
+                .all(|value| value.is_ascii_hexdigit())
+        {
+            return Err("附件 SHA-256 无效".into());
+        }
+        self.attachments.push(attachment);
+        Ok(())
+    }
+
     fn require_project(&self, project_id: &str) -> Result<(), String> {
         self.projects
             .iter()
@@ -645,6 +736,28 @@ fn validate_source_notes(
     Ok(())
 }
 
+fn validate_attachment_path(attachment: &Attachment) -> Result<(), String> {
+    let path = Path::new(&attachment.relative_path);
+    let components = path.components().collect::<Vec<_>>();
+    if path.is_absolute()
+        || components
+            .iter()
+            .any(|item| !matches!(item, Component::Normal(_)))
+        || components.len() != 5
+        || components[0].as_os_str() != "90-附件"
+        || components[1].as_os_str() != "LifeOS"
+        || components[2].as_os_str() != "项目附件"
+        || components[3].as_os_str() != std::ffi::OsStr::new(&attachment.project_id)
+        || !components[4]
+            .as_os_str()
+            .to_string_lossy()
+            .starts_with(&format!("{}--", attachment.id))
+    {
+        return Err(format!("附件 {} 的逻辑路径无效", attachment.id));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -699,6 +812,31 @@ mod tests {
         assert_eq!(ws.notes.len(), 1);
         ws.set_project_status(&project, "active".into()).unwrap();
         assert_eq!(ws.projects[0].status, "active");
+    }
+
+    #[test]
+    fn attachment_requires_a_same_project_document_and_safe_managed_path() {
+        let mut ws = WorkspaceSnapshot::default();
+        let project = ws.create_project("附件项目".into(), "".into()).unwrap();
+        let note = ws
+            .create_note(project.clone(), None, "document".into(), "资料".into())
+            .unwrap();
+        let attachment_id = "att_01TEST";
+        ws.add_attachment(
+            attachment_id.into(),
+            project.clone(),
+            note,
+            "参考.pdf".into(),
+            Some("application/pdf".into()),
+            12,
+            "a".repeat(64),
+            format!("90-附件/LifeOS/项目附件/{project}/{attachment_id}--参考.pdf"),
+        )
+        .unwrap();
+        assert_eq!(ws.attachments.len(), 1);
+        ws.validate().unwrap();
+        ws.attachments[0].relative_path = "../越界.pdf".into();
+        assert!(ws.validate().unwrap_err().contains("逻辑路径无效"));
     }
 
     #[test]

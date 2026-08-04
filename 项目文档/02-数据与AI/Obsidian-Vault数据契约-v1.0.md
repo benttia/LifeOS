@@ -33,6 +33,8 @@ supersedes: MVP核心数据契约-v0.1 的项目、笔记、目标、任务章�
         │   └── <slug>--<note-id>/_目录.md
         ├── 目标/<slug>--<goal-id>.md
         └── 行动/<slug>--<action-id>.md
+└── 90-附件/LifeOS/项目附件/
+    └── <project-id>/<attachment-id>--<safe-name>
 ```
 
 - 文件夹笔记使用目录中的 `_目录.md` 保存实体信息；文档笔记使用普通 `.md`。
@@ -70,10 +72,12 @@ revision: 1
 | Note | ID、project_id、parent_id、kind、sort_order、title、时间、revision | 文档 content；文件夹正文为空 |
 | Goal | ID、project_id、type、status、数值、单位、期限、source_note_ids、时间、revision | 可选人工备注，首版不映射领域字段 |
 | Action | ID、project_id、goal_id、status、priority、planned_date、completed_at、source_note_ids、时间、revision | 可选人工备注，首版不映射领域字段 |
+| Attachment | workspace.md 中记录 ID、project_id、note_id、文件名、媒体类型、字节数、SHA-256、相对路径和创建时间 | 二进制文件保存在 `90-附件`，不生成伴随 Markdown |
 
 - LifeOS 只修改契约声明字段和 `lifeos_*` 命名空间。
 - 未知 YAML 字段和非笔记正文必须原样保留；重复键、非法 YAML、无法安全保留的 anchor/tag 一律停止写入。
 - `source_note_ids` 只允许引用同项目文档。
+- `attachments` 只允许引用同项目文档，路径必须与项目 ID、附件 ID 和受管目录完全一致；声明文件缺失、类型不符、大小或 SHA-256 不一致时停止读取和写入。
 - 文件 revision 每次成功写入递增；workspace revision 表示一次完整领域事务。
 
 ## 4. 读取与冲突
@@ -97,6 +101,7 @@ revision: 1
 - 事务开始前，将受影响文件复制到 `.lifeos/backups/<date>/<txid>/` 并写 manifest。
 - 使用同目录唯一临时文件，刷新文件和父目录后原子替换。
 - journal 记录 planned/backed_up/committed 状态；启动发现未完成事务时只允许继续或回滚。
+- 附件导入另有应用数据目录 journal：元数据提交前崩溃时，只回收本次创建且哈希匹配的孤立副本；已提交附件永不由恢复流程误删。
 - 备份至少保留 30 天或最近 100 次事务，以先达到者为下限；清理由可测试的保留策略执行。
 
 ## 6. JSON 到 Vault 迁移
@@ -104,16 +109,16 @@ revision: 1
 ### Dry-run
 
 - 只读 `workspace-v1.json`，执行全部领域校验。
-- 生成对象到目标路径的映射、源 SHA-256、预计文件数、冲突和警告报告。
+- 生成对象与附件到目标路径的映射、源 SHA-256、预计文件数、冲突和警告报告。
 - 不创建事实文件、不修改连接配置。
 
 ### Apply
 
-1. 写入 `.lifeos-import/<txid>` 临时树。
-2. 从临时树重新加载 WorkspaceSnapshot。
-3. 归一化比较源与重建快照，ID、关系和正文必须一致。
-4. 原子切换至正式目录并保存连接元数据。
-5. 原 JSON 保留为只读迁移备份，不自动删除。
+1. 写入 Markdown 临时树和 `.lifeos/attachment-staging/<txid>` 附件暂存区。
+2. 从临时树重新加载 WorkspaceSnapshot，并逐个复核源附件和暂存附件哈希。
+3. 归一化比较源与重建快照，ID、关系、正文和附件元数据必须一致。
+4. 按持久化迁移 manifest 安装附件，完成验证后原子切换事实源并保存连接元数据。
+5. 原 JSON 和 JSON 附件保持停写，不自动删除；回滚只删除迁移创建且哈希匹配的 Vault 文件。
 
 迁移以源 SHA-256 和 txid 保证幂等；失败不得出现 JSON 与 Vault 同时可写的双事实源。
 
@@ -130,5 +135,6 @@ revision: 1
 - 大小写不敏感文件系统冲突；
 - symlink 越界；
 - JSON dry-run、幂等 apply 与重建一致性。
+- 附件软链接拒绝、崩溃恢复、哈希篡改阻止、迁移回滚不误删既有文件。
 
 上述门禁通过前，只允许使用去敏测试 Vault，不连接正式个人 Vault。

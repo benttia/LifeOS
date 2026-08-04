@@ -1,4 +1,5 @@
 use super::{
+    attachment::{hash_file, json_attachment_root},
     connection::{
         ConnectionSnapshot, ConnectionStore, RecoveryContext, StorageConnection,
         VerifiedVaultActivation,
@@ -13,18 +14,23 @@ use crate::{
         apply_json_bytes_to_vault_guarded, clear_activation_seal_guarded,
         dry_run_json_bytes_to_vault, read_activation_seal_guarded, rebuild_workspace,
         recover_vault_transaction_guarded, rollback_migration_guarded,
-        verify_no_migration_facts_guarded, write_activation_seal_guarded, MigrationReport,
-        RecoveryAction, VaultActivationSeal, VaultRoot, VerifiedRollback,
+        verify_no_migration_facts_guarded, write_activation_seal_guarded, MigrationMapping,
+        MigrationReport, RecoveryAction, VaultActivationSeal, VaultConflict, VaultRoot,
+        VerifiedRollback,
     },
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 #[cfg(test)]
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Barrier,
 };
-use std::{fs, path::Path};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::Write,
+    path::{Path, PathBuf},
+};
 use ulid::Ulid;
 
 const VAULT_CONNECTION: &str = ".lifeos/connection.json";
@@ -46,6 +52,7 @@ pub struct MigrationConnectionStatus {
 }
 
 pub struct MigrationCoordinator {
+    app_data_dir: PathBuf,
     connection: ConnectionStore,
     repository: WorkspaceRepository,
     #[cfg(test)]
@@ -64,6 +71,7 @@ struct PreparedContinue {
 impl MigrationCoordinator {
     pub fn new(app_data_dir: &Path) -> Self {
         Self {
+            app_data_dir: app_data_dir.to_path_buf(),
             connection: ConnectionStore::new(app_data_dir),
             repository: WorkspaceRepository::new(app_data_dir),
             #[cfg(test)]
@@ -145,7 +153,10 @@ impl MigrationCoordinator {
                 .repository
                 .migration_source_bytes(false)
                 .map_err(map_source_error)?;
-            dry_run_json_bytes_to_vault(&root, &source).map_err(StoreError::Repository)
+            let mut report =
+                dry_run_json_bytes_to_vault(&root, &source).map_err(StoreError::Repository)?;
+            preview_migration_attachments(&self.app_data_dir, &root, &source, &mut report)?;
+            Ok(report)
         })
     }
 
@@ -311,7 +322,10 @@ impl MigrationCoordinator {
         }
         let root = VaultRoot::open(Path::new(vault_path)).map_err(StoreError::VaultUnavailable)?;
         with_guard(&root, |guard| {
-            rollback_migration_guarded(guard, txid).map_err(StoreError::Repository)
+            let verified =
+                rollback_migration_guarded(guard, txid).map_err(StoreError::Repository)?;
+            rollback_migration_attachments(guard, txid)?;
+            Ok(verified)
         })
         .map_err(StoreError::StorageLocked)?
     }
@@ -469,6 +483,8 @@ impl MigrationCoordinator {
         source: &[u8],
         guard: &VaultTransactionGuard<'_>,
     ) -> Result<PreparedContinue, StoreError> {
+        let attachment_mappings =
+            ensure_migration_attachments(&self.app_data_dir, guard, source, txid)?;
         if let Some(seal) = read_activation_seal_guarded(guard).map_err(StoreError::Repository)? {
             if seal.txid != txid || seal.source_sha256 != sha256(source) {
                 return Err(StoreError::RecoveryRequired(
@@ -487,8 +503,10 @@ impl MigrationCoordinator {
         let seal = match proof_from_source_guarded(guard, source, txid) {
             Ok(seal) => seal,
             Err(_) if !recovered => {
-                let applied = apply_json_bytes_to_vault_guarded(guard, source, txid)
+                let mut applied = apply_json_bytes_to_vault_guarded(guard, source, txid)
                     .map_err(StoreError::Repository)?;
+                applied.expected_files += attachment_mappings.len();
+                applied.mappings.extend(attachment_mappings.clone());
                 report = Some(applied);
                 proof_from_source_guarded(guard, source, txid)?
             }
@@ -512,6 +530,7 @@ impl MigrationCoordinator {
                 .repository
                 .migration_source_bytes(true)
                 .map_err(map_source_error)?;
+            verify_json_source_attachments(&self.app_data_dir, &current_source)?;
             if sha256(&current_source) != expected.source_sha256 {
                 return Err(StoreError::RecoveryRequired(
                     "VaultReady 后源 JSON 已变化，拒绝使用旧 proof 激活".into(),
@@ -598,6 +617,7 @@ impl MigrationCoordinator {
                 ));
             }
             verify_seal_guarded(guard, &seal)?;
+            clear_attachment_migration_manifest(guard, txid)?;
             clear_activation_seal_guarded(guard, txid).map_err(StoreError::Repository)
         })
         .map_err(StoreError::StorageLocked)?
@@ -662,6 +682,7 @@ fn proof_from_source_guarded(
     let expected: WorkspaceSnapshot = serde_json::from_slice(source)
         .map_err(|error| StoreError::Repository(format!("无法解析源 JSON：{error}")))?;
     expected.validate().map_err(StoreError::Repository)?;
+    verify_vault_attachments(root, &expected)?;
     let rebuilt = rebuild_workspace(root).map_err(StoreError::Repository)?;
     if normalized(&expected)? != normalized(&rebuilt)? {
         return Err(StoreError::Repository(
@@ -704,6 +725,7 @@ fn verify_seal_guarded(
     let root = guard.root();
     let generation_before = managed_generation(root).map_err(StoreError::Repository)?;
     let rebuilt = rebuild_workspace(root).map_err(StoreError::Repository)?;
+    verify_vault_attachments(root, &rebuilt)?;
     let normalized_snapshot_sha256 = normalized_sha256(&rebuilt)?;
     let (document, connection_sha256) = read_vault_connection(root)?;
     let generation_after = managed_generation(root).map_err(StoreError::Repository)?;
@@ -722,6 +744,395 @@ fn verify_seal_guarded(
         ));
     }
     Ok(())
+}
+
+fn verify_vault_attachments(
+    root: &VaultRoot,
+    snapshot: &WorkspaceSnapshot,
+) -> Result<(), StoreError> {
+    for attachment in &snapshot.attachments {
+        let path = root
+            .safe_path(Path::new(&attachment.relative_path))
+            .map_err(StoreError::Repository)?;
+        let metadata = fs::symlink_metadata(&path)
+            .map_err(|_| StoreError::Repository(format!("附件 {} 缺失", attachment.id)))?;
+        if metadata.file_type().is_symlink()
+            || !metadata.is_file()
+            || metadata.len() != attachment.byte_size
+        {
+            return Err(StoreError::Repository(format!(
+                "附件 {} 的文件类型或大小不一致",
+                attachment.id
+            )));
+        }
+        if hash_file(&path)? != attachment.sha256 {
+            return Err(StoreError::Repository(format!(
+                "附件 {} 的 SHA-256 不一致",
+                attachment.id
+            )));
+        }
+    }
+    Ok(())
+}
+
+const ATTACHMENT_MIGRATION_MANIFESTS: &str = ".lifeos/attachment-migrations";
+const ATTACHMENT_MIGRATION_STAGING: &str = ".lifeos/attachment-staging";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct AttachmentMigrationManifest {
+    contract_version: u32,
+    txid: String,
+    entries: Vec<AttachmentMigrationEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct AttachmentMigrationEntry {
+    attachment_id: String,
+    relative_path: String,
+    sha256: String,
+    byte_size: u64,
+    created_by_migration: bool,
+}
+
+fn preview_migration_attachments(
+    app_data_dir: &Path,
+    root: &VaultRoot,
+    source: &[u8],
+    report: &mut MigrationReport,
+) -> Result<(), StoreError> {
+    let snapshot: WorkspaceSnapshot = serde_json::from_slice(source)
+        .map_err(|error| StoreError::Repository(format!("无法解析源 JSON：{error}")))?;
+    let source_root = json_attachment_root(app_data_dir);
+    for attachment in &snapshot.attachments {
+        report.expected_files += 1;
+        report.mappings.push(MigrationMapping {
+            object_type: "attachment".into(),
+            lifeos_id: attachment.id.clone(),
+            relative_path: attachment.relative_path.clone(),
+        });
+        let source_path = source_root.join(&attachment.relative_path);
+        let target = root
+            .safe_path(Path::new(&attachment.relative_path))
+            .map_err(StoreError::Repository)?;
+        let source_valid =
+            attachment_file_matches(&source_path, attachment.byte_size, &attachment.sha256)
+                .unwrap_or(false);
+        if !source_valid {
+            report.conflicts.push(attachment_conflict(
+                attachment,
+                "本地附件源缺失、类型不安全或哈希不一致",
+            ));
+            continue;
+        }
+        if target.exists()
+            && !attachment_file_matches(&target, attachment.byte_size, &attachment.sha256)
+                .unwrap_or(false)
+        {
+            report.conflicts.push(attachment_conflict(
+                attachment,
+                "Vault 目标路径已存在不同内容",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_json_source_attachments(app_data_dir: &Path, source: &[u8]) -> Result<(), StoreError> {
+    let snapshot: WorkspaceSnapshot = serde_json::from_slice(source)
+        .map_err(|error| StoreError::Repository(format!("无法解析源 JSON：{error}")))?;
+    let source_root = json_attachment_root(app_data_dir);
+    for attachment in &snapshot.attachments {
+        if !attachment_file_matches(
+            &source_root.join(&attachment.relative_path),
+            attachment.byte_size,
+            &attachment.sha256,
+        )? {
+            return Err(StoreError::RecoveryRequired(format!(
+                "本地附件 {} 在迁移期间缺失或发生变化",
+                attachment.id
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn ensure_migration_attachments(
+    app_data_dir: &Path,
+    guard: &VaultTransactionGuard<'_>,
+    source: &[u8],
+    txid: &str,
+) -> Result<Vec<MigrationMapping>, StoreError> {
+    let snapshot: WorkspaceSnapshot = serde_json::from_slice(source)
+        .map_err(|error| StoreError::Repository(format!("无法解析源 JSON：{error}")))?;
+    if snapshot.attachments.is_empty() {
+        return Ok(Vec::new());
+    }
+    let root = guard.root();
+    let source_root = json_attachment_root(app_data_dir);
+    let manifest_path = attachment_manifest_path(root, txid)?;
+    let expected = snapshot
+        .attachments
+        .iter()
+        .map(|attachment| {
+            let source_path = source_root.join(&attachment.relative_path);
+            if !attachment_file_matches(&source_path, attachment.byte_size, &attachment.sha256)? {
+                return Err(StoreError::Repository(format!(
+                    "本地附件 {} 缺失或哈希不一致",
+                    attachment.id
+                )));
+            }
+            let target = root
+                .safe_path(Path::new(&attachment.relative_path))
+                .map_err(StoreError::Repository)?;
+            if target.exists()
+                && !attachment_file_matches(&target, attachment.byte_size, &attachment.sha256)?
+            {
+                return Err(StoreError::Repository(format!(
+                    "Vault 附件 {} 目标冲突",
+                    attachment.id
+                )));
+            }
+            Ok(AttachmentMigrationEntry {
+                attachment_id: attachment.id.clone(),
+                relative_path: attachment.relative_path.clone(),
+                sha256: attachment.sha256.clone(),
+                byte_size: attachment.byte_size,
+                created_by_migration: !target.exists(),
+            })
+        })
+        .collect::<Result<Vec<_>, StoreError>>()?;
+    let manifest = if manifest_path.exists() {
+        let current: AttachmentMigrationManifest = serde_json::from_slice(
+            &fs::read(&manifest_path)
+                .map_err(|error| StoreError::Io(format!("无法读取附件迁移清单：{error}")))?,
+        )
+        .map_err(|error| StoreError::RecoveryRequired(format!("附件迁移清单损坏：{error}")))?;
+        if current.contract_version != 1
+            || current.txid != txid
+            || !same_attachment_entries(&current.entries, &expected)
+        {
+            return Err(StoreError::RecoveryRequired(
+                "附件迁移清单与当前源数据不一致".into(),
+            ));
+        }
+        current
+    } else {
+        let current = AttachmentMigrationManifest {
+            contract_version: 1,
+            txid: txid.into(),
+            entries: expected,
+        };
+        write_json_atomic(
+            &manifest_path,
+            &serde_json::to_vec_pretty(&current)
+                .map_err(|error| StoreError::Repository(error.to_string()))?,
+        )?;
+        current
+    };
+    for entry in &manifest.entries {
+        let source_path = source_root.join(&entry.relative_path);
+        let target = root
+            .safe_path(Path::new(&entry.relative_path))
+            .map_err(StoreError::Repository)?;
+        if target.exists() {
+            if !attachment_file_matches(&target, entry.byte_size, &entry.sha256)? {
+                return Err(StoreError::RecoveryRequired(format!(
+                    "附件迁移恢复发现目标冲突：{}",
+                    entry.attachment_id
+                )));
+            }
+            continue;
+        }
+        if !entry.created_by_migration {
+            return Err(StoreError::RecoveryRequired(format!(
+                "迁移前已存在的附件目标消失：{}",
+                entry.attachment_id
+            )));
+        }
+        install_migration_attachment(root, txid, entry, &source_path, &target)?;
+    }
+    Ok(manifest
+        .entries
+        .iter()
+        .map(|entry| MigrationMapping {
+            object_type: "attachment".into(),
+            lifeos_id: entry.attachment_id.clone(),
+            relative_path: entry.relative_path.clone(),
+        })
+        .collect())
+}
+
+fn rollback_migration_attachments(
+    guard: &VaultTransactionGuard<'_>,
+    txid: &str,
+) -> Result<(), StoreError> {
+    let root = guard.root();
+    let path = attachment_manifest_path(root, txid)?;
+    if !path.exists() {
+        return Ok(());
+    }
+    let manifest: AttachmentMigrationManifest = serde_json::from_slice(
+        &fs::read(&path)
+            .map_err(|error| StoreError::Io(format!("无法读取附件迁移清单：{error}")))?,
+    )
+    .map_err(|error| StoreError::RecoveryRequired(format!("附件迁移清单损坏：{error}")))?;
+    if manifest.txid != txid || manifest.contract_version != 1 {
+        return Err(StoreError::RecoveryRequired("附件迁移清单身份无效".into()));
+    }
+    for entry in manifest
+        .entries
+        .iter()
+        .rev()
+        .filter(|entry| entry.created_by_migration)
+    {
+        let target = root
+            .safe_path(Path::new(&entry.relative_path))
+            .map_err(StoreError::Repository)?;
+        if !target.exists() {
+            continue;
+        }
+        if !attachment_file_matches(&target, entry.byte_size, &entry.sha256)? {
+            return Err(StoreError::RecoveryRequired(format!(
+                "附件 {} 已在迁移后被修改，拒绝回滚覆盖",
+                entry.attachment_id
+            )));
+        }
+        fs::remove_file(&target)
+            .map_err(|error| StoreError::Io(format!("无法回滚迁移附件：{error}")))?;
+    }
+    clear_attachment_migration_manifest(guard, txid)
+}
+
+fn clear_attachment_migration_manifest(
+    guard: &VaultTransactionGuard<'_>,
+    txid: &str,
+) -> Result<(), StoreError> {
+    let root = guard.root();
+    let path = attachment_manifest_path(root, txid)?;
+    if path.exists() {
+        fs::remove_file(&path)
+            .map_err(|error| StoreError::Io(format!("无法清理附件迁移清单：{error}")))?;
+    }
+    let staging = root
+        .safe_path(&PathBuf::from(ATTACHMENT_MIGRATION_STAGING).join(txid))
+        .map_err(StoreError::Repository)?;
+    if staging.exists() {
+        fs::remove_dir_all(staging)
+            .map_err(|error| StoreError::Io(format!("无法清理附件迁移临时文件：{error}")))?;
+    }
+    Ok(())
+}
+
+fn install_migration_attachment(
+    root: &VaultRoot,
+    txid: &str,
+    entry: &AttachmentMigrationEntry,
+    source: &Path,
+    target: &Path,
+) -> Result<(), StoreError> {
+    let staging = root
+        .safe_path(
+            &PathBuf::from(ATTACHMENT_MIGRATION_STAGING)
+                .join(txid)
+                .join(&entry.attachment_id),
+        )
+        .map_err(StoreError::Repository)?;
+    if !staging.exists() {
+        if let Some(parent) = staging.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|error| StoreError::Io(format!("无法创建附件迁移暂存区：{error}")))?;
+        }
+        fs::copy(source, &staging)
+            .map_err(|error| StoreError::Io(format!("无法暂存迁移附件：{error}")))?;
+        File::open(&staging)
+            .and_then(|file| file.sync_all())
+            .map_err(|error| StoreError::Io(format!("无法持久化迁移附件：{error}")))?;
+    }
+    if !attachment_file_matches(&staging, entry.byte_size, &entry.sha256)? {
+        return Err(StoreError::RecoveryRequired(
+            "附件迁移暂存文件哈希不一致".into(),
+        ));
+    }
+    let parent = target
+        .parent()
+        .ok_or_else(|| StoreError::Repository("附件迁移目标缺少父目录".into()))?;
+    fs::create_dir_all(parent)
+        .map_err(|error| StoreError::Io(format!("无法创建 Vault 附件目录：{error}")))?;
+    fs::rename(&staging, target)
+        .map_err(|error| StoreError::Io(format!("无法提交 Vault 附件：{error}")))?;
+    Ok(())
+}
+
+fn attachment_manifest_path(root: &VaultRoot, txid: &str) -> Result<PathBuf, StoreError> {
+    if txid.is_empty()
+        || !txid
+            .chars()
+            .all(|value| value.is_ascii_alphanumeric() || matches!(value, '_' | '-'))
+    {
+        return Err(StoreError::Validation("附件迁移 txid 无效".into()));
+    }
+    root.safe_path(&PathBuf::from(ATTACHMENT_MIGRATION_MANIFESTS).join(format!("{txid}.json")))
+        .map_err(StoreError::Repository)
+}
+
+fn attachment_file_matches(path: &Path, byte_size: u64, sha256: &str) -> Result<bool, StoreError> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(StoreError::Io(format!("无法检查附件：{error}"))),
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() != byte_size {
+        return Ok(false);
+    }
+    Ok(hash_file(path)? == sha256)
+}
+
+fn same_attachment_entries(
+    current: &[AttachmentMigrationEntry],
+    expected: &[AttachmentMigrationEntry],
+) -> bool {
+    current.len() == expected.len()
+        && current.iter().zip(expected).all(|(left, right)| {
+            left.attachment_id == right.attachment_id
+                && left.relative_path == right.relative_path
+                && left.sha256 == right.sha256
+                && left.byte_size == right.byte_size
+        })
+}
+
+fn write_json_atomic(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| StoreError::Repository("附件迁移清单缺少父目录".into()))?;
+    fs::create_dir_all(parent)
+        .map_err(|error| StoreError::Io(format!("无法创建附件迁移清单目录：{error}")))?;
+    let temporary = parent.join(format!(".{}.tmp", Ulid::new()));
+    let mut file = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&temporary)
+        .map_err(|error| StoreError::Io(format!("无法创建附件迁移清单：{error}")))?;
+    file.write_all(bytes)
+        .and_then(|_| file.sync_all())
+        .map_err(|error| StoreError::Io(format!("无法持久化附件迁移清单：{error}")))?;
+    fs::rename(&temporary, path)
+        .map_err(|error| StoreError::Io(format!("无法提交附件迁移清单：{error}")))?;
+    Ok(())
+}
+
+fn attachment_conflict(attachment: &crate::domain::Attachment, reason: &str) -> VaultConflict {
+    VaultConflict {
+        relative_path: attachment.relative_path.clone(),
+        reason: reason.into(),
+        baseline_content: String::new(),
+        vault_content: String::new(),
+        pending_content: String::new(),
+        baseline_sha256: String::new(),
+        vault_sha256: String::new(),
+        pending_sha256: attachment.sha256.clone(),
+    }
 }
 
 fn activation_from_seal(seal: &VaultActivationSeal) -> VerifiedVaultActivation {
@@ -841,6 +1252,7 @@ fn normalized(snapshot: &WorkspaceSnapshot) -> Result<serde_json::Value, StoreEr
     snapshot.notes.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.goals.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.actions.sort_by(|a, b| a.id.cmp(&b.id));
+    snapshot.attachments.sort_by(|a, b| a.id.cmp(&b.id));
     serde_json::to_value(snapshot).map_err(|error| StoreError::Repository(error.to_string()))
 }
 
@@ -997,6 +1409,166 @@ mod tests {
             coordinator.dry_run(&fixture.vault_path),
             Err(StoreError::WriteLocked(_))
         ));
+    }
+
+    #[test]
+    fn attachment_is_preflighted_migrated_verified_and_loaded_from_vault() {
+        let fixture = fixture();
+        let store = JsonWorkspaceStore::new(&fixture.app_data);
+        let loaded = store.load().unwrap();
+        let project_id = loaded.snapshot.projects[0].id.clone();
+        let with_note = store
+            .mutate(
+                loaded.token,
+                DomainMutation::CreateNote {
+                    project_id: project_id.clone(),
+                    parent_id: None,
+                    kind: "document".into(),
+                    title: "附件笔记".into(),
+                },
+            )
+            .unwrap();
+        let note_id = with_note.snapshot.notes[0].id.clone();
+        let source = fixture.app_data.join("source.pdf");
+        fs::write(&source, b"durable attachment bytes").unwrap();
+        let prepared = crate::storage::attachment::PreparedAttachment::from_source(
+            &source,
+            &project_id,
+            &note_id,
+        )
+        .unwrap();
+        prepared
+            .install(&fixture.app_data, &StorageConnection::JsonActive)
+            .unwrap();
+        let attachment = prepared.metadata.clone();
+        let saved = store
+            .mutate(
+                with_note.token,
+                DomainMutation::AddAttachment {
+                    id: attachment.id.clone(),
+                    project_id: attachment.project_id.clone(),
+                    note_id: attachment.note_id.clone(),
+                    file_name: attachment.file_name.clone(),
+                    media_type: attachment.media_type.clone(),
+                    byte_size: attachment.byte_size,
+                    sha256: attachment.sha256.clone(),
+                    relative_path: attachment.relative_path.clone(),
+                },
+            )
+            .unwrap();
+        assert_eq!(saved.snapshot.attachments.len(), 1);
+
+        let coordinator = MigrationCoordinator::new(&fixture.app_data);
+        let preview = coordinator.dry_run(&fixture.vault_path).unwrap();
+        assert!(preview.conflicts.is_empty());
+        assert!(preview
+            .mappings
+            .iter()
+            .any(|mapping| mapping.object_type == "attachment"));
+        let outcome = coordinator.start(0, &fixture.vault_path).unwrap();
+        assert!(matches!(
+            outcome.connection.connection,
+            StorageConnection::VaultActive { .. }
+        ));
+        let target = fixture.vault_path.join(&attachment.relative_path);
+        assert_eq!(hash_file(&target).unwrap(), attachment.sha256);
+        let restarted = RepositoryRouter::new(&fixture.app_data).load().unwrap();
+        assert_eq!(restarted.snapshot.attachments[0].id, attachment.id);
+
+        let second_source = fixture.app_data.join("vault-direct.png");
+        fs::write(&second_source, b"new vault attachment").unwrap();
+        let second = crate::storage::attachment::PreparedAttachment::from_source(
+            &second_source,
+            &project_id,
+            &note_id,
+        )
+        .unwrap();
+        second
+            .install(&fixture.app_data, &restarted.connection.connection)
+            .unwrap();
+        let metadata = second.metadata.clone();
+        let saved = RepositoryRouter::new(&fixture.app_data)
+            .mutate(
+                restarted.token,
+                DomainMutation::AddAttachment {
+                    id: metadata.id.clone(),
+                    project_id: metadata.project_id.clone(),
+                    note_id: metadata.note_id.clone(),
+                    file_name: metadata.file_name.clone(),
+                    media_type: metadata.media_type.clone(),
+                    byte_size: metadata.byte_size,
+                    sha256: metadata.sha256.clone(),
+                    relative_path: metadata.relative_path.clone(),
+                },
+            )
+            .unwrap();
+        assert_eq!(saved.snapshot.attachments.len(), 2);
+        assert_eq!(
+            RepositoryRouter::new(&fixture.app_data)
+                .load()
+                .unwrap()
+                .snapshot
+                .attachments
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn attachment_manifest_rolls_back_only_files_created_by_migration() {
+        let fixture = fixture();
+        let store = JsonWorkspaceStore::new(&fixture.app_data);
+        let loaded = store.load().unwrap();
+        let project_id = loaded.snapshot.projects[0].id.clone();
+        let with_note = store
+            .mutate(
+                loaded.token,
+                DomainMutation::CreateNote {
+                    project_id: project_id.clone(),
+                    parent_id: None,
+                    kind: "document".into(),
+                    title: "附件笔记".into(),
+                },
+            )
+            .unwrap();
+        let source = fixture.app_data.join("rollback.txt");
+        fs::write(&source, b"rollback attachment").unwrap();
+        let prepared = crate::storage::attachment::PreparedAttachment::from_source(
+            &source,
+            &project_id,
+            &with_note.snapshot.notes[0].id,
+        )
+        .unwrap();
+        prepared
+            .install(&fixture.app_data, &StorageConnection::JsonActive)
+            .unwrap();
+        let attachment = prepared.metadata.clone();
+        store
+            .mutate(
+                with_note.token,
+                DomainMutation::AddAttachment {
+                    id: attachment.id.clone(),
+                    project_id: attachment.project_id.clone(),
+                    note_id: attachment.note_id.clone(),
+                    file_name: attachment.file_name.clone(),
+                    media_type: attachment.media_type.clone(),
+                    byte_size: attachment.byte_size,
+                    sha256: attachment.sha256.clone(),
+                    relative_path: attachment.relative_path.clone(),
+                },
+            )
+            .unwrap();
+        let source_json =
+            fs::read(WorkspaceRepository::new(&fixture.app_data).source_path()).unwrap();
+        let root = VaultRoot::open(&fixture.vault_path).unwrap();
+        with_guard(&root, |guard| {
+            ensure_migration_attachments(&fixture.app_data, guard, &source_json, "01TESTROLLBACK")
+                .unwrap();
+            assert!(fixture.vault_path.join(&attachment.relative_path).exists());
+            rollback_migration_attachments(guard, "01TESTROLLBACK").unwrap();
+        })
+        .unwrap();
+        assert!(!fixture.vault_path.join(&attachment.relative_path).exists());
     }
 
     #[test]

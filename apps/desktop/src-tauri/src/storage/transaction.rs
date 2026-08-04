@@ -5,7 +5,10 @@
 //! complete candidate `WorkspaceSnapshot` before it submits these bytes.
 
 use super::document::ManagedDocument;
-use crate::vault::{decode_markdown, VaultRoot};
+use crate::{
+    domain::Attachment,
+    vault::{decode_markdown, VaultRoot},
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -128,6 +131,7 @@ enum FaultPoint {
 pub fn managed_generation(root: &VaultRoot) -> Result<String, String> {
     let mut managed = Vec::new();
     collect_markdown(root.path(), root.path(), &mut managed)?;
+    collect_attachment_files(root, &mut managed)?;
     managed.sort_by(|left, right| left.0.cmp(&right.0));
     let mut generation = Sha256::new();
     for (path, hash) in managed {
@@ -137,6 +141,40 @@ pub fn managed_generation(root: &VaultRoot) -> Result<String, String> {
         generation.update([0]);
     }
     Ok(format!("{:x}", generation.finalize()))
+}
+
+fn collect_attachment_files(
+    root: &VaultRoot,
+    managed: &mut Vec<(String, String)>,
+) -> Result<(), String> {
+    let workspace = root.safe_path(Path::new(WORKSPACE_DOCUMENT))?;
+    if !workspace.exists() {
+        return Ok(());
+    }
+    let content = fs::read_to_string(&workspace)
+        .map_err(|error| format!("无法读取 workspace 附件声明：{error}"))?;
+    let (fields, _) = decode_markdown(&content)?;
+    let attachments: Vec<Attachment> = match fields.get("attachments") {
+        Some(value) => {
+            yaml_serde::from_value(value.clone()).map_err(|_| "workspace attachments 字段无效")?
+        }
+        None => Vec::new(),
+    };
+    for attachment in attachments {
+        let path = root.safe_path(Path::new(&attachment.relative_path))?;
+        let metadata = fs::symlink_metadata(&path)
+            .map_err(|_| format!("声明的附件缺失：{}", attachment.id))?;
+        if metadata.file_type().is_symlink() || !metadata.is_file() {
+            return Err(format!("声明的附件类型不安全：{}", attachment.id));
+        }
+        let bytes = fs::read(&path).map_err(|error| format!("无法读取声明的附件：{error}"))?;
+        let actual = sha256(&bytes);
+        if metadata.len() != attachment.byte_size || actual != attachment.sha256 {
+            return Err(format!("声明的附件校验失败：{}", attachment.id));
+        }
+        managed.push((attachment.relative_path, actual));
+    }
+    Ok(())
 }
 
 pub fn managed_document_paths(root: &VaultRoot) -> Result<Vec<String>, String> {

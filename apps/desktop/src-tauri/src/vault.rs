@@ -4,7 +4,7 @@
 //! confinement, the Markdown contract, migration planning, and verified writes.
 
 use crate::{
-    domain::{Action, Goal, Note, Project, WorkspaceSnapshot},
+    domain::{Action, Attachment, Goal, Note, Project, WorkspaceSnapshot},
     storage::transaction::{with_guard, VaultTransactionGuard},
 };
 use chrono::Utc;
@@ -136,6 +136,11 @@ pub(crate) fn verify_no_migration_facts_guarded(
     let import = root.safe_path(&PathBuf::from(".lifeos-import").join(txid))?;
     if import.exists() {
         return Err("迁移临时树仍存在，不能自动回退".into());
+    }
+    let attachment_manifest = root
+        .safe_path(&PathBuf::from(".lifeos/attachment-migrations").join(format!("{txid}.json")))?;
+    if attachment_manifest.exists() {
+        return Err("迁移已存在附件清单，不能自动回退".into());
     }
     Ok(VerifiedNoMigrationFacts {
         txid: txid.into(),
@@ -495,6 +500,7 @@ pub fn rebuild_workspace(root: &VaultRoot) -> Result<WorkspaceSnapshot, String> 
         notes: Vec::new(),
         goals: Vec::new(),
         actions: Vec::new(),
+        attachments: attachment_vec_field(&workspace, "attachments")?,
         created_at: string_field(&workspace, "created_at")?,
         updated_at: string_field(&workspace, "updated_at")?,
     };
@@ -587,6 +593,7 @@ pub fn rebuild_workspace(root: &VaultRoot) -> Result<WorkspaceSnapshot, String> 
     snapshot.notes.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.goals.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.actions.sort_by(|a, b| a.id.cmp(&b.id));
+    snapshot.attachments.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.validate()?;
     Ok(snapshot)
 }
@@ -934,6 +941,7 @@ fn planned_workspace(snapshot: &WorkspaceSnapshot) -> Result<PlannedFile, String
         ("lifeos_schema", yaml("lifeos.workspace/v1")?),
         ("lifeos_id", yaml(&snapshot.id)?),
         ("name", yaml(&snapshot.name)?),
+        ("attachments", yaml(&snapshot.attachments)?),
         ("revision", yaml(snapshot.revision)?),
         ("created_at", yaml(&snapshot.created_at)?),
         ("updated_at", yaml(&snapshot.updated_at)?),
@@ -1159,6 +1167,14 @@ fn action_from_markdown(parsed: &ParsedMarkdown) -> Result<Action, String> {
     })
 }
 
+fn attachment_vec_field(parsed: &ParsedMarkdown, key: &str) -> Result<Vec<Attachment>, String> {
+    match parsed.fields.get(key) {
+        Some(value) => yaml_serde::from_value(value.clone())
+            .map_err(|_| format!("YAML 字段 {key} 必须是附件列表")),
+        None => Ok(Vec::new()),
+    }
+}
+
 fn parse_markdown_file(path: &Path) -> Result<ParsedMarkdown, String> {
     let bytes =
         fs::read(path).map_err(|error| format!("无法读取 Markdown {}：{error}", path.display()))?;
@@ -1214,6 +1230,7 @@ fn reject_yaml_syntax(yaml: &str) -> Result<(), String> {
         if !line.starts_with(char::is_whitespace)
             && !trimmed.is_empty()
             && !trimmed.starts_with('#')
+            && !trimmed.starts_with('-')
         {
             if let Some((key, _)) = line.split_once(':') {
                 let key = key.trim();

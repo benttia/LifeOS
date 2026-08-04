@@ -1,13 +1,15 @@
 use super::{
+    attachment::{json_attachment_root, recover_attachment_imports, verify_attachments_at_root},
     connection::{ConnectionSnapshot, ConnectionStore, StorageConnection},
     DomainMutation, LoadedWorkspace, StoreError, StoreToken, WorkspaceStore,
 };
 use crate::repository::{VersionedRepositoryError, VersionedWorkspace, WorkspaceRepository};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub struct JsonWorkspaceStore {
     repository: WorkspaceRepository,
     connection: ConnectionStore,
+    attachment_root: PathBuf,
 }
 
 impl JsonWorkspaceStore {
@@ -15,6 +17,7 @@ impl JsonWorkspaceStore {
         Self {
             repository: WorkspaceRepository::new(app_data_dir),
             connection: ConnectionStore::new(app_data_dir),
+            attachment_root: json_attachment_root(app_data_dir),
         }
     }
 }
@@ -29,6 +32,14 @@ impl WorkspaceStore for JsonWorkspaceStore {
                     .load_versioned()
                     .map_err(map_versioned_error)?,
             );
+            recover_attachment_imports(
+                self.attachment_root
+                    .parent()
+                    .ok_or_else(|| StoreError::Repository("附件库根目录无效".into()))?,
+                &connection.connection,
+                &snapshot.attachments,
+            )?;
+            verify_attachments_at_root(&self.attachment_root, &snapshot.attachments)?;
             Ok(LoadedWorkspace {
                 snapshot,
                 connection,
@@ -53,6 +64,7 @@ impl WorkspaceStore for JsonWorkspaceStore {
                         }))
                         .map_err(map_versioned_error)?,
                 );
+            verify_attachments_at_root(&self.attachment_root, &snapshot.attachments)?;
             Ok(LoadedWorkspace {
                 snapshot,
                 connection,
@@ -79,6 +91,7 @@ impl WorkspaceStore for JsonWorkspaceStore {
                     )
                     .map_err(map_versioned_error)?,
             );
+            verify_attachments_at_root(&self.attachment_root, &snapshot.attachments)?;
             Ok(LoadedWorkspace {
                 snapshot,
                 connection,
@@ -144,6 +157,25 @@ pub(crate) fn apply_domain_mutation(
         DomainMutation::SetProjectStatus { project_id, status } => {
             workspace.set_project_status(&project_id, status)?;
         }
+        DomainMutation::AddAttachment {
+            id,
+            project_id,
+            note_id,
+            file_name,
+            media_type,
+            byte_size,
+            sha256,
+            relative_path,
+        } => workspace.add_attachment(
+            id,
+            project_id,
+            note_id,
+            file_name,
+            media_type,
+            byte_size,
+            sha256,
+            relative_path,
+        )?,
         DomainMutation::CreateNote {
             project_id,
             parent_id,

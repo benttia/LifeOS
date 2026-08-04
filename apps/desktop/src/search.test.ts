@@ -22,6 +22,7 @@ function fixture(): WorkspaceSnapshot {
     ],
     goals: [{ id: "goal_active", projectId: "prj_active", title: "完成三篇", type: "numeric", status: "active", currentValue: 1, targetValue: 3, unit: "篇", deadline: null, sourceNoteIds: [], createdAt: stamp, updatedAt: stamp }],
     actions: [{ id: "act_active", projectId: "prj_active", goalId: "goal_active", title: "整理访谈", status: "planned", priority: "normal", plannedDate: null, completedAt: null, sourceNoteIds: [], createdAt: stamp, updatedAt: stamp }],
+    attachments: [],
   };
 }
 
