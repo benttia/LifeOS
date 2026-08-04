@@ -6,6 +6,7 @@
     "build": "pnpm --filter @lifeos/desktop build",
     "test": "pnpm --filter @lifeos/desktop test",
     "check": "pnpm --filter @lifeos/desktop check",
-    "tauri": "pnpm --filter @lifeos/desktop tauri"
+    "tauri": "pnpm --filter @lifeos/desktop tauri",
+    "package:macos": "bash scripts/build-macos-dmg.sh"
   }
 }
