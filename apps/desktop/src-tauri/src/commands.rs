@@ -602,6 +602,14 @@ pub struct StopTimerInput {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct FinishActionExecutionInput {
+    expected_token: StoreToken,
+    action_id: String,
+    session_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct InitializeFinanceDefaultsInput {
     expected_token: StoreToken,
 }
@@ -1285,6 +1293,24 @@ pub fn stop_timer(
             &repository(&app)?,
             input.expected_token,
             DomainMutation::StopTimer {
+                session_id: input.session_id,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+pub fn finish_action_execution(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: FinishActionExecutionInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::FinishActionExecution {
+                action_id: input.action_id,
                 session_id: input.session_id,
             },
         )

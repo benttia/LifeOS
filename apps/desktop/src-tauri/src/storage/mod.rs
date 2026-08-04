@@ -122,6 +122,10 @@ pub enum DomainMutation {
     StopTimer {
         session_id: String,
     },
+    FinishActionExecution {
+        action_id: String,
+        session_id: Option<String>,
+    },
     InitializeFinanceDefaults,
     SaveFinanceAccount {
         account_id: Option<String>,

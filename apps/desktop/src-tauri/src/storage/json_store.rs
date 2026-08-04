@@ -308,6 +308,10 @@ pub(crate) fn apply_domain_mutation(
             workspace.start_timer(title, action_id, plan_id, project_id, date)?;
         }
         DomainMutation::StopTimer { session_id } => workspace.stop_timer(&session_id)?,
+        DomainMutation::FinishActionExecution {
+            action_id,
+            session_id,
+        } => workspace.finish_action_execution(&action_id, session_id.as_deref())?,
         DomainMutation::InitializeFinanceDefaults => workspace.initialize_finance_defaults()?,
         DomainMutation::SaveFinanceAccount {
             account_id,

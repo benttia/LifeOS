@@ -834,8 +834,9 @@ mod tests {
             .store
             .mutate(
                 loaded.token,
-                DomainMutation::StopTimer {
-                    session_id: timer_id,
+                DomainMutation::FinishActionExecution {
+                    action_id: fixture.action_id.clone(),
+                    session_id: Some(timer_id),
                 },
             )
             .unwrap();

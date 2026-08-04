@@ -1268,6 +1268,15 @@ impl WorkspaceSnapshot {
         {
             return Err("行动状态无效".into());
         }
+        if matches!(status.as_str(), "completed" | "cancelled")
+            && self.time_sessions.iter().any(|session| {
+                session.action_id.as_deref() == Some(action_id)
+                    && session.capture_mode == "timer"
+                    && session.end_at.is_none()
+            })
+        {
+            return Err("行动仍在计时，请先暂停或使用“停止并完成”".into());
+        }
         let action = self
             .actions
             .iter_mut()
@@ -1458,6 +1467,22 @@ impl WorkspaceSnapshot {
             plan_id.as_deref(),
         )?;
         let stamp = now();
+        if let Some(action_id) = action_id.as_deref() {
+            let action = self
+                .actions
+                .iter_mut()
+                .find(|item| item.id == action_id)
+                .ok_or("行动不存在")?;
+            if matches!(action.status.as_str(), "completed" | "cancelled") {
+                return Err("已完成或已取消的行动不能开始计时，请先重新打开".into());
+            }
+            if action.planned_date.is_none() {
+                action.planned_date = Some(date.clone());
+            }
+            action.status = "in_progress".into();
+            action.completed_at = None;
+            action.updated_at = stamp.clone();
+        }
         let id = new_id("session");
         self.time_sessions.push(TimeSession {
             id: id.clone(),
@@ -1499,6 +1524,55 @@ impl WorkspaceSnapshot {
         session.end_at = Some(end.clone());
         session.updated_at = end;
         Ok(())
+    }
+
+    pub fn finish_action_execution(
+        &mut self,
+        action_id: &str,
+        session_id: Option<&str>,
+    ) -> Result<(), String> {
+        let action = self
+            .actions
+            .iter()
+            .find(|item| item.id == action_id)
+            .ok_or("行动不存在")?;
+        if matches!(action.status.as_str(), "completed" | "cancelled") {
+            return Err("已完成或已取消的行动不能重复完成".into());
+        }
+
+        let running = self.time_sessions.iter().find(|session| {
+            session.action_id.as_deref() == Some(action_id)
+                && session.capture_mode == "timer"
+                && session.end_at.is_none()
+        });
+        let plan_id = if let Some(session_id) = session_id {
+            let session = running.ok_or("该行动没有运行中的计时器")?;
+            if session.id != session_id {
+                return Err("运行中的计时器与行动不匹配".into());
+            }
+            session.plan_id.clone()
+        } else {
+            if running.is_some() {
+                return Err("行动仍在计时，完成时必须同时停止计时器".into());
+            }
+            None
+        };
+
+        if let Some(session_id) = session_id {
+            self.stop_timer(session_id)?;
+        }
+        if let Some(plan_id) = plan_id {
+            let plan = self
+                .time_plans
+                .iter_mut()
+                .find(|item| item.id == plan_id)
+                .ok_or("关联计划时间块不存在")?;
+            if plan.status == "planned" {
+                plan.status = "completed".into();
+                plan.updated_at = now();
+            }
+        }
+        self.set_action_status(action_id, "completed".into())
     }
 
     pub fn initialize_finance_defaults(&mut self) -> Result<(), String> {
@@ -2516,17 +2590,47 @@ mod tests {
         let timer = ws
             .start_timer(
                 "实时计时".into(),
-                Some(action),
+                Some(action.clone()),
+                Some(plan.clone()),
+                Some(project.clone()),
+                "2026-08-04".into(),
+            )
+            .unwrap();
+        assert_eq!(ws.actions[0].status, "in_progress");
+        assert_eq!(ws.actions[0].planned_date.as_deref(), Some("2026-08-04"));
+        assert!(ws
+            .set_action_status(&action, "completed".into())
+            .unwrap_err()
+            .contains("仍在计时"));
+        assert!(ws
+            .start_timer("重复".into(), None, None, None, "2026-08-04".into())
+            .unwrap_err()
+            .contains("已有运行中"));
+        ws.time_sessions
+            .iter_mut()
+            .find(|session| session.id == timer)
+            .unwrap()
+            .start_at = Some("2026-08-04T09:00:00+08:00".into());
+        ws.stop_timer(&timer).unwrap();
+        assert_eq!(ws.actions[0].status, "in_progress");
+        let resumed = ws
+            .start_timer(
+                "继续执行".into(),
+                Some(action.clone()),
                 Some(plan),
                 Some(project),
                 "2026-08-04".into(),
             )
             .unwrap();
-        assert!(ws
-            .start_timer("重复".into(), None, None, None, "2026-08-04".into())
-            .unwrap_err()
-            .contains("已有运行中"));
-        ws.stop_timer(&timer).unwrap();
+        ws.time_sessions
+            .iter_mut()
+            .find(|session| session.id == resumed)
+            .unwrap()
+            .start_at = Some("2026-08-04T10:00:00+08:00".into());
+        ws.finish_action_execution(&action, Some(&resumed)).unwrap();
+        assert_eq!(ws.actions[0].status, "completed");
+        assert!(ws.actions[0].completed_at.is_some());
+        assert_eq!(ws.time_plans[0].status, "completed");
         assert!(ws
             .time_sessions
             .iter()

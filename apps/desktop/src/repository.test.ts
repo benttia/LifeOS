@@ -130,8 +130,15 @@ describe("browser development repository store contract", () => {
     const plan = await repository.createTimePlan(action.token, { title: "上午计划", projectId, actionId, startAt: "2026-08-04T09:00:00+08:00", endAt: "2026-08-04T10:00:00+08:00" });
     const approximate = await repository.recordTimeSession(plan.token, { title: "估算补录", projectId, actionId: null, planId: null, date: "2026-08-04", startAt: null, endAt: null, durationMinutes: 25, precision: "approximate", captureMode: "backfill", note: null });
     const timer = await repository.startTimer(approximate.token, { title: "正在执行", projectId, actionId, planId: plan.snapshot.timePlans[0].id, date: "2026-08-04" });
+    expect(timer.snapshot.actions[0]).toMatchObject({ status: "in_progress", plannedDate: "2026-08-04" });
+    await expect(repository.setActionStatus(timer.token, actionId, "completed")).rejects.toMatchObject({ code: "validation" });
     await expect(repository.startTimer(timer.token, { title: "重复计时", projectId: null, actionId: null, planId: null, date: "2026-08-04" })).rejects.toMatchObject({ code: "validation" });
     expect(timer.snapshot.timePlans).toHaveLength(1); expect(timer.snapshot.timeSessions).toHaveLength(2); expect(timer.snapshot.timeSessions[0].durationMinutes).toBe(25);
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    const finished = await repository.finishActionExecution(timer.token, actionId, timer.snapshot.timeSessions[1].id);
+    expect(finished.snapshot.actions[0].status).toBe("completed");
+    expect(finished.snapshot.timePlans[0].status).toBe("completed");
+    expect(finished.snapshot.timeSessions[1].endAt).not.toBeNull();
   });
 
   it("records project budget expense refund and transfer without double counting", async () => {

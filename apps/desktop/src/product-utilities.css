@@ -157,11 +157,15 @@
 .core-card { grid-row: span 2; }
 .core-card article { display: grid; grid-template-columns: 28px minmax(0,1fr) 94px; gap: 10px; align-items: center; padding: 14px 3px; border-bottom: 1px solid #eee8dd; }
 .core-card article.completed { opacity: .62; }
+.core-card article.executing,.action-pool article.executing { margin-inline: -7px; padding-inline: 10px; border-radius: 10px; background: #f0f5ec; box-shadow: inset 3px 0 #88a17a; }
 .core-card article>div strong,.core-card article>div button { display: block; }
 .core-card article>div strong { font-size: 10px; }
 .core-card article>div strong i { margin-right: 9px; color: var(--rose); font: normal 11px Georgia,serif; }
 .core-card article>div button { margin-top: 5px; padding: 0; border: 0; color: var(--muted); background: transparent; cursor: pointer; font-size: 8px; }
 .core-card select { width: 94px; padding: 7px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: #fffdf8; font-size: 8px; }
+.core-card .execution-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; }
+.core-card .execution-actions button { display: inline-block; margin: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: #fffdf8; font-size: 8px; }
+.core-card .execution-actions button.primary { color: #fff; border-color: var(--sage-dark); background: var(--sage-dark); }
 .goals-card { min-height: 220px; }
 .today-goal { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 12px 3px; border: 0; border-bottom: 1px solid #eee8dd; color: var(--ink); background: transparent; text-align: left; cursor: pointer; }
 .today-goal strong,.today-goal small { display: block; }
@@ -184,6 +188,8 @@
 .global-goal-grid h2 { margin: 18px 0 13px; font: 500 18px Georgia,"Songti SC",serif; }
 .global-goal-grid p,.global-goal-grid footer { color: var(--muted); font-size: 8px; line-height: 1.6; }
 .global-goal-grid footer { margin-top: 14px; }
+.goal-execution { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 14px; }
+.goal-execution span { padding: 5px 7px; border-radius: 99px; color: var(--sage-dark); background: #e9eee4; font-size: 7px; }
 .goal-state { padding: 5px 8px; border-radius: 99px; color: var(--sage-dark); background: #e5eadf; font-size: 7px; }
 .goal-state.paused { color: #7c653c; background: #f2e8d3; }.goal-state.completed { color: #52664d; background: #dfe7d9; }.goal-state.abandoned { color: #875e65; background: #f1dfe2; }
 .goal-metric { display: flex; align-items: baseline; }
@@ -217,7 +223,7 @@
 @media(max-width:680px){.main-nav{grid-template-columns:repeat(2,1fr)}.workflow-editor-head{align-items:stretch;flex-direction:column}.workflow-editor-head>div:last-child{justify-content:flex-end}.workflow-apply article{grid-template-columns:1fr}.workflow-stage-editor{grid-template-columns:1fr}}
 .time-workspace { max-width: 1220px; margin: 0 auto; }
 .timer-starter { display: grid; grid-template-columns: minmax(150px,1.2fr) 120px 150px auto; gap: 6px; min-width: 520px; }.timer-starter input,.timer-starter select { min-width: 0; padding: 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: #fffdf8; font-size: 8px; }
-.running-timer { display: grid; grid-template-columns: 1fr auto; gap: 3px 14px; align-items: center; min-width: 300px; padding: 12px 14px; border: 1px solid #c8d5c1; border-radius: 13px; background: #eef3ea; }.running-timer span,.running-timer small { color: var(--muted); font-size: 7px; }.running-timer strong { font-size: 10px; }.running-timer button { grid-column: 2; grid-row: 1/4; }
+.running-timer { display: grid; grid-template-columns: 1fr auto; gap: 3px 14px; align-items: center; min-width: 300px; padding: 12px 14px; border: 1px solid #c8d5c1; border-radius: 13px; background: #eef3ea; }.running-timer span,.running-timer small { color: var(--muted); font-size: 7px; }.running-timer strong { font-size: 10px; }.running-timer>div { display: flex; grid-column: 2; grid-row: 1/4; gap: 6px; }.running-timer>div button { align-self: center; }.running-timer.compact { min-width: 270px; }
 .time-summary { display: grid; grid-template-columns: repeat(4,1fr); gap: 10px; margin-bottom: 13px; }.time-summary article { padding: 14px 16px; border: 1px solid rgba(120,114,100,.1); border-radius: 14px; background: var(--paper); box-shadow: var(--shadow); }.time-summary article.attention { border-color: #e2bec3; background: #fff7f7; }.time-summary span { display: block; color: var(--muted); font-size: 8px; }.time-summary strong { display: block; margin-top: 8px; font: 500 18px Georgia,serif; }.time-summary small { font-size: 9px; }
 .time-anomaly { display: flex; gap: 12px; margin-bottom: 13px; padding: 11px 13px; border: 1px solid #e6c885; border-radius: 10px; color: #73591f; background: #fff4d7; font-size: 8px; }.time-anomaly span { color: #806d43; }
 .time-layout { display: grid; grid-template-columns: minmax(0,1.5fr) 320px; gap: 12px; align-items: start; }.time-timeline,.time-form { border: 1px solid rgba(120,114,100,.1); border-radius: 16px; background: var(--paper); box-shadow: var(--shadow); }.time-timeline { min-height: 570px; padding: 18px; }.time-timeline>header,.time-form>header { padding-bottom: 11px; border-bottom: 1px solid var(--line); }.time-timeline h2,.time-form h2 { margin: 4px 0 0; font: 500 17px Georgia,"Songti SC",serif; }

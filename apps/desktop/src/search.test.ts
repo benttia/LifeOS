@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { financeAccountBalances, financeMonthSummary, overlappingIntervalCount, projectBudgetActualMinor, searchWorkspace, unionMinutes } from "./App";
+import { actionRecordedMinutes, financeAccountBalances, financeMonthSummary, overlappingIntervalCount, projectBudgetActualMinor, searchWorkspace, unionMinutes } from "./App";
 import type { WorkspaceSnapshot } from "./types";
 
 const stamp = "2026-08-04T08:00:00Z";
@@ -52,6 +52,18 @@ describe("time summary intervals", () => {
     const intervals = [[0, 10 * minute], [1 * minute, 2 * minute], [3 * minute, 4 * minute], [12 * minute, 14 * minute]] as const;
     expect(unionMinutes(intervals)).toBe(12);
     expect(overlappingIntervalCount(intervals)).toBe(2);
+  });
+
+  it("derives action effort from completed approximate and running sessions", () => {
+    const workspace = fixture();
+    workspace.timeSessions = [
+      { id: "session_1", title: "精确", actionId: "act_active", planId: null, projectId: "prj_active", date: "2026-08-04", startAt: "2026-08-04T08:00:00Z", endAt: "2026-08-04T08:30:00Z", durationMinutes: null, precision: "exact", captureMode: "backfill", note: null, createdAt: stamp, updatedAt: stamp },
+      { id: "session_2", title: "重叠", actionId: "act_active", planId: null, projectId: "prj_active", date: "2026-08-04", startAt: "2026-08-04T08:10:00Z", endAt: "2026-08-04T08:20:00Z", durationMinutes: null, precision: "exact", captureMode: "backfill", note: null, createdAt: stamp, updatedAt: stamp },
+      { id: "session_3", title: "估算", actionId: "act_active", planId: null, projectId: "prj_active", date: "2026-08-04", startAt: null, endAt: null, durationMinutes: 15, precision: "approximate", captureMode: "backfill", note: null, createdAt: stamp, updatedAt: stamp },
+      { id: "session_4", title: "运行中", actionId: "act_active", planId: null, projectId: "prj_active", date: "2026-08-04", startAt: "2026-08-04T09:00:00Z", endAt: null, durationMinutes: null, precision: "exact", captureMode: "timer", note: null, createdAt: stamp, updatedAt: stamp },
+      { id: "session_5", title: "时钟尚未刷新", actionId: "act_active", planId: null, projectId: "prj_active", date: "2026-08-04", startAt: "2026-08-04T10:00:00Z", endAt: null, durationMinutes: null, precision: "exact", captureMode: "timer", note: null, createdAt: stamp, updatedAt: stamp },
+    ];
+    expect(actionRecordedMinutes(workspace, "act_active", new Date("2026-08-04T09:20:00Z").getTime())).toBe(65);
   });
 });
 

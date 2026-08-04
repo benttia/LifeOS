@@ -47,6 +47,7 @@ pub fn run() {
             commands::record_time_session,
             commands::start_timer,
             commands::stop_timer,
+            commands::finish_action_execution,
             commands::initialize_finance_defaults,
             commands::save_finance_account,
             commands::save_finance_category,
