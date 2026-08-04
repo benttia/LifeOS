@@ -21,7 +21,7 @@ function fixture(): WorkspaceSnapshot {
       { id: "note_archived", projectId: "prj_archived", parentId: null, kind: "document", title: "归档笔记", content: "用户访谈旧稿", sortOrder: 0, createdAt: stamp, updatedAt: stamp },
     ],
     goals: [{ id: "goal_active", projectId: "prj_active", title: "完成三篇", type: "numeric", status: "active", currentValue: 1, targetValue: 3, unit: "篇", deadline: null, sourceNoteIds: [], createdAt: stamp, updatedAt: stamp }],
-    actions: [{ id: "act_active", projectId: "prj_active", goalId: "goal_active", title: "整理访谈", status: "planned", priority: "normal", plannedDate: null, completedAt: null, sourceNoteIds: [], createdAt: stamp, updatedAt: stamp }],
+    actions: [{ id: "act_active", projectId: "prj_active", goalId: "goal_active", title: "整理访谈", status: "planned", priority: "normal", plannedDate: null, coreRank: null, completedAt: null, sourceNoteIds: [], createdAt: stamp, updatedAt: stamp }],
     attachments: [],
   };
 }

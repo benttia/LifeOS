@@ -518,6 +518,15 @@ pub struct SetActionStatusInput {
     status: String,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleActionInput {
+    pub expected_token: StoreToken,
+    pub action_id: String,
+    pub planned_date: Option<String>,
+    pub core_rank: Option<u8>,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RestoreLatestBackupInput {
@@ -976,6 +985,25 @@ pub fn set_action_status(
             DomainMutation::SetActionStatus {
                 action_id: input.action_id,
                 status: input.status,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+pub fn schedule_action(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: ScheduleActionInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::ScheduleAction {
+                action_id: input.action_id,
+                planned_date: input.planned_date,
+                core_rank: input.core_rank,
             },
         )
     })

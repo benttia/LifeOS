@@ -97,6 +97,20 @@ describe("browser development repository store contract", () => {
     expect((await repository.load()).snapshot.goals[0].currentValue).toBeNull();
   });
 
+  it("moves inbox actions into unique daily core slots", async () => {
+    const repository = new BrowserDevelopmentRepository(new MemoryStorage(), new TestLockManager());
+    const initial = await repository.load();
+    const project = await repository.createProject(initial.token, "每日行动", "");
+    const projectId = project.snapshot.projects[0].id;
+    const first = await repository.createAction(project.token, { projectId, goalId: null, title: "第一项", sourceNoteIds: [] });
+    const second = await repository.createAction(first.token, { projectId, goalId: null, title: "第二项", sourceNoteIds: [] });
+    expect(second.snapshot.actions.map((action) => action.status)).toEqual(["inbox", "inbox"]);
+    const scheduled = await repository.scheduleAction(second.token, second.snapshot.actions[0].id, "2026-08-04", 1);
+    await expect(repository.scheduleAction(scheduled.token, scheduled.snapshot.actions[1].id, "2026-08-04", 1)).rejects.toMatchObject({ code: "validation" });
+    const coreTwo = await repository.scheduleAction(scheduled.token, scheduled.snapshot.actions[1].id, "2026-08-04", 2);
+    expect(coreTwo.snapshot.actions.map((action) => action.coreRank)).toEqual([1, 2]);
+  });
+
   it("validates a candidate completely before writing it", async () => {
     const storage = new MemoryStorage();
     const repository = new BrowserDevelopmentRepository(storage, new TestLockManager());

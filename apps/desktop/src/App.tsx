@@ -6,6 +6,7 @@ import { migrationResultOutcome, storageActionVisibility, storageSettingsApi, st
 import { buildNoteTree, goalProgress, type ActionStatus, type GoalStatus, type NoteKind, type NoteNode, type WorkspaceSnapshot } from "./types";
 
 type Tab = "notes" | "goals" | "actions";
+type Screen = "today" | "goals" | "projects";
 type ExternalChange = { kind: "changed" | "invalid"; message: string };
 
 const WORKSPACE_MONITOR_INTERVAL_MS = 2500;
@@ -14,6 +15,7 @@ export function App() {
   const [store, setStore] = useState<{ snapshot: WorkspaceSnapshot; token: StoreToken; notices: StoreNotice[] } | null>(null);
   const [projectId, setProjectId] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("notes");
+  const [screen, setScreen] = useState<Screen>("today");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<CommandError | null>(null);
   const [showProjectForm, setShowProjectForm] = useState(false);
@@ -157,6 +159,10 @@ export function App() {
 
   function confirmLeave() { return !noteDirty || window.confirm("当前笔记有未保存的修改。放弃修改并继续吗？"); }
   function openProjectForm() { if (confirmLeave()) setShowProjectForm(true); }
+  function openProject(projectId: string, nextTab: Tab = "notes") {
+    if (!confirmLeave()) return;
+    setNoteDirty(false); setActionGoalFilter(""); setProjectId(projectId); setTab(nextTab); setScreen("projects");
+  }
   function archiveProject() {
     if (!project || !confirmLeave()) return;
     if (!window.confirm(`归档项目“${project.name}”？项目内容会完整保留，可随时恢复。`)) return;
@@ -173,6 +179,7 @@ export function App() {
     if (!confirmLeave()) return;
     setProjectId(result.projectId);
     setTab(result.tab);
+    setScreen("projects");
     setRequestedNoteId(result.noteId ?? null);
     setNoteDirty(false);
     setShowSearch(false);
@@ -212,9 +219,14 @@ export function App() {
     <main className="shell">
       <aside className="sidebar">
         <header className="brand"><span className="brand-orb">◒</span><div><strong>LifeOS</strong><small>正式产品 · 本地工作区</small></div></header>
+        <nav className="main-nav" aria-label="全局工作台">
+          <button className={screen === "today" ? "active" : ""} onClick={() => { if (confirmLeave()) { setNoteDirty(false); setScreen("today"); } }}><span>⌂</span><strong>今日工作台</strong></button>
+          <button className={screen === "goals" ? "active" : ""} onClick={() => { if (confirmLeave()) { setNoteDirty(false); setScreen("goals"); } }}><span>◎</span><strong>目标管理</strong></button>
+          <button className={screen === "projects" ? "active" : ""} onClick={() => { if (confirmLeave()) { setNoteDirty(false); setScreen("projects"); } }}><span>◇</span><strong>项目工作台</strong></button>
+        </nav>
         <div className="side-heading"><span>项目</span><div className="side-actions"><button aria-label="搜索" title="搜索（⌘K）" onClick={() => setShowSearch(true)}>⌕</button><button aria-label="新建项目" onClick={openProjectForm}>＋</button></div></div>
         <nav className="project-nav">
-          {workspace.projects.filter((item) => item.status !== "archived").map((item) => <button className={item.id === projectId ? "active" : ""} key={item.id} onClick={() => { if (!confirmLeave()) return; setNoteDirty(false); setActionGoalFilter(""); setProjectId(item.id); setTab("notes"); }}><span>◇</span><div><strong>{item.name}</strong><small>{workspace.notes.filter((note) => note.projectId === item.id && note.kind === "document").length} 篇笔记 · {workspace.actions.filter((action) => action.projectId === item.id && !["completed", "cancelled"].includes(action.status)).length} 项行动</small></div></button>)}
+          {workspace.projects.filter((item) => item.status !== "archived").map((item) => <button className={screen === "projects" && item.id === projectId ? "active" : ""} key={item.id} onClick={() => openProject(item.id)}><span>◇</span><div><strong>{item.name}</strong><small>{workspace.notes.filter((note) => note.projectId === item.id && note.kind === "document").length} 篇笔记 · {workspace.actions.filter((action) => action.projectId === item.id && !["completed", "cancelled"].includes(action.status)).length} 项行动</small></div></button>)}
         </nav>
         {workspace.projects.some((item) => item.status === "archived") && <details className="archive-list"><summary>已归档项目 · {workspace.projects.filter((item) => item.status === "archived").length}</summary>{workspace.projects.filter((item) => item.status === "archived").map((item) => <div key={item.id}><span>{item.name}</span><button disabled={busy} onClick={() => void run((token) => repository.setProjectStatus(token, item.id, "active"), (next) => setProjectId(next.projects.find((project) => project.id === item.id)?.id ?? null), "项目已恢复")}>恢复</button></div>)}</details>}
         <footer className="sidebar-footer"><div><span>本地数据</span><b>Revision {workspace.revision}</b></div><button className="storage-settings-button" disabled={busy} onClick={() => setShowStorageSettings(true)}>⚙ 存储设置</button></footer>
@@ -225,7 +237,7 @@ export function App() {
         {failure && <div className="error-banner" role="alert"><span>{failure.message}{failure.requiresReload ? " 请重新加载后再试。" : ""}</span><div>{failure.canRestoreBackup && <button className="text-button" disabled={busy} onClick={restore}>恢复备份</button>}<button className="text-button" disabled={busy} onClick={() => void reload()}>重新加载</button><button onClick={() => setFailure(null)}>×</button></div></div>}
         {notice && <div className="success-banner" role="status">{notice}<button onClick={() => setNotice("")}>×</button></div>}
         {(store?.notices ?? []).map((item) => <div className="storage-warning" role="status" key={`${item.kind}:${item.txid}`}><div><strong>数据已保存，存储清理待完成</strong><span>{item.message}</span></div><button aria-label="关闭存储警告" onClick={() => setStore((current) => { if (!current) return current; const next = { ...current, notices: current.notices.filter((notice) => !(notice.kind === item.kind && notice.txid === item.txid)) }; storeRef.current = next; return next; })}>×</button></div>)}
-        {!project ? <EmptyWorkspace onCreate={openProjectForm} /> : <>
+        {screen === "today" ? <TodayWorkspace workspace={workspace} busy={busy} run={run} onOpenProject={openProject} /> : screen === "goals" ? <GlobalGoalsWorkspace workspace={workspace} onOpenProject={(id) => openProject(id, "goals")} /> : !project ? <EmptyWorkspace onCreate={openProjectForm} /> : <>
           <header className="project-header"><div><span className="eyebrow">PROJECT WORKSPACE</span><h1>{project.name}</h1><p>{project.description || "在一个项目里连接资料、方向与下一步行动。"}</p></div><div className="project-header-side"><div className="header-stats"><span><b>{workspace.notes.filter((item) => item.projectId === project.id && item.kind === "document").length}</b> 笔记</span><span><b>{workspace.goals.filter((item) => item.projectId === project.id && item.status === "active").length}</b> 目标</span><span><b>{workspace.actions.filter((item) => item.projectId === project.id && !["completed", "cancelled"].includes(item.status)).length}</b> 待办</span></div><button className="archive-project-button" disabled={busy} onClick={archiveProject}>归档项目</button></div></header>
           <nav className="tabs" aria-label="项目内容"><button className={tab === "notes" ? "active" : ""} onClick={() => { if (tab === "notes") return; if (confirmLeave()) { setSourceContext(null); setNoteDirty(false); setTab("notes"); } }}>笔记</button><button className={tab === "goals" ? "active" : ""} onClick={() => { if (tab === "goals") return; if (confirmLeave()) { setSourceContext(null); setNoteDirty(false); setTab("goals"); } }}>目标</button><button className={tab === "actions" ? "active" : ""} onClick={() => { if (tab === "actions") return; if (confirmLeave()) { setSourceContext(null); setNoteDirty(false); setTab("actions"); } }}>行动</button><span className="tab-tools"><button onClick={() => setShowSearch(true)}>⌕ 搜索</button><button disabled={busy} onClick={() => void reload()}>↻ 重新加载</button></span></nav>
           {tab === "notes" && <NotesWorkspace workspace={workspace} projectId={project.id} requestedNoteId={requestedNoteId} desktop={desktop} busy={busy} run={run} onError={(reason) => setFailure(commandErrorOf(reason))} onDirtyChange={setNoteDirty} onCreateFromNote={(target, noteId) => { if (!confirmLeave()) return; setSourceContext({ target, noteId }); setNoteDirty(false); setTab(target); }} />}
@@ -234,7 +246,7 @@ export function App() {
         </>}
       </section>
 
-      {showProjectForm && <ProjectDialog busy={busy} onClose={() => setShowProjectForm(false)} onSubmit={(name, description) => run((token) => repository.createProject(token, name, description), (next) => { setProjectId(next.projects.at(-1)?.id ?? null); setShowProjectForm(false); }, "项目已创建") } />}
+      {showProjectForm && <ProjectDialog busy={busy} onClose={() => setShowProjectForm(false)} onSubmit={(name, description) => run((token) => repository.createProject(token, name, description), (next) => { setProjectId(next.projects.at(-1)?.id ?? null); setScreen("projects"); setShowProjectForm(false); }, "项目已创建") } />}
       {showSearch && <SearchDialog workspace={workspace} onOpen={openSearchResult} onClose={() => setShowSearch(false)} />}
       {showStorageSettings && <StorageSettingsModal desktop={desktop} busy={busy} execute={executeStorage} confirmDiscard={confirmLeave} onReload={() => reload(true)} onClose={() => setShowStorageSettings(false)} />}
     </main>
@@ -399,6 +411,47 @@ function errorMessage(reason: unknown) {
   if (typeof reason === "string") return reason;
   if (reason && typeof reason === "object" && "message" in reason && typeof reason.message === "string") return reason.message;
   return "存储操作失败，请稍后重试。";
+}
+
+function localDateKey(date = new Date()) {
+  const year = date.getFullYear();
+  return `${year}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function TodayWorkspace({ workspace, busy, run, onOpenProject }: { workspace: WorkspaceSnapshot; busy: boolean; run: Run; onOpenProject: (projectId: string, tab?: Tab) => void }) {
+  const now = new Date();
+  const today = localDateKey(now);
+  const liveActions = workspace.actions.filter((action) => action.status !== "cancelled");
+  const core = liveActions.filter((action) => action.plannedDate === today && action.coreRank != null).sort((a, b) => (a.coreRank ?? 9) - (b.coreRank ?? 9));
+  const todayOther = liveActions.filter((action) => action.plannedDate === today && action.coreRank == null && action.status !== "completed");
+  const inbox = liveActions.filter((action) => !action.plannedDate && action.status !== "completed");
+  const overdue = liveActions.filter((action) => action.plannedDate != null && action.plannedDate < today && !["completed", "cancelled"].includes(action.status));
+  const activeGoals = workspace.goals.filter((goal) => goal.status === "active" && workspace.projects.some((project) => project.id === goal.projectId && project.status !== "archived")).slice(0, 4);
+  const usedRanks = new Set(core.map((action) => action.coreRank));
+  const birthday = new Date(1997, 7, 7);
+  const livedDays = Math.max(1, Math.floor((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - birthday.getTime()) / 86_400_000) + 1);
+  const yearEnd = new Date(now.getFullYear(), 11, 31);
+  const daysLeft = Math.max(0, Math.ceil((yearEnd.getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / 86_400_000));
+  const projectName = (projectId: string) => workspace.projects.find((project) => project.id === projectId)?.name ?? "未知项目";
+  const scheduleToday = (actionId: string) => run((token) => repository.scheduleAction(token, actionId, today, null), undefined, "行动已安排到今天");
+  const setCore = (actionId: string, rank: number | null) => run((token) => repository.scheduleAction(token, actionId, today, rank), undefined, rank ? `已设为第 ${rank} 项核心任务` : "已移出核心任务");
+  const complete = (actionId: string, completed: boolean) => run((token) => repository.setActionStatus(token, actionId, completed ? "planned" : "completed"), undefined, completed ? "行动已重新打开" : "行动已完成");
+  return <div className="today-workspace">
+    <header className="today-header"><div><span className="eyebrow">TODAY · {today}</span><h1>{new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric", weekday: "long" }).format(now)}</h1><p>从真实行动中安排今天；未完成任务不会被自动顺延。</p></div><div className="today-date-stats"><span><b>{livedDays.toLocaleString("zh-CN")}</b> 已生活天数</span><span><b>{daysLeft}</b> 距离今年结束</span></div></header>
+    <section className="today-summary"><article><span>今日核心</span><strong>{core.length}<small> / 3</small></strong></article><article><span>今日其他行动</span><strong>{todayOther.length}</strong></article><article><span>收集箱</span><strong>{inbox.length}</strong></article><article className={overdue.length ? "attention" : ""}><span>昨日遗留</span><strong>{overdue.length}</strong></article></section>
+    <div className="today-grid"><section className="today-card core-card"><header><div><span className="eyebrow">TOP THREE</span><h2>三项核心任务</h2></div><span>{core.length} / 3</span></header>{core.length ? core.map((action) => <article className={action.status === "completed" ? "completed" : ""} key={action.id}><button className={action.status === "completed" ? "check done" : "check"} disabled={busy} onClick={() => void complete(action.id, action.status === "completed")}>✓</button><div><strong><i>0{action.coreRank}</i>{action.title}</strong><button onClick={() => onOpenProject(action.projectId, "actions")}>{projectName(action.projectId)}</button></div><select aria-label="核心任务序号" value={action.coreRank ?? ""} disabled={busy || action.status === "completed"} onChange={(event) => void setCore(action.id, event.target.value ? Number(event.target.value) : null)}><option value="">非核心</option>{[1, 2, 3].map((rank) => <option key={rank} value={rank} disabled={usedRanks.has(rank) && action.coreRank !== rank}>第 {rank} 项</option>)}</select></article>) : <SmallEmpty text="还没有核心任务。先从今日行动、收集箱或遗留中选择。" />}</section>
+      <section className="today-card goals-card"><header><div><span className="eyebrow">ACTIVE GOALS</span><h2>进行中的目标</h2></div><span>{activeGoals.length} / 4</span></header>{activeGoals.length ? activeGoals.map((goal) => { const progress = goalProgress(goal); return <button className="today-goal" key={goal.id} onClick={() => onOpenProject(goal.projectId, "goals")}><div><strong>{goal.title}</strong><small>{projectName(goal.projectId)}</small></div>{progress == null ? <span>阶段目标</span> : <b>{progress}%</b>}</button>; }) : <SmallEmpty text="还没有进行中的目标。" />}</section>
+      <section className="today-card action-pool"><header><div><span className="eyebrow">TODAY PLAN</span><h2>今日行动</h2></div><span>{todayOther.length}</span></header>{todayOther.length ? todayOther.map((action) => <article key={action.id}><div><strong>{action.title}</strong><small>{projectName(action.projectId)}</small></div><div className="rank-buttons">{[1, 2, 3].map((rank) => <button key={rank} disabled={busy || usedRanks.has(rank)} onClick={() => void setCore(action.id, rank)}>设为 {rank}</button>)}</div></article>) : <SmallEmpty text="除核心任务外，今天暂时没有其他行动。" />}</section>
+      <section className="today-card action-pool"><header><div><span className="eyebrow">INBOX</span><h2>任务收集箱</h2></div><span>{inbox.length}</span></header>{inbox.length ? inbox.map((action) => <article key={action.id}><div><strong>{action.title}</strong><small>{projectName(action.projectId)}</small></div><button className="pool-primary" disabled={busy} onClick={() => void scheduleToday(action.id)}>安排今天</button></article>) : <SmallEmpty text="收集箱已清空。" />}</section>
+      <section className="today-card action-pool overdue-pool"><header><div><span className="eyebrow">OVERDUE</span><h2>昨日遗留</h2></div><span>{overdue.length}</span></header>{overdue.length ? overdue.map((action) => <article key={action.id}><div><strong>{action.title}</strong><small>{action.plannedDate} · {projectName(action.projectId)}</small></div><div><button className="pool-primary" disabled={busy} onClick={() => void scheduleToday(action.id)}>安排今天</button><button disabled={busy} onClick={() => void complete(action.id, false)}>完成</button></div></article>) : <SmallEmpty text="没有跨日未完成行动。" />}</section>
+    </div>
+  </div>;
+}
+
+function GlobalGoalsWorkspace({ workspace, onOpenProject }: { workspace: WorkspaceSnapshot; onOpenProject: (projectId: string) => void }) {
+  const projects = new Map(workspace.projects.filter((project) => project.status !== "archived").map((project) => [project.id, project]));
+  const goals = workspace.goals.filter((goal) => projects.has(goal.projectId));
+  return <div className="global-goals"><header className="today-header"><div><span className="eyebrow">GOAL BOARD</span><h1>目标管理</h1><p>跨项目查看真实目标状态；目标进度不由行动完成数代替。</p></div><div className="today-date-stats"><span><b>{goals.filter((goal) => goal.status === "active").length}</b> 进行中</span><span><b>{goals.filter((goal) => goal.status === "completed").length}</b> 已完成</span></div></header>{goals.length ? <div className="global-goal-grid">{goals.map((goal) => { const progress = goalProgress(goal); return <button key={goal.id} onClick={() => onOpenProject(goal.projectId)}><header><span className={`goal-state ${goal.status}`}>{goal.status === "active" ? "进行中" : goal.status === "paused" ? "已暂停" : goal.status === "completed" ? "已完成" : "已放弃"}</span><small>{projects.get(goal.projectId)?.name}</small></header><h2>{goal.title}</h2>{progress == null ? <p>阶段目标 · 只展示真实阶段，不生成伪百分比</p> : <><div className="goal-metric"><strong>{goal.currentValue ?? 0}</strong><span>/ {goal.targetValue} {goal.unit ?? ""}</span><b>{progress}%</b></div><div className="progress"><i style={{ width: `${progress}%` }} /></div></>}<footer>{goal.deadline ? `截止 ${goal.deadline}` : "未设置截止日期"}</footer></button>; })}</div> : <section className="today-card global-empty"><SmallEmpty text="还没有目标。进入项目的目标页建立第一项目标。" /></section>}</div>;
 }
 
 function EmptyWorkspace({ onCreate }: { onCreate: () => void }) {

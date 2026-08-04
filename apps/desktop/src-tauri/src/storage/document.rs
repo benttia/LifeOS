@@ -301,6 +301,7 @@ fn fill_new_fields(
             put(fields, "status", &action.status)?;
             put(fields, "priority", &action.priority)?;
             put(fields, "planned_date", &action.planned_date)?;
+            put(fields, "core_rank", action.core_rank)?;
             put(fields, "completed_at", &action.completed_at)?;
             put(fields, "source_note_ids", &action.source_note_ids)?;
             put(fields, "created_at", &action.created_at)?;
@@ -350,6 +351,7 @@ fn fill_patch_fields(
             put(fields, "status", &action.status)?;
             put(fields, "priority", &action.priority)?;
             put(fields, "planned_date", &action.planned_date)?;
+            put(fields, "core_rank", action.core_rank)?;
             put(fields, "completed_at", &action.completed_at)?;
             put(fields, "source_note_ids", &action.source_note_ids)?;
             put(fields, "updated_at", &action.updated_at)?;
@@ -519,6 +521,7 @@ mod tests {
             status: "inbox".into(),
             priority: "normal".into(),
             planned_date: None,
+            core_rank: None,
             completed_at: None,
             source_note_ids: vec!["note_1".into()],
             created_at: STAMP.into(),

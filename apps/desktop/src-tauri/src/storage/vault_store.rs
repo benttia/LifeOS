@@ -733,7 +733,7 @@ mod tests {
     }
 
     #[test]
-    fn eight_mutations_each_change_workspace_and_one_entity_and_restart_consistently() {
+    fn nine_mutations_each_change_workspace_and_one_entity_and_restart_consistently() {
         let fixture = fixture(true);
         let mut loaded = fixture.store.load().unwrap();
         loaded = mutate_and_assert_two(
@@ -847,6 +847,15 @@ mod tests {
             DomainMutation::SetActionStatus {
                 action_id: fixture.action_id.clone(),
                 status: "in_progress".into(),
+            },
+        );
+        loaded = mutate_and_assert_two(
+            &fixture.store,
+            loaded.token,
+            DomainMutation::ScheduleAction {
+                action_id: fixture.action_id.clone(),
+                planned_date: Some("2026-08-04".into()),
+                core_rank: Some(1),
             },
         );
         let restarted = VaultWorkspaceStore::new(&fixture.app_data, &fixture.vault_path)

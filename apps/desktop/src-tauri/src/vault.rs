@@ -1081,6 +1081,7 @@ fn planned_action(
         ("status", yaml(&action.status)?),
         ("priority", yaml(&action.priority)?),
         ("planned_date", yaml(&action.planned_date)?),
+        ("core_rank", yaml(action.core_rank)?),
         ("completed_at", yaml(&action.completed_at)?),
         ("source_note_ids", yaml(&action.source_note_ids)?),
         ("revision", yaml(snapshot.revision)?),
@@ -1160,6 +1161,7 @@ fn action_from_markdown(parsed: &ParsedMarkdown) -> Result<Action, String> {
         status: string_field(parsed, "status")?,
         priority: string_field(parsed, "priority")?,
         planned_date: optional_string_field(parsed, "planned_date")?,
+        core_rank: optional_u8_field(parsed, "core_rank")?,
         completed_at: optional_string_field(parsed, "completed_at")?,
         source_note_ids: string_vec_field(parsed, "source_note_ids")?,
         created_at: string_field(parsed, "created_at")?,
@@ -1290,6 +1292,15 @@ fn optional_string_field(parsed: &ParsedMarkdown, key: &str) -> Result<Option<St
 fn optional_f64_field(parsed: &ParsedMarkdown, key: &str) -> Result<Option<f64>, String> {
     yaml_serde::from_value(field(parsed, key)?.clone())
         .map_err(|_| format!("YAML 字段 {key} 类型错误"))
+}
+
+fn optional_u8_field(parsed: &ParsedMarkdown, key: &str) -> Result<Option<u8>, String> {
+    match parsed.fields.get(key) {
+        Some(YamlValue::Null) | None => Ok(None),
+        Some(value) => yaml_serde::from_value::<u8>(value.clone())
+            .map(Some)
+            .map_err(|_| format!("YAML 字段 {key} 必须是 0—255 的整数或 null")),
+    }
 }
 
 fn string_vec_field(parsed: &ParsedMarkdown, key: &str) -> Result<Vec<String>, String> {

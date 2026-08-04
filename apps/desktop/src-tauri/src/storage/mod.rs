@@ -73,6 +73,11 @@ pub enum DomainMutation {
         action_id: String,
         status: String,
     },
+    ScheduleAction {
+        action_id: String,
+        planned_date: Option<String>,
+        core_rank: Option<u8>,
+    },
 }
 
 #[derive(Debug, Clone)]

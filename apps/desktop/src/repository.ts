@@ -32,6 +32,7 @@ export interface WorkspaceRepository {
   updateGoal(expectedToken: StoreToken, input: GoalUpdate): Promise<WorkspaceResult>;
   createAction(expectedToken: StoreToken, input: { projectId: string; goalId: string | null; title: string; sourceNoteIds: string[] }): Promise<WorkspaceResult>;
   setActionStatus(expectedToken: StoreToken, actionId: string, status: ActionStatus): Promise<WorkspaceResult>;
+  scheduleAction(expectedToken: StoreToken, actionId: string, plannedDate: string | null, coreRank: number | null): Promise<WorkspaceResult>;
 }
 
 class TauriWorkspaceRepository implements WorkspaceRepository {
@@ -47,6 +48,7 @@ class TauriWorkspaceRepository implements WorkspaceRepository {
   updateGoal = async (expectedToken: StoreToken, input: GoalUpdate) => normalizeResult(await invoke<WorkspaceResult>("update_goal", { input: { expectedToken, ...input } }));
   createAction = async (expectedToken: StoreToken, input: { projectId: string; goalId: string | null; title: string; sourceNoteIds: string[] }) => normalizeResult(await invoke<WorkspaceResult>("create_action", { input: { expectedToken, ...input } }));
   setActionStatus = async (expectedToken: StoreToken, actionId: string, status: ActionStatus) => normalizeResult(await invoke<WorkspaceResult>("set_action_status", { input: { expectedToken, actionId, status } }));
+  scheduleAction = async (expectedToken: StoreToken, actionId: string, plannedDate: string | null, coreRank: number | null) => normalizeResult(await invoke<WorkspaceResult>("schedule_action", { input: { expectedToken, actionId, plannedDate, coreRank } }));
 }
 
 const STORAGE_KEY = "lifeos-formal-workspace-v1";
@@ -163,8 +165,9 @@ export class BrowserDevelopmentRepository implements WorkspaceRepository {
   updateNote(expectedToken: StoreToken, input: { noteId: string; title: string; content: string }) { return this.mutate(expectedToken, (ws) => { if (!ws.notes.some((item) => item.id === input.noteId)) throw browserError("validation", "笔记不存在"); return { ...ws, notes: ws.notes.map((item) => item.id === input.noteId ? { ...item, title: required(input.title, "笔记标题"), content: item.kind === "folder" ? "" : input.content, updatedAt: now() } : item) }; }); }
   createGoal(expectedToken: StoreToken, input: GoalDraft) { return this.mutate(expectedToken, (ws) => { validateSources(ws, input.projectId, input.sourceNoteIds); validateNumericGoal(input.currentValue, input.targetValue); validateDate(input.deadline); const stamp = now(); return { ...ws, goals: [...ws.goals, { id: id("goal"), ...input, type: "numeric", title: required(input.title, "目标名称"), status: "active", createdAt: stamp, updatedAt: stamp }] }; }); }
   updateGoal(expectedToken: StoreToken, input: GoalUpdate) { return this.mutate(expectedToken, (ws) => { const old = ws.goals.find((item) => item.id === input.goalId); if (!old) throw browserError("validation", "目标不存在"); if (old.type !== "numeric") throw browserError("validation", "阶段目标当前仅支持只读，不能编辑"); validateSources(ws, old.projectId, input.sourceNoteIds); validateNumericGoal(input.currentValue, input.targetValue); validateDate(input.deadline); const { goalId, ...changes } = input; return { ...ws, goals: ws.goals.map((item) => item.id === goalId ? { ...item, ...changes, title: required(changes.title, "目标名称"), updatedAt: now() } : item) }; }); }
-  createAction(expectedToken: StoreToken, input: { projectId: string; goalId: string | null; title: string; sourceNoteIds: string[] }) { return this.mutate(expectedToken, (ws) => { validateSources(ws, input.projectId, input.sourceNoteIds); if (input.goalId && !ws.goals.some((item) => item.id === input.goalId && item.projectId === input.projectId)) throw browserError("validation", "目标不属于当前项目"); const stamp = now(); return { ...ws, actions: [...ws.actions, { id: id("act"), ...input, title: required(input.title, "行动名称"), status: "planned", priority: "normal", plannedDate: null, completedAt: null, createdAt: stamp, updatedAt: stamp }] }; }); }
-  setActionStatus(expectedToken: StoreToken, actionId: string, status: ActionStatus) { return this.mutate(expectedToken, (ws) => { if (!ws.actions.some((item) => item.id === actionId)) throw browserError("validation", "行动不存在"); return { ...ws, actions: ws.actions.map((item) => item.id === actionId ? { ...item, status, completedAt: status === "completed" ? now() : null, updatedAt: now() } : item) }; }); }
+  createAction(expectedToken: StoreToken, input: { projectId: string; goalId: string | null; title: string; sourceNoteIds: string[] }) { return this.mutate(expectedToken, (ws) => { validateSources(ws, input.projectId, input.sourceNoteIds); if (input.goalId && !ws.goals.some((item) => item.id === input.goalId && item.projectId === input.projectId)) throw browserError("validation", "目标不属于当前项目"); const stamp = now(); return { ...ws, actions: [...ws.actions, { id: id("act"), ...input, title: required(input.title, "行动名称"), status: "inbox", priority: "normal", plannedDate: null, coreRank: null, completedAt: null, createdAt: stamp, updatedAt: stamp }] }; }); }
+  setActionStatus(expectedToken: StoreToken, actionId: string, status: ActionStatus) { return this.mutate(expectedToken, (ws) => { if (!ws.actions.some((item) => item.id === actionId)) throw browserError("validation", "行动不存在"); return { ...ws, actions: ws.actions.map((item) => item.id === actionId ? { ...item, status, coreRank: status === "cancelled" ? null : item.coreRank, completedAt: status === "completed" ? now() : null, updatedAt: now() } : item) }; }); }
+  scheduleAction(expectedToken: StoreToken, actionId: string, plannedDate: string | null, coreRank: number | null) { return this.mutate(expectedToken, (ws) => { validateDate(plannedDate); if (coreRank != null && (!Number.isInteger(coreRank) || coreRank < 1 || coreRank > 3 || !plannedDate)) throw browserError("validation", "核心任务必须先安排日期，序号只能为 1—3"); const action = ws.actions.find((item) => item.id === actionId); if (!action) throw browserError("validation", "行动不存在"); if (["completed", "cancelled"].includes(action.status)) throw browserError("validation", "请先重新打开行动再排期"); if (coreRank != null && ws.actions.some((item) => item.id !== actionId && item.status !== "cancelled" && item.plannedDate === plannedDate && item.coreRank === coreRank)) throw browserError("validation", `核心任务序号 ${coreRank} 已被占用`); return { ...ws, actions: ws.actions.map((item) => item.id === actionId ? { ...item, plannedDate, coreRank, status: plannedDate ? "planned" : "inbox", updatedAt: now() } : item) }; }); }
 }
 
 export function commandErrorOf(reason: unknown): CommandError {
@@ -184,7 +187,7 @@ export interface BrowserLockManager {
 }
 
 function normalizeResult(result: WorkspaceResult): WorkspaceResult { return { ...result, snapshot: normalize(result.snapshot), notices: result.notices ?? [] }; }
-function normalize(snapshot: WorkspaceSnapshot): WorkspaceSnapshot { return { ...snapshot, goals: snapshot.goals.map((goal) => ({ ...goal, sourceNoteIds: goal.sourceNoteIds ?? [] })), actions: snapshot.actions.map((action) => ({ ...action, sourceNoteIds: action.sourceNoteIds ?? [] })), attachments: snapshot.attachments ?? [] }; }
+function normalize(snapshot: WorkspaceSnapshot): WorkspaceSnapshot { return { ...snapshot, goals: snapshot.goals.map((goal) => ({ ...goal, sourceNoteIds: goal.sourceNoteIds ?? [] })), actions: snapshot.actions.map((action) => ({ ...action, coreRank: action.coreRank ?? null, sourceNoteIds: action.sourceNoteIds ?? [] })), attachments: snapshot.attachments ?? [] }; }
 export function parseValidatedSnapshot(raw: string): WorkspaceSnapshot {
   const parsed = JSON.parse(raw) as WorkspaceSnapshot;
   const snapshot = normalize(parsed);
@@ -240,11 +243,13 @@ function validateSnapshot(snapshot: WorkspaceSnapshot) {
     validateSourceNotes(goal.sourceNoteIds, goal.projectId, notes); requireTimestamp(goal.createdAt, "目标创建时间"); requireTimestamp(goal.updatedAt, "目标更新时间");
     return [goal.id, goal] as const;
   }));
+  const coreSlots = new Set<string>();
   for (const action of snapshot.actions) {
     requireUniqueId(action.id, ids); if (!projects.has(action.projectId)) throw new Error("行动项目不存在");
     if (action.goalId) { const goal = goals.get(action.goalId); if (!goal || goal.projectId !== action.projectId) throw new Error("行动目标无效"); }
     requireString(action.title, "行动名称"); requireEnum(action.status, ["inbox", "planned", "in_progress", "completed", "cancelled"], "行动状态"); requireEnum(action.priority, ["low", "normal", "high"], "行动优先级");
     if (action.plannedDate != null) validateDate(action.plannedDate); if (action.completedAt != null) requireTimestamp(action.completedAt, "行动完成时间");
+    if (action.coreRank != null) { if (!Number.isInteger(action.coreRank) || action.coreRank < 1 || action.coreRank > 3 || !action.plannedDate) throw new Error("核心任务序号无效"); const slot = `${action.plannedDate}:${action.coreRank}`; if (action.status !== "cancelled") { if (coreSlots.has(slot)) throw new Error("核心任务序号重复"); coreSlots.add(slot); } }
     if (action.status === "completed" && action.completedAt == null) throw new Error("已完成行动缺少完成时间");
     if (action.status !== "completed" && action.completedAt != null) throw new Error("未完成行动不能带完成时间");
     validateSourceNotes(action.sourceNoteIds, action.projectId, notes); requireTimestamp(action.createdAt, "行动创建时间"); requireTimestamp(action.updatedAt, "行动更新时间");

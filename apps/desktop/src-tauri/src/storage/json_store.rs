@@ -240,6 +240,11 @@ pub(crate) fn apply_domain_mutation(
         DomainMutation::SetActionStatus { action_id, status } => {
             workspace.set_action_status(&action_id, status)?;
         }
+        DomainMutation::ScheduleAction {
+            action_id,
+            planned_date,
+            core_rank,
+        } => workspace.schedule_action(&action_id, planned_date, core_rank)?,
     }
     Ok(())
 }

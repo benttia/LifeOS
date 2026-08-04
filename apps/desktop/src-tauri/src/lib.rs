@@ -39,6 +39,7 @@ pub fn run() {
             commands::update_goal,
             commands::create_action,
             commands::set_action_status,
+            commands::schedule_action,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run LifeOS");

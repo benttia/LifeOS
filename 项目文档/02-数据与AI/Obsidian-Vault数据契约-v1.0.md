@@ -71,7 +71,7 @@ revision: 1
 | Project | ID、workspace_id、name、status、时间、revision | 项目说明 description |
 | Note | ID、project_id、parent_id、kind、sort_order、title、时间、revision | 文档 content；文件夹正文为空 |
 | Goal | ID、project_id、type、status、数值、单位、期限、source_note_ids、时间、revision | 可选人工备注，首版不映射领域字段 |
-| Action | ID、project_id、goal_id、status、priority、planned_date、completed_at、source_note_ids、时间、revision | 可选人工备注，首版不映射领域字段 |
+| Action | ID、project_id、goal_id、status、priority、planned_date、core_rank、completed_at、source_note_ids、时间、revision | 可选人工备注，首版不映射领域字段 |
 | Attachment | workspace.md 中记录 ID、project_id、note_id、文件名、媒体类型、字节数、SHA-256、相对路径和创建时间 | 二进制文件保存在 `90-附件`，不生成伴随 Markdown |
 
 - LifeOS 只修改契约声明字段和 `lifeos_*` 命名空间。

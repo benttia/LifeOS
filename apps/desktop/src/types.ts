@@ -8,7 +8,7 @@ export type Priority = "low" | "normal" | "high";
 export type Project = { id: string; workspaceId: string; name: string; description: string; status: ProjectStatus; createdAt: string; updatedAt: string };
 export type Note = { id: string; projectId: string; parentId: string | null; kind: NoteKind; title: string; content: string; sortOrder: number; createdAt: string; updatedAt: string };
 export type Goal = { id: string; projectId: string; title: string; type: GoalType; status: GoalStatus; currentValue: number | null; targetValue: number | null; unit: string | null; deadline: string | null; sourceNoteIds: string[]; createdAt: string; updatedAt: string };
-export type Action = { id: string; projectId: string; goalId: string | null; title: string; status: ActionStatus; priority: Priority; plannedDate: string | null; completedAt: string | null; sourceNoteIds: string[]; createdAt: string; updatedAt: string };
+export type Action = { id: string; projectId: string; goalId: string | null; title: string; status: ActionStatus; priority: Priority; plannedDate: string | null; coreRank: number | null; completedAt: string | null; sourceNoteIds: string[]; createdAt: string; updatedAt: string };
 export type Attachment = { id: string; projectId: string; noteId: string; fileName: string; mediaType: string | null; byteSize: number; sha256: string; relativePath: string; createdAt: string };
 export type WorkspaceSnapshot = { schemaVersion: number; id: string; name: string; revision: number; projects: Project[]; notes: Note[]; goals: Goal[]; actions: Action[]; attachments: Attachment[]; createdAt: string; updatedAt: string };
 

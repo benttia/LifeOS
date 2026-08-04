@@ -75,6 +75,8 @@ pub struct Action {
     pub status: String,
     pub priority: String,
     pub planned_date: Option<String>,
+    #[serde(default)]
+    pub core_rank: Option<u8>,
     pub completed_at: Option<String>,
     #[serde(default)]
     pub source_note_ids: Vec<String>,
@@ -134,6 +136,7 @@ impl WorkspaceSnapshot {
         for goal in &self.goals {
             register_id(&mut ids, &goal.id, "目标")?;
         }
+        let mut core_slots = HashSet::new();
         for action in &self.actions {
             register_id(&mut ids, &action.id, "行动")?;
         }
@@ -259,6 +262,18 @@ impl WorkspaceSnapshot {
             validate_timestamp(&action.created_at, "行动创建时间")?;
             validate_timestamp(&action.updated_at, "行动更新时间")?;
             validate_deadline(action.planned_date.as_deref())?;
+            if let Some(rank) = action.core_rank {
+                if !(1..=3).contains(&rank) {
+                    return Err(format!("行动 {} 的核心任务序号必须为 1—3", action.id));
+                }
+                let date = action
+                    .planned_date
+                    .as_deref()
+                    .ok_or_else(|| format!("核心行动 {} 必须先安排日期", action.id))?;
+                if action.status != "cancelled" && !core_slots.insert((date, rank)) {
+                    return Err(format!("{} 的核心任务序号 {} 重复", date, rank));
+                }
+            }
             if let Some(completed_at) = &action.completed_at {
                 validate_timestamp(completed_at, "行动完成时间")?;
             }
@@ -548,9 +563,10 @@ impl WorkspaceSnapshot {
             project_id,
             goal_id,
             title,
-            status: "planned".into(),
+            status: "inbox".into(),
             priority: "normal".into(),
             planned_date: None,
+            core_rank: None,
             completed_at: None,
             source_note_ids,
             created_at: stamp.clone(),
@@ -570,7 +586,50 @@ impl WorkspaceSnapshot {
             .find(|action| action.id == action_id)
             .ok_or("行动不存在")?;
         action.completed_at = (status == "completed").then(now);
+        if status == "cancelled" {
+            action.core_rank = None;
+        }
         action.status = status;
+        action.updated_at = now();
+        Ok(())
+    }
+
+    pub fn schedule_action(
+        &mut self,
+        action_id: &str,
+        planned_date: Option<String>,
+        core_rank: Option<u8>,
+    ) -> Result<(), String> {
+        validate_deadline(planned_date.as_deref())?;
+        if let Some(rank) = core_rank {
+            if !(1..=3).contains(&rank) {
+                return Err("核心任务序号必须为 1—3".into());
+            }
+            let date = planned_date.as_deref().ok_or("核心任务必须先安排日期")?;
+            if self.actions.iter().any(|action| {
+                action.id != action_id
+                    && action.status != "cancelled"
+                    && action.planned_date.as_deref() == Some(date)
+                    && action.core_rank == Some(rank)
+            }) {
+                return Err(format!("{} 的核心任务序号 {} 已被占用", date, rank));
+            }
+        }
+        let action = self
+            .actions
+            .iter_mut()
+            .find(|action| action.id == action_id)
+            .ok_or("行动不存在")?;
+        if matches!(action.status.as_str(), "completed" | "cancelled") {
+            return Err("已完成或已取消的行动不能直接重新排期，请先重新打开".into());
+        }
+        action.planned_date = planned_date;
+        action.core_rank = core_rank;
+        action.status = if action.planned_date.is_some() {
+            "planned".into()
+        } else {
+            "inbox".into()
+        };
         action.updated_at = now();
         Ok(())
     }
@@ -1022,6 +1081,35 @@ mod tests {
     }
 
     #[test]
+    fn schedules_actions_into_unique_daily_core_slots_without_auto_rollover() {
+        let mut ws = WorkspaceSnapshot::default();
+        let project = ws.create_project("今日工作台".into(), "".into()).unwrap();
+        let first = ws
+            .create_action(project.clone(), None, "第一项".into(), vec![])
+            .unwrap();
+        let second = ws
+            .create_action(project, None, "第二项".into(), vec![])
+            .unwrap();
+        assert_eq!(ws.actions[0].status, "inbox");
+        ws.schedule_action(&first, Some("2026-08-04".into()), Some(1))
+            .unwrap();
+        assert_eq!(ws.actions[0].planned_date.as_deref(), Some("2026-08-04"));
+        assert_eq!(ws.actions[0].core_rank, Some(1));
+        assert!(ws
+            .schedule_action(&second, Some("2026-08-04".into()), Some(1))
+            .unwrap_err()
+            .contains("已被占用"));
+        ws.schedule_action(&second, Some("2026-08-04".into()), Some(2))
+            .unwrap();
+        ws.set_action_status(&first, "cancelled".into()).unwrap();
+        assert_eq!(ws.actions[0].core_rank, None);
+        ws.schedule_action(&second, None, None).unwrap();
+        assert_eq!(ws.actions[1].status, "inbox");
+        assert_eq!(ws.actions[1].planned_date, None);
+        ws.validate().unwrap();
+    }
+
+    #[test]
     fn legacy_schema_v1_defaults_missing_source_note_ids() {
         let mut ws = WorkspaceSnapshot::default();
         let project = ws.create_project("兼容性".into(), "".into()).unwrap();
@@ -1047,10 +1135,15 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("sourceNoteIds");
+        value["actions"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("coreRank");
 
         let restored: WorkspaceSnapshot = serde_json::from_value(value).unwrap();
         assert!(restored.goals[0].source_note_ids.is_empty());
         assert!(restored.actions[0].source_note_ids.is_empty());
+        assert_eq!(restored.actions[0].core_rank, None);
         restored.validate().unwrap();
     }
 }

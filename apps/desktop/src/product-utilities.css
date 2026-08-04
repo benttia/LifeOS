@@ -131,6 +131,67 @@
   }
 }
 
+.main-nav { display: grid; gap: 4px; margin: 0 0 22px; padding: 0 5px 18px; border-bottom: 1px solid var(--line); }
+.main-nav button { display: flex; align-items: center; gap: 10px; padding: 10px 11px; border: 0; border-radius: 10px; background: transparent; color: var(--muted); text-align: left; cursor: pointer; }
+.main-nav button span { width: 20px; color: var(--sage-dark); font: 16px Georgia, serif; text-align: center; }
+.main-nav button strong { font-size: 10px; }
+.main-nav button.active { color: var(--ink); background: rgba(255,253,247,.78); box-shadow: 0 8px 18px rgba(53,50,44,.05); }
+.today-workspace,.global-goals { max-width: 1220px; margin: 0 auto; }
+.today-header { display: flex; align-items: end; justify-content: space-between; gap: 28px; margin-bottom: 22px; }
+.today-header h1 { margin: 7px 0 6px; font: 500 30px Georgia,"Songti SC",serif; }
+.today-header p { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.6; }
+.today-date-stats { display: flex; gap: 8px; }
+.today-date-stats span { min-width: 108px; padding: 11px 13px; border: 1px solid var(--line); border-radius: 12px; color: var(--muted); background: rgba(255,253,247,.6); font-size: 8px; }
+.today-date-stats b { display: block; margin-bottom: 3px; color: var(--ink); font: 500 18px Georgia,serif; }
+.today-summary { display: grid; grid-template-columns: repeat(4,1fr); gap: 10px; margin-bottom: 14px; }
+.today-summary article { padding: 14px 16px; border: 1px solid rgba(120,114,100,.1); border-radius: 14px; background: var(--paper); box-shadow: var(--shadow); }
+.today-summary span { display: block; color: var(--muted); font-size: 8px; }
+.today-summary strong { display: block; margin-top: 8px; font: 500 25px Georgia,serif; }
+.today-summary small { color: var(--muted); font-size: 11px; }
+.today-summary .attention { border-color: #e2bec3; background: #fff7f7; }
+.today-grid { display: grid; grid-template-columns: minmax(0,1.45fr) minmax(270px,.75fr); gap: 12px; align-items: start; }
+.today-card { padding: 18px; border: 1px solid rgba(120,114,100,.1); border-radius: 16px; background: var(--paper); box-shadow: var(--shadow); }
+.today-card>header { display: flex; align-items: center; justify-content: space-between; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.today-card>header h2 { margin: 4px 0 0; font: 500 17px Georgia,"Songti SC",serif; }
+.today-card>header>span { padding: 5px 8px; border-radius: 99px; color: var(--sage-dark); background: #e5eadf; font-size: 8px; }
+.core-card { grid-row: span 2; }
+.core-card article { display: grid; grid-template-columns: 28px minmax(0,1fr) 94px; gap: 10px; align-items: center; padding: 14px 3px; border-bottom: 1px solid #eee8dd; }
+.core-card article.completed { opacity: .62; }
+.core-card article>div strong,.core-card article>div button { display: block; }
+.core-card article>div strong { font-size: 10px; }
+.core-card article>div strong i { margin-right: 9px; color: var(--rose); font: normal 11px Georgia,serif; }
+.core-card article>div button { margin-top: 5px; padding: 0; border: 0; color: var(--muted); background: transparent; cursor: pointer; font-size: 8px; }
+.core-card select { width: 94px; padding: 7px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: #fffdf8; font-size: 8px; }
+.goals-card { min-height: 220px; }
+.today-goal { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 12px 3px; border: 0; border-bottom: 1px solid #eee8dd; color: var(--ink); background: transparent; text-align: left; cursor: pointer; }
+.today-goal strong,.today-goal small { display: block; }
+.today-goal strong { font-size: 9px; }
+.today-goal small { margin-top: 4px; color: var(--muted); font-size: 7px; }
+.today-goal b,.today-goal>span { color: var(--sage-dark); font-size: 9px; }
+.action-pool { min-height: 180px; }
+.action-pool article { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 3px; border-bottom: 1px solid #eee8dd; }
+.action-pool article strong,.action-pool article small { display: block; }
+.action-pool article strong { font-size: 9px; }
+.action-pool article small { margin-top: 4px; color: var(--muted); font-size: 7px; }
+.action-pool article>div:last-child,.rank-buttons { display: flex; gap: 5px; }
+.action-pool button { padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; color: var(--muted); background: #fffdf8; cursor: pointer; font-size: 7px; }
+.action-pool .pool-primary { border-color: #cbd7c4; color: var(--sage-dark); background: #eef3ea; }
+.overdue-pool { border-color: rgba(184,131,143,.22); }
+.global-goal-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; }
+.global-goal-grid>button { display: block; min-height: 190px; padding: 18px; border: 1px solid rgba(120,114,100,.1); border-radius: 16px; color: var(--ink); background: var(--paper); box-shadow: var(--shadow); text-align: left; cursor: pointer; }
+.global-goal-grid header { display: flex; align-items: center; justify-content: space-between; }
+.global-goal-grid header small { color: var(--muted); font-size: 8px; }
+.global-goal-grid h2 { margin: 18px 0 13px; font: 500 18px Georgia,"Songti SC",serif; }
+.global-goal-grid p,.global-goal-grid footer { color: var(--muted); font-size: 8px; line-height: 1.6; }
+.global-goal-grid footer { margin-top: 14px; }
+.goal-state { padding: 5px 8px; border-radius: 99px; color: var(--sage-dark); background: #e5eadf; font-size: 7px; }
+.goal-state.paused { color: #7c653c; background: #f2e8d3; }.goal-state.completed { color: #52664d; background: #dfe7d9; }.goal-state.abandoned { color: #875e65; background: #f1dfe2; }
+.goal-metric { display: flex; align-items: baseline; }
+.goal-metric strong { font: 500 25px Georgia,serif; }.goal-metric span { margin-left: 4px; color: var(--muted); font-size: 8px; }.goal-metric b { margin-left: auto; color: var(--sage-dark); font-size: 9px; }
+.global-empty { min-height: 260px; }
+@media(max-width:1000px){.today-grid{grid-template-columns:1fr}.core-card{grid-row:auto}.global-goal-grid{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:680px){.today-header{align-items:flex-start;flex-direction:column}.today-date-stats{width:100%}.today-date-stats span{flex:1}.today-summary{grid-template-columns:repeat(2,1fr)}.global-goal-grid{grid-template-columns:1fr}.core-card article{grid-template-columns:28px minmax(0,1fr)}.core-card select{grid-column:2}.main-nav{grid-template-columns:repeat(3,1fr)}.main-nav button{justify-content:center;padding:9px 5px}.main-nav button span{display:none}.main-nav button strong{font-size:8px}}
+
 .attachment-shelf {
   border-top: 1px solid var(--line);
   display: grid;
