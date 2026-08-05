@@ -48,6 +48,20 @@ describe("browser development repository store contract", () => {
     expect(reloaded.snapshot.knowledgeCards[0].sourceCandidateId).toBe(candidateId);
   });
 
+  it("keeps a rejected manual candidate and its optional reason after reload", async () => {
+    const repository = new BrowserDevelopmentRepository(new MemoryStorage(), new TestLockManager());
+    const initial = await repository.load();
+    const answer = "这条内容与已有结论重复，只保留审核记录。";
+    const journal = await repository.saveJournalEntry(initial.token, { date: "2026-08-05", mood: null, energy: null, answers: [answer, "", "", "", "", "", ""] });
+    const candidate = await repository.createCardCandidate(journal.token, { sourceJournalId: journal.snapshot.journalEntries[0].id, sourcePromptIndex: 0, sourceExcerpt: answer, cardType: "viewpoint", title: "重复候选", content: answer });
+    const rejected = await repository.reviewCardCandidate(candidate.token, candidate.snapshot.cardCandidates[0].id, "reject", "与已有卡片重复");
+    const reloaded = await repository.load();
+
+    expect(rejected.snapshot.cardCandidates[0]).toMatchObject({ status: "rejected", rejectionReason: "与已有卡片重复", formalCardId: null });
+    expect(reloaded.snapshot.cardCandidates[0]).toMatchObject({ status: "rejected", rejectionReason: "与已有卡片重复" });
+    expect(reloaded.snapshot.knowledgeCards).toEqual([]);
+  });
+
   it("keeps one current habit result and preserves pause history", async () => {
     const repository = new BrowserDevelopmentRepository(new MemoryStorage(), new TestLockManager());
     const initial = await repository.load();
