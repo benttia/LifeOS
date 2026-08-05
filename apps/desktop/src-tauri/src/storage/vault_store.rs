@@ -1278,6 +1278,81 @@ mod tests {
                 },
             )
             .unwrap();
+        loaded = fixture
+            .store
+            .mutate(
+                loaded.token,
+                DomainMutation::SaveCreatorContent {
+                    content_id: None,
+                    project_id: fixture.project_id.clone(),
+                    title: "Vault 创作闭环".into(),
+                    series: Some("产品实录".into()),
+                    theme: None,
+                    stage: "ready".into(),
+                    sequence_no: Some(45),
+                    manuscript_note_id: Some(fixture.note_id.clone()),
+                    material_note_ids: vec![],
+                },
+            )
+            .unwrap();
+        let creator_content_id = loaded.snapshot.creator_contents[0].id.clone();
+        loaded = fixture
+            .store
+            .mutate(
+                loaded.token,
+                DomainMutation::SaveCreatorPublication {
+                    publication_id: None,
+                    content_id: creator_content_id,
+                    platform: "douyin".into(),
+                    status: "published".into(),
+                    title: "Vault 创作闭环".into(),
+                    copy: "从母内容到发布数据与下一步行动。".into(),
+                    tags: vec!["LifeOS".into()],
+                    planned_date: Some("2026-08-04".into()),
+                    published_at: Some("2026-08-04T18:00:00+08:00".into()),
+                    url: Some("https://example.com/lifeos".into()),
+                },
+            )
+            .unwrap();
+        let creator_publication_id = loaded.snapshot.creator_publications[0].id.clone();
+        loaded = fixture
+            .store
+            .mutate(
+                loaded.token,
+                DomainMutation::SaveCreatorMetric {
+                    metric_id: None,
+                    publication_id: creator_publication_id,
+                    captured_date: "2026-08-05".into(),
+                    views: Some(1000),
+                    likes: Some(80),
+                    comments: Some(8),
+                    favorites: Some(12),
+                    shares: Some(4),
+                    followers_gained: Some(10),
+                },
+            )
+            .unwrap();
+        loaded = fixture
+            .store
+            .mutate(
+                loaded.token,
+                DomainMutation::SaveCreatorWeeklyReview {
+                    review_id: None,
+                    project_id: fixture.project_id.clone(),
+                    week_start: "2026-08-03".into(),
+                    week_end: "2026-08-09".into(),
+                    status: "completed".into(),
+                    answers: vec![
+                        "完成真实发布".into(),
+                        "标题有效".into(),
+                        "素材需要补充".into(),
+                        "继续验证".into(),
+                    ],
+                    source_metric_ids: vec![loaded.snapshot.creator_metrics[0].id.clone()],
+                    next_action_ids: vec![fixture.action_id.clone()],
+                },
+            )
+            .unwrap();
         assert!(fixture
             .vault_path
             .join(format!(
@@ -1326,6 +1401,14 @@ mod tests {
         );
         assert_eq!(restarted.snapshot.card_candidates.len(), 1);
         assert_eq!(restarted.snapshot.knowledge_cards.len(), 1);
+        assert_eq!(restarted.snapshot.creator_contents.len(), 1);
+        assert_eq!(restarted.snapshot.creator_publications.len(), 1);
+        assert_eq!(restarted.snapshot.creator_metrics.len(), 1);
+        assert_eq!(restarted.snapshot.creator_weekly_reviews.len(), 1);
+        assert_eq!(
+            restarted.snapshot.creator_weekly_reviews[0].status,
+            "completed"
+        );
     }
 
     #[test]

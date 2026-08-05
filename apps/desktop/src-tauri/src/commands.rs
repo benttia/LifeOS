@@ -757,6 +757,62 @@ pub struct SetReviewStatusInput {
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SaveCreatorContentInput {
+    expected_token: StoreToken,
+    content_id: Option<String>,
+    project_id: String,
+    title: String,
+    series: Option<String>,
+    theme: Option<String>,
+    stage: String,
+    sequence_no: Option<u32>,
+    manuscript_note_id: Option<String>,
+    material_note_ids: Vec<String>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveCreatorPublicationInput {
+    expected_token: StoreToken,
+    publication_id: Option<String>,
+    content_id: String,
+    platform: String,
+    status: String,
+    title: String,
+    copy: String,
+    tags: Vec<String>,
+    planned_date: Option<String>,
+    published_at: Option<String>,
+    url: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveCreatorMetricInput {
+    expected_token: StoreToken,
+    metric_id: Option<String>,
+    publication_id: String,
+    captured_date: String,
+    views: Option<u64>,
+    likes: Option<u64>,
+    comments: Option<u64>,
+    favorites: Option<u64>,
+    shares: Option<u64>,
+    followers_gained: Option<i64>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveCreatorWeeklyReviewInput {
+    expected_token: StoreToken,
+    review_id: Option<String>,
+    project_id: String,
+    week_start: String,
+    week_end: String,
+    status: String,
+    answers: Vec<String>,
+    source_metric_ids: Vec<String>,
+    next_action_ids: Vec<String>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CreateCardCandidateInput {
     expected_token: StoreToken,
     source_journal_id: String,
@@ -1739,6 +1795,106 @@ pub fn set_review_status(
             DomainMutation::SetReviewStatus {
                 review_id: input.review_id,
                 status: input.status,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+pub fn save_creator_content(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: SaveCreatorContentInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::SaveCreatorContent {
+                content_id: input.content_id,
+                project_id: input.project_id,
+                title: input.title,
+                series: input.series,
+                theme: input.theme,
+                stage: input.stage,
+                sequence_no: input.sequence_no,
+                manuscript_note_id: input.manuscript_note_id,
+                material_note_ids: input.material_note_ids,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+pub fn save_creator_publication(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: SaveCreatorPublicationInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::SaveCreatorPublication {
+                publication_id: input.publication_id,
+                content_id: input.content_id,
+                platform: input.platform,
+                status: input.status,
+                title: input.title,
+                copy: input.copy,
+                tags: input.tags,
+                planned_date: input.planned_date,
+                published_at: input.published_at,
+                url: input.url,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+pub fn save_creator_metric(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: SaveCreatorMetricInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::SaveCreatorMetric {
+                metric_id: input.metric_id,
+                publication_id: input.publication_id,
+                captured_date: input.captured_date,
+                views: input.views,
+                likes: input.likes,
+                comments: input.comments,
+                favorites: input.favorites,
+                shares: input.shares,
+                followers_gained: input.followers_gained,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+pub fn save_creator_weekly_review(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: SaveCreatorWeeklyReviewInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::SaveCreatorWeeklyReview {
+                review_id: input.review_id,
+                project_id: input.project_id,
+                week_start: input.week_start,
+                week_end: input.week_end,
+                status: input.status,
+                answers: input.answers,
+                source_metric_ids: input.source_metric_ids,
+                next_action_ids: input.next_action_ids,
             },
         )
     })

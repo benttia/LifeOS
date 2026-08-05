@@ -230,6 +230,22 @@ describe("browser development repository store contract", () => {
     await expect(repository.recordFinanceTransaction(transfer.token, { transactionType: "refund", occurredAt: "2026-08-06T12:00:00+08:00", amountMinor: 5100, accountId: account.id, targetAccountId: null, channel: null, categoryId: null, projectId: null, projectBudgetId: null, merchant: null, note: null, linkedTransactionId: expenseId })).rejects.toMatchObject({ code: "validation" });
   });
 
+  it("persists a real creator loop without double counting cross-platform publication", async () => {
+    const storage = new MemoryStorage(); const repository = new BrowserDevelopmentRepository(storage, new TestLockManager());
+    const initial = await repository.load(); const project = await repository.createProject(initial.token, "个人创作室", "真实创作项目"); const projectId = project.snapshot.projects[0].id;
+    const manuscript = await repository.createNote(project.token, { projectId, parentId: null, kind: "document", title: "母内容" }); const manuscriptId = manuscript.snapshot.notes[0].id;
+    const material = await repository.createNote(manuscript.token, { projectId, parentId: null, kind: "document", title: "素材" }); const materialId = material.snapshot.notes[1].id;
+    const content = await repository.saveCreatorContent(material.token, { contentId: null, projectId, title: "如何建立可持续创作节奏", series: "创作方法", theme: null, stage: "ready", sequenceNo: 45, manuscriptNoteId: manuscriptId, materialNoteIds: [materialId] }); const contentId = content.snapshot.creatorContents[0].id;
+    const douyin = await repository.saveCreatorPublication(content.token, { publicationId: null, contentId, platform: "douyin", status: "published", title: "停止日更焦虑", copy: "先完成真实闭环，再提高频率。", tags: ["创作"], plannedDate: "2026-08-03", publishedAt: "2026-08-03T12:00:00+08:00", url: "https://example.com/douyin" }); const douyinId = douyin.snapshot.creatorPublications[0].id;
+    const xhs = await repository.saveCreatorPublication(douyin.token, { publicationId: null, contentId, platform: "xiaohongshu", status: "published", title: "我的创作节奏复盘", copy: "同一母内容的小红书独立版本。", tags: ["创作复盘"], plannedDate: "2026-08-04", publishedAt: "2026-08-04T12:00:00+08:00", url: "https://example.com/xhs" });
+    expect(new Set(xhs.snapshot.creatorPublications.filter((item) => item.status === "published").map((item) => item.contentId)).size).toBe(1);
+    const metric = await repository.saveCreatorMetric(xhs.token, { metricId: null, publicationId: douyinId, capturedDate: "2026-08-05", views: 1200, likes: 88, comments: 9, favorites: 15, shares: 3, followersGained: 12 });
+    const action = await repository.createAction(metric.token, { projectId, goalId: null, title: "下周验证标题表达", sourceNoteIds: [] });
+    const review = await repository.saveCreatorWeeklyReview(action.token, { reviewId: null, projectId, weekStart: "2026-08-03", weekEnd: "2026-08-09", status: "completed", answers: ["完成双平台发布", "标题更直接", "素材不足", "验证新标题"], sourceMetricIds: [metric.snapshot.creatorMetrics[0].id], nextActionIds: [action.snapshot.actions[0].id] });
+    const reloaded = await repository.load(); expect(reloaded.token).toEqual(review.token); expect(reloaded.snapshot.creatorWeeklyReviews).toHaveLength(1); expect(reloaded.snapshot.creatorContents[0].manuscriptNoteId).toBe(manuscriptId);
+    await expect(repository.saveCreatorPublication(reloaded.token, { publicationId: null, contentId, platform: "douyin", status: "planned", title: "重复", copy: "不能新增第二份抖音版本", tags: [], plannedDate: "2026-08-09", publishedAt: null, url: null })).rejects.toMatchObject({ code: "validation" });
+  });
+
   it("validates a candidate completely before writing it", async () => {
     const storage = new MemoryStorage();
     const repository = new BrowserDevelopmentRepository(storage, new TestLockManager());

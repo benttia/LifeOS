@@ -365,6 +365,14 @@ fn fill_new_fields(
             put(fields, "habits", &item.habits)?;
             put(fields, "habit_logs", &item.habit_logs)?;
             put(fields, "habit_pauses", &item.habit_pauses)?;
+            put(fields, "creator_contents", &item.creator_contents)?;
+            put(fields, "creator_publications", &item.creator_publications)?;
+            put(fields, "creator_metrics", &item.creator_metrics)?;
+            put(
+                fields,
+                "creator_weekly_reviews",
+                &item.creator_weekly_reviews,
+            )?;
             put(fields, "attachments", &item.attachments)?;
             put(fields, "created_at", &item.created_at)?;
             put(fields, "updated_at", &item.updated_at)?;
@@ -513,6 +521,14 @@ fn fill_patch_fields(
             put(fields, "habits", &item.habits)?;
             put(fields, "habit_logs", &item.habit_logs)?;
             put(fields, "habit_pauses", &item.habit_pauses)?;
+            put(fields, "creator_contents", &item.creator_contents)?;
+            put(fields, "creator_publications", &item.creator_publications)?;
+            put(fields, "creator_metrics", &item.creator_metrics)?;
+            put(
+                fields,
+                "creator_weekly_reviews",
+                &item.creator_weekly_reviews,
+            )?;
             put(fields, "attachments", &item.attachments)?;
             put(fields, "updated_at", &item.updated_at)?;
             Ok(original_body.into())
@@ -864,6 +880,10 @@ mod tests {
             habit_pauses: vec![],
             journal_entries: vec![],
             review_entries: vec![],
+            creator_contents: vec![],
+            creator_publications: vec![],
+            creator_metrics: vec![],
+            creator_weekly_reviews: vec![],
             card_candidates: vec![],
             knowledge_cards: vec![],
             attachments: vec![],

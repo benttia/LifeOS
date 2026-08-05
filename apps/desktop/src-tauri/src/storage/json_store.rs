@@ -467,6 +467,98 @@ pub(crate) fn apply_domain_mutation(
         DomainMutation::SetReviewStatus { review_id, status } => {
             workspace.set_review_status(&review_id, status)?;
         }
+        DomainMutation::SaveCreatorContent {
+            content_id,
+            project_id,
+            title,
+            series,
+            theme,
+            stage,
+            sequence_no,
+            manuscript_note_id,
+            material_note_ids,
+        } => {
+            workspace.save_creator_content(
+                content_id,
+                project_id,
+                title,
+                series,
+                theme,
+                stage,
+                sequence_no,
+                manuscript_note_id,
+                material_note_ids,
+            )?;
+        }
+        DomainMutation::SaveCreatorPublication {
+            publication_id,
+            content_id,
+            platform,
+            status,
+            title,
+            copy,
+            tags,
+            planned_date,
+            published_at,
+            url,
+        } => {
+            workspace.save_creator_publication(
+                publication_id,
+                content_id,
+                platform,
+                status,
+                title,
+                copy,
+                tags,
+                planned_date,
+                published_at,
+                url,
+            )?;
+        }
+        DomainMutation::SaveCreatorMetric {
+            metric_id,
+            publication_id,
+            captured_date,
+            views,
+            likes,
+            comments,
+            favorites,
+            shares,
+            followers_gained,
+        } => {
+            workspace.save_creator_metric(
+                metric_id,
+                publication_id,
+                captured_date,
+                views,
+                likes,
+                comments,
+                favorites,
+                shares,
+                followers_gained,
+            )?;
+        }
+        DomainMutation::SaveCreatorWeeklyReview {
+            review_id,
+            project_id,
+            week_start,
+            week_end,
+            status,
+            answers,
+            source_metric_ids,
+            next_action_ids,
+        } => {
+            workspace.save_creator_weekly_review(
+                review_id,
+                project_id,
+                week_start,
+                week_end,
+                status,
+                answers,
+                source_metric_ids,
+                next_action_ids,
+            )?;
+        }
         DomainMutation::CreateCardCandidate {
             source_journal_id,
             source_prompt_index,

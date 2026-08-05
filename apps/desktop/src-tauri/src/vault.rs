@@ -5,9 +5,10 @@
 
 use crate::{
     domain::{
-        Action, Attachment, CardCandidate, FinanceAccount, FinanceCategory, FinanceTransaction,
-        Goal, Habit, HabitLog, HabitPause, JournalEntry, KnowledgeCard, Note, Project,
-        ProjectBudget, ReviewEntry, TimePlan, TimeSession, Workflow, WorkspaceSnapshot,
+        Action, Attachment, CardCandidate, CreatorContent, CreatorMetricSnapshot,
+        CreatorPublication, CreatorWeeklyReview, FinanceAccount, FinanceCategory,
+        FinanceTransaction, Goal, Habit, HabitLog, HabitPause, JournalEntry, KnowledgeCard, Note,
+        Project, ProjectBudget, ReviewEntry, TimePlan, TimeSession, Workflow, WorkspaceSnapshot,
     },
     storage::transaction::{with_guard, VaultTransactionGuard},
 };
@@ -519,6 +520,14 @@ pub fn rebuild_workspace(root: &VaultRoot) -> Result<WorkspaceSnapshot, String> 
         habit_pauses: yaml_list_field(&workspace, "habit_pauses", "习惯暂停")?,
         journal_entries: Vec::new(),
         review_entries: Vec::new(),
+        creator_contents: yaml_list_field(&workspace, "creator_contents", "创作内容")?,
+        creator_publications: yaml_list_field(&workspace, "creator_publications", "创作发布")?,
+        creator_metrics: yaml_list_field(&workspace, "creator_metrics", "创作数据快照")?,
+        creator_weekly_reviews: yaml_list_field(
+            &workspace,
+            "creator_weekly_reviews",
+            "创作周复盘",
+        )?,
         card_candidates: Vec::new(),
         knowledge_cards: Vec::new(),
         attachments: attachment_vec_field(&workspace, "attachments")?,
@@ -949,6 +958,20 @@ fn validate_candidate_snapshot(
             snapshot.habit_logs = yaml_list_field::<HabitLog>(pending, "habit_logs", "习惯记录")?;
             snapshot.habit_pauses =
                 yaml_list_field::<HabitPause>(pending, "habit_pauses", "习惯暂停")?;
+            snapshot.creator_contents =
+                yaml_list_field::<CreatorContent>(pending, "creator_contents", "创作内容")?;
+            snapshot.creator_publications =
+                yaml_list_field::<CreatorPublication>(pending, "creator_publications", "创作发布")?;
+            snapshot.creator_metrics = yaml_list_field::<CreatorMetricSnapshot>(
+                pending,
+                "creator_metrics",
+                "创作数据快照",
+            )?;
+            snapshot.creator_weekly_reviews = yaml_list_field::<CreatorWeeklyReview>(
+                pending,
+                "creator_weekly_reviews",
+                "创作周复盘",
+            )?;
             snapshot.attachments = attachment_vec_field(pending, "attachments")?;
             snapshot.created_at = string_field(pending, "created_at")?;
             snapshot.updated_at = string_field(pending, "updated_at")?;
@@ -1173,6 +1196,16 @@ fn planned_workspace(snapshot: &WorkspaceSnapshot) -> Result<PlannedFile, String
         ("habits", yaml(&snapshot.habits)?),
         ("habit_logs", yaml(&snapshot.habit_logs)?),
         ("habit_pauses", yaml(&snapshot.habit_pauses)?),
+        ("creator_contents", yaml(&snapshot.creator_contents)?),
+        (
+            "creator_publications",
+            yaml(&snapshot.creator_publications)?,
+        ),
+        ("creator_metrics", yaml(&snapshot.creator_metrics)?),
+        (
+            "creator_weekly_reviews",
+            yaml(&snapshot.creator_weekly_reviews)?,
+        ),
         ("attachments", yaml(&snapshot.attachments)?),
         ("revision", yaml(snapshot.revision)?),
         ("created_at", yaml(&snapshot.created_at)?),

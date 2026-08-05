@@ -40,6 +40,14 @@ pub struct WorkspaceSnapshot {
     #[serde(default)]
     pub review_entries: Vec<ReviewEntry>,
     #[serde(default)]
+    pub creator_contents: Vec<CreatorContent>,
+    #[serde(default)]
+    pub creator_publications: Vec<CreatorPublication>,
+    #[serde(default)]
+    pub creator_metrics: Vec<CreatorMetricSnapshot>,
+    #[serde(default)]
+    pub creator_weekly_reviews: Vec<CreatorWeeklyReview>,
+    #[serde(default)]
     pub card_candidates: Vec<CardCandidate>,
     #[serde(default)]
     pub knowledge_cards: Vec<KnowledgeCard>,
@@ -269,6 +277,74 @@ pub struct ReviewEntry {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct CreatorContent {
+    pub id: String,
+    pub project_id: String,
+    pub title: String,
+    pub series: Option<String>,
+    pub theme: Option<String>,
+    pub stage: String,
+    pub sequence_no: Option<u32>,
+    pub manuscript_note_id: Option<String>,
+    #[serde(default)]
+    pub material_note_ids: Vec<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatorPublication {
+    pub id: String,
+    pub content_id: String,
+    pub platform: String,
+    pub status: String,
+    pub title: String,
+    pub copy: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub planned_date: Option<String>,
+    pub published_at: Option<String>,
+    pub url: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatorMetricSnapshot {
+    pub id: String,
+    pub publication_id: String,
+    pub captured_date: String,
+    pub views: Option<u64>,
+    pub likes: Option<u64>,
+    pub comments: Option<u64>,
+    pub favorites: Option<u64>,
+    pub shares: Option<u64>,
+    pub followers_gained: Option<i64>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatorWeeklyReview {
+    pub id: String,
+    pub project_id: String,
+    pub week_start: String,
+    pub week_end: String,
+    pub status: String,
+    pub answers: Vec<String>,
+    #[serde(default)]
+    pub source_metric_ids: Vec<String>,
+    #[serde(default)]
+    pub next_action_ids: Vec<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct CardCandidate {
     pub id: String,
     pub source_journal_id: String,
@@ -393,6 +469,10 @@ impl Default for WorkspaceSnapshot {
             habit_pauses: vec![],
             journal_entries: vec![],
             review_entries: vec![],
+            creator_contents: vec![],
+            creator_publications: vec![],
+            creator_metrics: vec![],
+            creator_weekly_reviews: vec![],
             card_candidates: vec![],
             knowledge_cards: vec![],
             attachments: vec![],
@@ -471,6 +551,18 @@ impl WorkspaceSnapshot {
         for entry in &self.review_entries {
             register_id(&mut ids, &entry.id, "复盘")?;
         }
+        for content in &self.creator_contents {
+            register_id(&mut ids, &content.id, "创作内容")?;
+        }
+        for publication in &self.creator_publications {
+            register_id(&mut ids, &publication.id, "创作发布")?;
+        }
+        for metric in &self.creator_metrics {
+            register_id(&mut ids, &metric.id, "创作数据快照")?;
+        }
+        for review in &self.creator_weekly_reviews {
+            register_id(&mut ids, &review.id, "创作周复盘")?;
+        }
         for candidate in &self.card_candidates {
             register_id(&mut ids, &candidate.id, "候选卡片")?;
         }
@@ -480,6 +572,7 @@ impl WorkspaceSnapshot {
         self.validate_habits()?;
         self.validate_journal_entries()?;
         self.validate_review_entries()?;
+        self.validate_creator_workspace()?;
         self.validate_cards()?;
         for attachment in &self.attachments {
             register_id(&mut ids, &attachment.id, "附件")?;
@@ -2607,6 +2700,499 @@ impl WorkspaceSnapshot {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_creator_content(
+        &mut self,
+        content_id: Option<String>,
+        project_id: String,
+        title: String,
+        series: Option<String>,
+        theme: Option<String>,
+        stage: String,
+        sequence_no: Option<u32>,
+        manuscript_note_id: Option<String>,
+        material_note_ids: Vec<String>,
+    ) -> Result<String, String> {
+        self.require_project(&project_id)?;
+        let title = required(title, "内容标题", 160)?;
+        require_enum(
+            &stage,
+            &["idea", "drafting", "ready", "published", "archived"],
+            "创作状态",
+        )?;
+        if sequence_no == Some(0) {
+            return Err("内容期数必须大于 0".into());
+        }
+        if sequence_no.is_some_and(|number| {
+            self.creator_contents.iter().any(|item| {
+                item.project_id == project_id
+                    && item.sequence_no == Some(number)
+                    && content_id.as_deref() != Some(item.id.as_str())
+            })
+        }) {
+            return Err("同一创作项目中的内容期数不能重复".into());
+        }
+        let mut note_ids = material_note_ids.clone();
+        if let Some(note_id) = &manuscript_note_id {
+            note_ids.push(note_id.clone());
+        }
+        self.require_source_notes(&project_id, &note_ids)?;
+        validate_unique_references(&material_note_ids, "创作素材笔记")?;
+        if manuscript_note_id
+            .as_ref()
+            .is_some_and(|id| material_note_ids.contains(id))
+        {
+            return Err("母内容笔记不能同时作为素材笔记".into());
+        }
+        let series = clean_optional(series, 80)?;
+        let theme = clean_optional(theme, 80)?;
+        let stamp = now();
+        if let Some(content_id) = content_id {
+            let content = self
+                .creator_contents
+                .iter_mut()
+                .find(|item| item.id == content_id)
+                .ok_or("创作内容不存在")?;
+            if content.project_id != project_id {
+                return Err("创作内容创建后不能更换项目".into());
+            }
+            content.title = title;
+            content.series = series;
+            content.theme = theme;
+            content.stage = stage;
+            content.sequence_no = sequence_no;
+            content.manuscript_note_id = manuscript_note_id;
+            content.material_note_ids = material_note_ids;
+            content.updated_at = stamp;
+            return Ok(content.id.clone());
+        }
+        let id = new_id("content");
+        self.creator_contents.push(CreatorContent {
+            id: id.clone(),
+            project_id,
+            title,
+            series,
+            theme,
+            stage,
+            sequence_no,
+            manuscript_note_id,
+            material_note_ids,
+            created_at: stamp.clone(),
+            updated_at: stamp,
+        });
+        Ok(id)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_creator_publication(
+        &mut self,
+        publication_id: Option<String>,
+        content_id: String,
+        platform: String,
+        status: String,
+        title: String,
+        copy: String,
+        tags: Vec<String>,
+        planned_date: Option<String>,
+        published_at: Option<String>,
+        url: Option<String>,
+    ) -> Result<String, String> {
+        let content_index = self
+            .creator_contents
+            .iter()
+            .position(|item| item.id == content_id)
+            .ok_or("创作内容不存在")?;
+        require_enum(&platform, &["douyin", "xiaohongshu"], "发布平台")?;
+        require_enum(&status, &["planned", "published"], "发布状态")?;
+        let title = required(title, "平台标题", 160)?;
+        let copy = required(copy, "发布文案", 20_000)?;
+        let tags = normalize_creator_tags(tags)?;
+        validate_deadline(planned_date.as_deref())?;
+        if status == "published" {
+            validate_timestamp(
+                published_at
+                    .as_deref()
+                    .ok_or("已发布记录必须填写发布时间")?,
+                "发布时间",
+            )?;
+        } else if published_at.is_some() || url.is_some() {
+            return Err("待发布计划不能填写发布时间或链接".into());
+        }
+        let url = clean_optional(url, 2_000)?;
+        if url
+            .as_deref()
+            .is_some_and(|value| !(value.starts_with("https://") || value.starts_with("http://")))
+        {
+            return Err("发布链接必须以 http:// 或 https:// 开头".into());
+        }
+        if self.creator_publications.iter().any(|item| {
+            item.content_id == content_id
+                && item.platform == platform
+                && publication_id.as_deref() != Some(item.id.as_str())
+        }) {
+            return Err("同一母内容每个平台只能保留一个发布版本".into());
+        }
+        let stamp = now();
+        let id = if let Some(publication_id) = publication_id {
+            let publication = self
+                .creator_publications
+                .iter_mut()
+                .find(|item| item.id == publication_id)
+                .ok_or("发布记录不存在")?;
+            if publication.content_id != content_id || publication.platform != platform {
+                return Err("发布记录创建后不能更换母内容或平台".into());
+            }
+            publication.status = status.clone();
+            publication.title = title;
+            publication.copy = copy;
+            publication.tags = tags;
+            publication.planned_date = planned_date;
+            publication.published_at = published_at;
+            publication.url = url;
+            publication.updated_at = stamp;
+            publication.id.clone()
+        } else {
+            let id = new_id("publish");
+            self.creator_publications.push(CreatorPublication {
+                id: id.clone(),
+                content_id,
+                platform,
+                status: status.clone(),
+                title,
+                copy,
+                tags,
+                planned_date,
+                published_at,
+                url,
+                created_at: stamp.clone(),
+                updated_at: stamp,
+            });
+            id
+        };
+        if status == "published" && self.creator_contents[content_index].stage != "archived" {
+            self.creator_contents[content_index].stage = "published".into();
+            self.creator_contents[content_index].updated_at = now();
+        }
+        Ok(id)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_creator_metric(
+        &mut self,
+        metric_id: Option<String>,
+        publication_id: String,
+        captured_date: String,
+        views: Option<u64>,
+        likes: Option<u64>,
+        comments: Option<u64>,
+        favorites: Option<u64>,
+        shares: Option<u64>,
+        followers_gained: Option<i64>,
+    ) -> Result<String, String> {
+        let publication = self
+            .creator_publications
+            .iter()
+            .find(|item| item.id == publication_id && item.status == "published")
+            .ok_or("只有已发布的平台版本可以记录数据")?;
+        validate_deadline(Some(&captured_date))?;
+        if [views, likes, comments, favorites, shares]
+            .into_iter()
+            .all(|value| value.is_none())
+            && followers_gained.is_none()
+        {
+            return Err("平台数据至少填写一项".into());
+        }
+        if let Some(published_at) = &publication.published_at {
+            if captured_date.as_str() < &published_at[..10] {
+                return Err("数据日期不能早于发布时间".into());
+            }
+        }
+        if self.creator_metrics.iter().any(|item| {
+            item.publication_id == publication_id
+                && item.captured_date == captured_date
+                && metric_id.as_deref() != Some(item.id.as_str())
+        }) {
+            return Err("同一发布版本同一天只能保留一份数据快照".into());
+        }
+        let stamp = now();
+        if let Some(metric_id) = metric_id {
+            let metric = self
+                .creator_metrics
+                .iter_mut()
+                .find(|item| item.id == metric_id)
+                .ok_or("平台数据快照不存在")?;
+            if metric.publication_id != publication_id || metric.captured_date != captured_date {
+                return Err("数据快照创建后不能更换发布版本或日期".into());
+            }
+            metric.views = views;
+            metric.likes = likes;
+            metric.comments = comments;
+            metric.favorites = favorites;
+            metric.shares = shares;
+            metric.followers_gained = followers_gained;
+            metric.updated_at = stamp;
+            return Ok(metric.id.clone());
+        }
+        let id = new_id("metric");
+        self.creator_metrics.push(CreatorMetricSnapshot {
+            id: id.clone(),
+            publication_id,
+            captured_date,
+            views,
+            likes,
+            comments,
+            favorites,
+            shares,
+            followers_gained,
+            created_at: stamp.clone(),
+            updated_at: stamp,
+        });
+        Ok(id)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_creator_weekly_review(
+        &mut self,
+        review_id: Option<String>,
+        project_id: String,
+        week_start: String,
+        week_end: String,
+        status: String,
+        answers: Vec<String>,
+        source_metric_ids: Vec<String>,
+        next_action_ids: Vec<String>,
+    ) -> Result<String, String> {
+        self.require_project(&project_id)?;
+        validate_creator_week(&week_start, &week_end)?;
+        require_enum(&status, &["draft", "completed"], "创作周复盘状态")?;
+        let answers = normalize_creator_review_answers(answers)?;
+        self.validate_creator_review_links(
+            &project_id,
+            &week_start,
+            &week_end,
+            &source_metric_ids,
+            &next_action_ids,
+        )?;
+        if self.creator_weekly_reviews.iter().any(|item| {
+            item.project_id == project_id
+                && item.week_start == week_start
+                && review_id.as_deref() != Some(item.id.as_str())
+        }) {
+            return Err("同一项目同一自然周只能保留一篇创作复盘".into());
+        }
+        let stamp = now();
+        if let Some(review_id) = review_id {
+            let review = self
+                .creator_weekly_reviews
+                .iter_mut()
+                .find(|item| item.id == review_id)
+                .ok_or("创作周复盘不存在")?;
+            if review.project_id != project_id
+                || review.week_start != week_start
+                || review.week_end != week_end
+            {
+                return Err("创作周复盘的项目和周期创建后不能修改".into());
+            }
+            review.status = status;
+            review.answers = answers;
+            review.source_metric_ids = source_metric_ids;
+            review.next_action_ids = next_action_ids;
+            review.updated_at = stamp;
+            return Ok(review.id.clone());
+        }
+        let id = new_id("creatorreview");
+        self.creator_weekly_reviews.push(CreatorWeeklyReview {
+            id: id.clone(),
+            project_id,
+            week_start,
+            week_end,
+            status,
+            answers,
+            source_metric_ids,
+            next_action_ids,
+            created_at: stamp.clone(),
+            updated_at: stamp,
+        });
+        Ok(id)
+    }
+
+    fn validate_creator_review_links(
+        &self,
+        project_id: &str,
+        week_start: &str,
+        week_end: &str,
+        metric_ids: &[String],
+        action_ids: &[String],
+    ) -> Result<(), String> {
+        validate_unique_references(metric_ids, "创作复盘数据来源")?;
+        validate_unique_references(action_ids, "创作复盘下周行动")?;
+        for metric_id in metric_ids {
+            let metric = self
+                .creator_metrics
+                .iter()
+                .find(|item| item.id == *metric_id)
+                .ok_or("创作复盘引用了不存在的数据快照")?;
+            let publication = self
+                .creator_publications
+                .iter()
+                .find(|item| item.id == metric.publication_id)
+                .ok_or("创作复盘数据来源缺少发布记录")?;
+            let content = self
+                .creator_contents
+                .iter()
+                .find(|item| item.id == publication.content_id)
+                .ok_or("创作复盘数据来源缺少母内容")?;
+            if content.project_id != project_id
+                || metric.captured_date.as_str() < week_start
+                || metric.captured_date.as_str() > week_end
+            {
+                return Err("创作复盘的数据来源超出项目或自然周范围".into());
+            }
+        }
+        if action_ids.iter().any(|action_id| {
+            !self
+                .actions
+                .iter()
+                .any(|item| item.id == *action_id && item.project_id == project_id)
+        }) {
+            return Err("创作复盘下周行动必须属于当前项目".into());
+        }
+        Ok(())
+    }
+
+    fn validate_creator_workspace(&self) -> Result<(), String> {
+        let mut sequence_slots = HashSet::new();
+        for content in &self.creator_contents {
+            self.require_project(&content.project_id)?;
+            required(content.title.clone(), "内容标题", 160)?;
+            require_enum(
+                &content.stage,
+                &["idea", "drafting", "ready", "published", "archived"],
+                "创作状态",
+            )?;
+            if let Some(sequence_no) = content.sequence_no {
+                if sequence_no == 0 || !sequence_slots.insert((&content.project_id, sequence_no)) {
+                    return Err("创作内容期数无效或重复".into());
+                }
+            }
+            let mut notes = content.material_note_ids.clone();
+            if let Some(note_id) = &content.manuscript_note_id {
+                notes.push(note_id.clone());
+            }
+            self.require_source_notes(&content.project_id, &notes)?;
+            validate_unique_references(&content.material_note_ids, "创作素材笔记")?;
+            if content
+                .manuscript_note_id
+                .as_ref()
+                .is_some_and(|id| content.material_note_ids.contains(id))
+            {
+                return Err("母内容笔记不能同时作为素材笔记".into());
+            }
+            validate_timestamp(&content.created_at, "创作内容创建时间")?;
+            validate_timestamp(&content.updated_at, "创作内容更新时间")?;
+        }
+        let content_ids: HashSet<&str> = self
+            .creator_contents
+            .iter()
+            .map(|v| v.id.as_str())
+            .collect();
+        let mut publication_slots = HashSet::new();
+        for publication in &self.creator_publications {
+            if !content_ids.contains(publication.content_id.as_str())
+                || !publication_slots.insert((&publication.content_id, &publication.platform))
+            {
+                return Err("创作发布的母内容不存在或平台版本重复".into());
+            }
+            require_enum(
+                &publication.platform,
+                &["douyin", "xiaohongshu"],
+                "发布平台",
+            )?;
+            require_enum(&publication.status, &["planned", "published"], "发布状态")?;
+            required(publication.title.clone(), "平台标题", 160)?;
+            required(publication.copy.clone(), "发布文案", 20_000)?;
+            normalize_creator_tags(publication.tags.clone())?;
+            validate_deadline(publication.planned_date.as_deref())?;
+            if publication.status == "published" {
+                validate_timestamp(
+                    publication
+                        .published_at
+                        .as_deref()
+                        .ok_or("已发布记录缺少发布时间")?,
+                    "发布时间",
+                )?;
+            } else if publication.published_at.is_some() || publication.url.is_some() {
+                return Err("待发布计划不能填写发布时间或链接".into());
+            }
+            if publication.url.as_deref().is_some_and(|value| {
+                !(value.starts_with("https://") || value.starts_with("http://"))
+            }) {
+                return Err("发布链接必须以 http:// 或 https:// 开头".into());
+            }
+            validate_timestamp(&publication.created_at, "发布记录创建时间")?;
+            validate_timestamp(&publication.updated_at, "发布记录更新时间")?;
+        }
+        let publication_ids: HashSet<&str> = self
+            .creator_publications
+            .iter()
+            .map(|v| v.id.as_str())
+            .collect();
+        let mut metric_slots = HashSet::new();
+        for metric in &self.creator_metrics {
+            let publication = self
+                .creator_publications
+                .iter()
+                .find(|item| item.id == metric.publication_id && item.status == "published");
+            if !publication_ids.contains(metric.publication_id.as_str())
+                || publication.is_none()
+                || !metric_slots.insert((&metric.publication_id, &metric.captured_date))
+            {
+                return Err("创作数据快照引用无效或日期重复".into());
+            }
+            validate_deadline(Some(&metric.captured_date))?;
+            if [
+                metric.views,
+                metric.likes,
+                metric.comments,
+                metric.favorites,
+                metric.shares,
+            ]
+            .into_iter()
+            .all(|value| value.is_none())
+                && metric.followers_gained.is_none()
+            {
+                return Err("平台数据至少填写一项".into());
+            }
+            if publication
+                .and_then(|item| item.published_at.as_deref())
+                .is_some_and(|published_at| metric.captured_date.as_str() < &published_at[..10])
+            {
+                return Err("数据日期不能早于发布时间".into());
+            }
+            validate_timestamp(&metric.created_at, "创作数据创建时间")?;
+            validate_timestamp(&metric.updated_at, "创作数据更新时间")?;
+        }
+        let mut review_slots = HashSet::new();
+        for review in &self.creator_weekly_reviews {
+            if !review_slots.insert((&review.project_id, &review.week_start)) {
+                return Err("同一项目同一自然周只能保留一篇创作复盘".into());
+            }
+            validate_creator_week(&review.week_start, &review.week_end)?;
+            require_enum(&review.status, &["draft", "completed"], "创作周复盘状态")?;
+            normalize_creator_review_answers(review.answers.clone())?;
+            self.validate_creator_review_links(
+                &review.project_id,
+                &review.week_start,
+                &review.week_end,
+                &review.source_metric_ids,
+                &review.next_action_ids,
+            )?;
+            validate_timestamp(&review.created_at, "创作周复盘创建时间")?;
+            validate_timestamp(&review.updated_at, "创作周复盘更新时间")?;
+        }
+        Ok(())
+    }
+
     pub fn create_card_candidate(
         &mut self,
         source_journal_id: String,
@@ -3121,6 +3707,40 @@ fn clean_optional(value: Option<String>, max: usize) -> Result<Option<String>, S
         Some(item) if item.chars().count() > max => Err(format!("字段不能超过 {} 字", max)),
         other => Ok(other),
     }
+}
+fn normalize_creator_tags(tags: Vec<String>) -> Result<Vec<String>, String> {
+    if tags.len() > 20 {
+        return Err("平台标签不能超过 20 个".into());
+    }
+    let mut seen = HashSet::new();
+    let mut normalized = Vec::new();
+    for tag in tags {
+        let tag = required(tag, "平台标签", 40)?;
+        if !seen.insert(tag.clone()) {
+            return Err("平台标签不能重复".into());
+        }
+        normalized.push(tag);
+    }
+    Ok(normalized)
+}
+fn normalize_creator_review_answers(answers: Vec<String>) -> Result<Vec<String>, String> {
+    if answers.len() != 4 {
+        return Err("创作周复盘必须包含四个固定问题的回答".into());
+    }
+    if answers.iter().any(|answer| answer.chars().count() > 10_000) {
+        return Err("创作周复盘单段回答不能超过 10000 字".into());
+    }
+    Ok(answers)
+}
+fn validate_creator_week(start: &str, end: &str) -> Result<(), String> {
+    let start = NaiveDate::parse_from_str(start, "%Y-%m-%d")
+        .map_err(|_| "创作周复盘开始日期无效".to_string())?;
+    let end = NaiveDate::parse_from_str(end, "%Y-%m-%d")
+        .map_err(|_| "创作周复盘结束日期无效".to_string())?;
+    if start.weekday().number_from_monday() != 1 || (end - start).num_days() != 6 {
+        return Err("创作周复盘必须使用周一至周日的完整自然周".into());
+    }
+    Ok(())
 }
 fn validate_rating(value: Option<u8>, label: &str) -> Result<(), String> {
     if value.is_some_and(|value| !(1..=5).contains(&value)) {
@@ -4149,6 +4769,132 @@ mod tests {
             .is_none());
         assert_eq!(ws.card_candidates[0].status, "rejected");
         assert!(ws.knowledge_cards.is_empty());
+        ws.validate().unwrap();
+    }
+
+    #[test]
+    fn creator_studio_closes_content_publication_metrics_and_weekly_action_loop() {
+        let mut ws = WorkspaceSnapshot::default();
+        let project = ws
+            .create_project("个人创作室".into(), "真实创作项目".into())
+            .unwrap();
+        let manuscript = ws
+            .create_note(project.clone(), None, "document".into(), "母内容".into())
+            .unwrap();
+        let material = ws
+            .create_note(project.clone(), None, "document".into(), "素材".into())
+            .unwrap();
+        let content = ws
+            .save_creator_content(
+                None,
+                project.clone(),
+                "如何建立可持续创作节奏".into(),
+                Some("创作方法".into()),
+                None,
+                "ready".into(),
+                Some(45),
+                Some(manuscript),
+                vec![material],
+            )
+            .unwrap();
+        let douyin = ws
+            .save_creator_publication(
+                None,
+                content.clone(),
+                "douyin".into(),
+                "published".into(),
+                "停止日更焦虑".into(),
+                "先完成真实闭环，再提高频率。".into(),
+                vec!["创作".into()],
+                Some("2026-08-03".into()),
+                Some("2026-08-03T12:00:00+08:00".into()),
+                Some("https://example.com/douyin".into()),
+            )
+            .unwrap();
+        ws.save_creator_publication(
+            None,
+            content.clone(),
+            "xiaohongshu".into(),
+            "published".into(),
+            "我的创作节奏复盘".into(),
+            "同一母内容的小红书独立版本。".into(),
+            vec!["创作复盘".into()],
+            Some("2026-08-04".into()),
+            Some("2026-08-04T12:00:00+08:00".into()),
+            Some("https://example.com/xhs".into()),
+        )
+        .unwrap();
+        assert_eq!(
+            ws.creator_contents
+                .iter()
+                .filter(|item| item.stage == "published")
+                .count(),
+            1,
+            "跨平台发布不能重复计算母内容"
+        );
+        let metric = ws
+            .save_creator_metric(
+                None,
+                douyin.clone(),
+                "2026-08-05".into(),
+                Some(1200),
+                Some(88),
+                Some(9),
+                Some(15),
+                Some(3),
+                Some(12),
+            )
+            .unwrap();
+        let action = ws
+            .create_action(project.clone(), None, "下周验证标题表达".into(), vec![])
+            .unwrap();
+        let review = ws
+            .save_creator_weekly_review(
+                None,
+                project.clone(),
+                "2026-08-03".into(),
+                "2026-08-09".into(),
+                "completed".into(),
+                vec![
+                    "完成双平台发布".into(),
+                    "标题更直接".into(),
+                    "素材不足".into(),
+                    "验证新标题".into(),
+                ],
+                vec![metric],
+                vec![action],
+            )
+            .unwrap();
+        assert_eq!(ws.creator_weekly_reviews[0].id, review);
+        assert!(ws
+            .save_creator_publication(
+                None,
+                content,
+                "douyin".into(),
+                "planned".into(),
+                "重复".into(),
+                "不能新增第二份抖音版本".into(),
+                vec![],
+                Some("2026-08-09".into()),
+                None,
+                None
+            )
+            .unwrap_err()
+            .contains("只能保留一个"));
+        assert!(ws
+            .save_creator_metric(
+                None,
+                douyin,
+                "2026-08-02".into(),
+                Some(1),
+                None,
+                None,
+                None,
+                None,
+                None
+            )
+            .unwrap_err()
+            .contains("不能早于"));
         ws.validate().unwrap();
     }
 }
