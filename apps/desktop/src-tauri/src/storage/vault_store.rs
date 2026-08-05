@@ -11,7 +11,10 @@ use super::{
     DomainMutation, LoadedWorkspace, StoreError, StoreNotice, StoreToken, WorkspaceStore,
 };
 use crate::{
-    domain::{touch, Action, Goal, JournalEntry, Note, Project, WorkspaceSnapshot},
+    domain::{
+        touch, Action, CardCandidate, Goal, JournalEntry, KnowledgeCard, Note, Project,
+        WorkspaceSnapshot,
+    },
     vault::{baseline_file, rebuild_workspace, safe_slug, FileBaseline, VaultRoot},
 };
 use serde::Serialize;
@@ -369,6 +372,16 @@ fn append_entity_changes(
             push_journal(changes, after, entry, index, root)?;
         }
     }
+    for candidate in &after.card_candidates {
+        if changed_or_new(&before.card_candidates, &candidate.id, candidate)? {
+            push_card_candidate(changes, after, candidate, index, root)?;
+        }
+    }
+    for card in &after.knowledge_cards {
+        if changed_or_new(&before.knowledge_cards, &card.id, card)? {
+            push_knowledge_card(changes, after, card, index, root)?;
+        }
+    }
     Ok(())
 }
 
@@ -412,6 +425,16 @@ impl EntityId for Action {
     }
 }
 impl EntityId for JournalEntry {
+    fn entity_id(&self) -> &str {
+        &self.id
+    }
+}
+impl EntityId for CardCandidate {
+    fn entity_id(&self) -> &str {
+        &self.id
+    }
+}
+impl EntityId for KnowledgeCard {
     fn entity_id(&self) -> &str {
         &self.id
     }
@@ -567,6 +590,56 @@ fn push_journal(
     )
 }
 
+fn push_card_candidate(
+    changes: &mut Vec<FileChange>,
+    after: &WorkspaceSnapshot,
+    candidate: &CardCandidate,
+    index: &HashMap<String, IndexedDocument>,
+    _root: &VaultRoot,
+) -> Result<(), StoreError> {
+    push_entity(
+        changes,
+        after,
+        index.get(&candidate.id),
+        ManagedEntity::CardCandidate {
+            workspace_id: &after.id,
+            candidate,
+        },
+        || Ok(format!("10-卡片盒/候选卡片/{}.md", candidate.id)),
+    )
+}
+
+fn push_knowledge_card(
+    changes: &mut Vec<FileChange>,
+    after: &WorkspaceSnapshot,
+    card: &KnowledgeCard,
+    index: &HashMap<String, IndexedDocument>,
+    _root: &VaultRoot,
+) -> Result<(), StoreError> {
+    let folder = match card.r#type.as_str() {
+        "viewpoint" => "观点卡片",
+        "concept" => "概念卡片",
+        "method" => "方法卡片",
+        _ => return Err(StoreError::Repository("卡片类型无效".into())),
+    };
+    push_entity(
+        changes,
+        after,
+        index.get(&card.id),
+        ManagedEntity::KnowledgeCard {
+            workspace_id: &after.id,
+            card,
+        },
+        || {
+            Ok(format!(
+                "10-卡片盒/{folder}/{}--{}.md",
+                safe_slug(&card.title),
+                card.id
+            ))
+        },
+    )
+}
+
 fn push_entity(
     changes: &mut Vec<FileChange>,
     after: &WorkspaceSnapshot,
@@ -613,6 +686,8 @@ fn normalized(snapshot: &WorkspaceSnapshot) -> Result<serde_json::Value, StoreEr
     snapshot.goals.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.actions.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.journal_entries.sort_by(|a, b| a.date.cmp(&b.date));
+    snapshot.card_candidates.sort_by(|a, b| a.id.cmp(&b.id));
+    snapshot.knowledge_cards.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.attachments.sort_by(|a, b| a.id.cmp(&b.id));
     serde_json::to_value(snapshot).map_err(|error| StoreError::Repository(error.to_string()))
 }
@@ -1097,6 +1172,46 @@ mod tests {
                 },
             )
             .unwrap();
+        loaded = fixture
+            .store
+            .mutate(
+                loaded.token,
+                DomainMutation::CreateCardCandidate {
+                    source_journal_id: loaded.snapshot.journal_entries[0].id.clone(),
+                    source_prompt_index: 0,
+                    source_excerpt: "完成 Vault 日记重启验证".into(),
+                    card_type: "viewpoint".into(),
+                    title: "Vault 事实应可追溯".into(),
+                    content: "正式卡片必须保留日记来源。".into(),
+                },
+            )
+            .unwrap();
+        let candidate_id = loaded.snapshot.card_candidates[0].id.clone();
+        loaded = fixture
+            .store
+            .mutate(
+                loaded.token,
+                DomainMutation::ReviewCardCandidate {
+                    candidate_id,
+                    decision: "accept".into(),
+                    rejection_reason: None,
+                },
+            )
+            .unwrap();
+        assert!(fixture
+            .vault_path
+            .join(format!(
+                "10-卡片盒/候选卡片/{}.md",
+                loaded.snapshot.card_candidates[0].id
+            ))
+            .exists());
+        assert!(fs::read_dir(fixture.vault_path.join("10-卡片盒/观点卡片"))
+            .unwrap()
+            .any(|entry| entry
+                .unwrap()
+                .path()
+                .extension()
+                .is_some_and(|value| value == "md")));
         assert!(fixture
             .vault_path
             .join("日记/2026/08/2026-08-04.md")
@@ -1116,6 +1231,8 @@ mod tests {
         assert_eq!(restarted.snapshot.habit_pauses.len(), 1);
         assert_eq!(restarted.snapshot.journal_entries.len(), 1);
         assert_eq!(restarted.snapshot.journal_entries[0].status, "completed");
+        assert_eq!(restarted.snapshot.card_candidates.len(), 1);
+        assert_eq!(restarted.snapshot.knowledge_cards.len(), 1);
     }
 
     #[test]

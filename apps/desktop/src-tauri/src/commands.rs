@@ -734,6 +734,48 @@ pub struct SetJournalStatusInput {
     date: String,
     status: String,
 }
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateCardCandidateInput {
+    expected_token: StoreToken,
+    source_journal_id: String,
+    source_prompt_index: u8,
+    source_excerpt: String,
+    card_type: String,
+    title: String,
+    content: String,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCardCandidateInput {
+    expected_token: StoreToken,
+    candidate_id: String,
+    card_type: String,
+    title: String,
+    content: String,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewCardCandidateInput {
+    expected_token: StoreToken,
+    candidate_id: String,
+    decision: String,
+    rejection_reason: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateKnowledgeCardInput {
+    expected_token: StoreToken,
+    card_id: String,
+    card_type: String,
+    title: String,
+    summary: Option<String>,
+    content: String,
+    evidence: Option<String>,
+    applicable_scenario: Option<String>,
+    boundary: Option<String>,
+    status: String,
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1632,6 +1674,92 @@ pub fn set_journal_status(
             input.expected_token,
             DomainMutation::SetJournalStatus {
                 date: input.date,
+                status: input.status,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+pub fn create_card_candidate(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: CreateCardCandidateInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::CreateCardCandidate {
+                source_journal_id: input.source_journal_id,
+                source_prompt_index: input.source_prompt_index,
+                source_excerpt: input.source_excerpt,
+                card_type: input.card_type,
+                title: input.title,
+                content: input.content,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+pub fn update_card_candidate(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: UpdateCardCandidateInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::UpdateCardCandidate {
+                candidate_id: input.candidate_id,
+                card_type: input.card_type,
+                title: input.title,
+                content: input.content,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+pub fn review_card_candidate(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: ReviewCardCandidateInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::ReviewCardCandidate {
+                candidate_id: input.candidate_id,
+                decision: input.decision,
+                rejection_reason: input.rejection_reason,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+pub fn update_knowledge_card(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: UpdateKnowledgeCardInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::UpdateKnowledgeCard {
+                card_id: input.card_id,
+                card_type: input.card_type,
+                title: input.title,
+                summary: input.summary,
+                content: input.content,
+                evidence: input.evidence,
+                applicable_scenario: input.applicable_scenario,
+                boundary: input.boundary,
                 status: input.status,
             },
         )

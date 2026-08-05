@@ -83,6 +83,7 @@ revision: 1
 - 当前财务闭环将账户、分类、项目预算和流水作为 `workspace.md` 受管 YAML 数组，使用同一 StoreToken、事务 journal 和恢复路径。金额以分保存，预算实际额、月收支、账期消费、账户余额和净资产均由有效流水派生；达到分页阈值后只允许版本化迁移为月文件，不能并行双写。
 - 当前习惯闭环将习惯配置、同日唯一结果和暂停区间分别作为 `workspace.md` 的 `habits`、`habit_logs`、`habit_pauses` 受管 YAML 数组，使用同一 StoreToken、事务 journal 和恢复路径。累计天数、最近 30 天五状态与周目标统计全部派生；达到分页阈值后只允许版本化迁移为月文件，不能并行双写。
 - 基础日记使用独立路径 `日记/YYYY/MM/YYYY-MM-DD.md` 和 `lifeos.journal/v1`。frontmatter 保存稳定 ID、日期、可选心情/能量、问题版本、草稿/完成状态与时间戳；正文按七个固定二级标题保存回答。日期、问题版本和工作区关系不可在原地修改，外部修改由文件哈希与 StoreToken 冲突检查拦截。
+- 手动候选卡片保存于 `10-卡片盒/候选卡片/<candidate_id>.md`，schema 为 `lifeos.card-candidate/v1`；正式卡片按类型进入 `10-卡片盒/观点卡片|概念卡片|方法卡片/`，schema 为 `lifeos.knowledge-card/v1`。来源日记、问题序号、原文摘录和候选关系属于冻结身份字段；接受候选与创建正式卡片必须在同一文件事务中完成。
 - 文件 revision 每次成功写入递增；workspace revision 表示一次完整领域事务。
 
 ## 4. 读取与冲突

@@ -441,6 +441,61 @@ pub(crate) fn apply_domain_mutation(
         DomainMutation::SetJournalStatus { date, status } => {
             workspace.set_journal_status(&date, status)?;
         }
+        DomainMutation::CreateCardCandidate {
+            source_journal_id,
+            source_prompt_index,
+            source_excerpt,
+            card_type,
+            title,
+            content,
+        } => {
+            workspace.create_card_candidate(
+                source_journal_id,
+                source_prompt_index,
+                source_excerpt,
+                card_type,
+                title,
+                content,
+            )?;
+        }
+        DomainMutation::UpdateCardCandidate {
+            candidate_id,
+            card_type,
+            title,
+            content,
+        } => {
+            workspace.update_card_candidate(&candidate_id, card_type, title, content)?;
+        }
+        DomainMutation::ReviewCardCandidate {
+            candidate_id,
+            decision,
+            rejection_reason,
+        } => {
+            workspace.review_card_candidate(&candidate_id, decision, rejection_reason)?;
+        }
+        DomainMutation::UpdateKnowledgeCard {
+            card_id,
+            card_type,
+            title,
+            summary,
+            content,
+            evidence,
+            applicable_scenario,
+            boundary,
+            status,
+        } => {
+            workspace.update_knowledge_card(
+                &card_id,
+                card_type,
+                title,
+                summary,
+                content,
+                evidence,
+                applicable_scenario,
+                boundary,
+                status,
+            )?;
+        }
     }
     Ok(())
 }

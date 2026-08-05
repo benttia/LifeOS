@@ -5,9 +5,9 @@
 
 use crate::{
     domain::{
-        Action, Attachment, FinanceAccount, FinanceCategory, FinanceTransaction, Goal, Habit,
-        HabitLog, HabitPause, JournalEntry, Note, Project, ProjectBudget, TimePlan, TimeSession,
-        Workflow, WorkspaceSnapshot,
+        Action, Attachment, CardCandidate, FinanceAccount, FinanceCategory, FinanceTransaction,
+        Goal, Habit, HabitLog, HabitPause, JournalEntry, KnowledgeCard, Note, Project,
+        ProjectBudget, TimePlan, TimeSession, Workflow, WorkspaceSnapshot,
     },
     storage::transaction::{with_guard, VaultTransactionGuard},
 };
@@ -27,6 +27,7 @@ use yaml_serde::Value as YamlValue;
 const WORKSPACE_PATH: &str = "00-系统/LifeOS/workspace.md";
 const PROJECTS_PATH: &str = "02-项目";
 const JOURNALS_PATH: &str = "日记";
+const CARDS_PATH: &str = "10-卡片盒";
 const ACTIVATION_SEAL: &str = ".lifeos/activation-seal.json";
 
 #[derive(Debug, Clone)]
@@ -516,6 +517,8 @@ pub fn rebuild_workspace(root: &VaultRoot) -> Result<WorkspaceSnapshot, String> 
         habit_logs: yaml_list_field(&workspace, "habit_logs", "习惯记录")?,
         habit_pauses: yaml_list_field(&workspace, "habit_pauses", "习惯暂停")?,
         journal_entries: Vec::new(),
+        card_candidates: Vec::new(),
+        knowledge_cards: Vec::new(),
         attachments: attachment_vec_field(&workspace, "attachments")?,
         created_at: string_field(&workspace, "created_at")?,
         updated_at: string_field(&workspace, "updated_at")?,
@@ -630,11 +633,49 @@ pub fn rebuild_workspace(root: &VaultRoot) -> Result<WorkspaceSnapshot, String> 
             snapshot.journal_entries.push(entry);
         }
     }
+    let cards_root = root.safe_path(Path::new(CARDS_PATH))?;
+    if cards_root.exists() {
+        for path in markdown_files(&cards_root)? {
+            let Some(parsed) = maybe_parse_managed_file(&path)? else {
+                continue;
+            };
+            let schema = string_field(&parsed, "lifeos_schema")?;
+            let relative = path
+                .strip_prefix(root.path())
+                .map_err(|_| "卡片路径不在 Vault 内")?
+                .to_string_lossy()
+                .into_owned();
+            match schema.as_str() {
+                "lifeos.card-candidate/v1" => {
+                    let candidate = card_candidate_from_markdown(&parsed)?;
+                    let expected = format!("{}/候选卡片/{}.md", CARDS_PATH, candidate.id);
+                    if relative != expected {
+                        return Err(format!("候选卡片 {} 的物理路径无效", candidate.id));
+                    }
+                    snapshot.card_candidates.push(candidate);
+                }
+                "lifeos.knowledge-card/v1" => {
+                    let card = knowledge_card_from_markdown(&parsed)?;
+                    let folder = card_type_folder(&card.r#type)?;
+                    let expected_suffix = format!("--{}.md", card.id);
+                    if !relative.starts_with(&format!("{}/{folder}/", CARDS_PATH))
+                        || !relative.ends_with(&expected_suffix)
+                    {
+                        return Err(format!("正式卡片 {} 的物理路径与类型不一致", card.id));
+                    }
+                    snapshot.knowledge_cards.push(card);
+                }
+                _ => return Err(format!("卡片盒中出现未知 LifeOS schema：{schema}")),
+            }
+        }
+    }
     snapshot.projects.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.notes.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.goals.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.actions.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.journal_entries.sort_by(|a, b| a.date.cmp(&b.date));
+    snapshot.card_candidates.sort_by(|a, b| a.id.cmp(&b.id));
+    snapshot.knowledge_cards.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.attachments.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.validate()?;
     Ok(snapshot)
@@ -735,6 +776,19 @@ fn validate_pending_replacement(
         "lifeos.goal/v1" => &["workspace_id", "project_id", "type"],
         "lifeos.action/v1" => &["workspace_id", "project_id", "goal_id"],
         "lifeos.journal/v1" => &["workspace_id", "date", "prompt_version"],
+        "lifeos.card-candidate/v1" => &[
+            "workspace_id",
+            "source_journal_id",
+            "source_prompt_index",
+            "source_excerpt",
+        ],
+        "lifeos.knowledge-card/v1" => &[
+            "workspace_id",
+            "type",
+            "source_candidate_id",
+            "source_journal_id",
+            "source_excerpt",
+        ],
         _ => return Err(format!("未知 LifeOS schema：{pending_schema}")),
     };
     for key in frozen_fields {
@@ -818,6 +872,12 @@ fn validate_pending_replacement(
                 return Err("日记元数据无效".into());
             }
         }
+        "lifeos.card-candidate/v1" => {
+            let _ = card_candidate_from_markdown(pending)?;
+        }
+        "lifeos.knowledge-card/v1" => {
+            let _ = knowledge_card_from_markdown(pending)?;
+        }
         _ => unreachable!(),
     }
     validate_candidate_snapshot(root, &pending_schema, &pending_id, pending)?;
@@ -896,6 +956,24 @@ fn validate_candidate_snapshot(
                 .iter_mut()
                 .find(|item| item.id == id)
                 .ok_or("待替换日记不在当前 Workspace")?;
+            *target = replacement;
+        }
+        "lifeos.card-candidate/v1" => {
+            let replacement = card_candidate_from_markdown(pending)?;
+            let target = snapshot
+                .card_candidates
+                .iter_mut()
+                .find(|item| item.id == id)
+                .ok_or("待替换候选卡片不在当前 Workspace")?;
+            *target = replacement;
+        }
+        "lifeos.knowledge-card/v1" => {
+            let replacement = knowledge_card_from_markdown(pending)?;
+            let target = snapshot
+                .knowledge_cards
+                .iter_mut()
+                .find(|item| item.id == id)
+                .ok_or("待替换正式卡片不在当前 Workspace")?;
             *target = replacement;
         }
         _ => return Err(format!("未知 LifeOS schema：{schema}")),
@@ -1003,6 +1081,14 @@ fn plan_snapshot(snapshot: &WorkspaceSnapshot) -> Result<Vec<PlannedFile>, Strin
     for entry in &snapshot.journal_entries {
         validate_stable_id(&entry.id)?;
         files.push(planned_journal(snapshot, entry)?);
+    }
+    for candidate in &snapshot.card_candidates {
+        validate_stable_id(&candidate.id)?;
+        files.push(planned_card_candidate(snapshot, candidate)?);
+    }
+    for card in &snapshot.knowledge_cards {
+        validate_stable_id(&card.id)?;
+        files.push(planned_knowledge_card(snapshot, card)?);
     }
     let mut casefolded = HashSet::new();
     for file in &files {
@@ -1220,6 +1306,70 @@ fn planned_journal(
     )
 }
 
+fn planned_card_candidate(
+    snapshot: &WorkspaceSnapshot,
+    candidate: &CardCandidate,
+) -> Result<PlannedFile, String> {
+    let path = format!("{}/候选卡片/{}.md", CARDS_PATH, candidate.id);
+    let fields = fields([
+        ("lifeos_schema", yaml("lifeos.card-candidate/v1")?),
+        ("lifeos_id", yaml(&candidate.id)?),
+        ("workspace_id", yaml(&snapshot.id)?),
+        ("source_journal_id", yaml(&candidate.source_journal_id)?),
+        ("source_prompt_index", yaml(candidate.source_prompt_index)?),
+        ("source_excerpt", yaml(&candidate.source_excerpt)?),
+        ("type", yaml(&candidate.r#type)?),
+        ("title", yaml(&candidate.title)?),
+        ("status", yaml(&candidate.status)?),
+        ("rejection_reason", yaml(&candidate.rejection_reason)?),
+        ("formal_card_id", yaml(&candidate.formal_card_id)?),
+        ("reviewed_at", yaml(&candidate.reviewed_at)?),
+        ("revision", yaml(snapshot.revision)?),
+        ("created_at", yaml(&candidate.created_at)?),
+        ("updated_at", yaml(&candidate.updated_at)?),
+    ]);
+    planned(
+        "card_candidate",
+        &candidate.id,
+        &path,
+        fields,
+        &candidate.content,
+    )
+}
+
+fn planned_knowledge_card(
+    snapshot: &WorkspaceSnapshot,
+    card: &KnowledgeCard,
+) -> Result<PlannedFile, String> {
+    let folder = card_type_folder(&card.r#type)?;
+    let path = format!(
+        "{}/{}/{}--{}.md",
+        CARDS_PATH,
+        folder,
+        safe_slug(&card.title),
+        card.id
+    );
+    let fields = fields([
+        ("lifeos_schema", yaml("lifeos.knowledge-card/v1")?),
+        ("lifeos_id", yaml(&card.id)?),
+        ("workspace_id", yaml(&snapshot.id)?),
+        ("type", yaml(&card.r#type)?),
+        ("title", yaml(&card.title)?),
+        ("summary", yaml(&card.summary)?),
+        ("source_candidate_id", yaml(&card.source_candidate_id)?),
+        ("source_journal_id", yaml(&card.source_journal_id)?),
+        ("source_excerpt", yaml(&card.source_excerpt)?),
+        ("evidence", yaml(&card.evidence)?),
+        ("applicable_scenario", yaml(&card.applicable_scenario)?),
+        ("boundary", yaml(&card.boundary)?),
+        ("status", yaml(&card.status)?),
+        ("revision", yaml(snapshot.revision)?),
+        ("created_at", yaml(&card.created_at)?),
+        ("updated_at", yaml(&card.updated_at)?),
+    ]);
+    planned("knowledge_card", &card.id, &path, fields, &card.content)
+}
+
 fn planned(
     object_type: &str,
     lifeos_id: &str,
@@ -1312,6 +1462,53 @@ fn journal_from_markdown(parsed: &ParsedMarkdown) -> Result<JournalEntry, String
         created_at: string_field(parsed, "created_at")?,
         updated_at: string_field(parsed, "updated_at")?,
     })
+}
+
+fn card_candidate_from_markdown(parsed: &ParsedMarkdown) -> Result<CardCandidate, String> {
+    Ok(CardCandidate {
+        id: string_field(parsed, "lifeos_id")?,
+        source_journal_id: string_field(parsed, "source_journal_id")?,
+        source_prompt_index: optional_u8_field(parsed, "source_prompt_index")?
+            .ok_or("候选卡片缺少来源问题序号")?,
+        source_excerpt: string_field(parsed, "source_excerpt")?,
+        r#type: string_field(parsed, "type")?,
+        title: string_field(parsed, "title")?,
+        content: parsed.body.clone(),
+        status: string_field(parsed, "status")?,
+        rejection_reason: optional_string_field(parsed, "rejection_reason")?,
+        formal_card_id: optional_string_field(parsed, "formal_card_id")?,
+        reviewed_at: optional_string_field(parsed, "reviewed_at")?,
+        created_at: string_field(parsed, "created_at")?,
+        updated_at: string_field(parsed, "updated_at")?,
+    })
+}
+
+fn knowledge_card_from_markdown(parsed: &ParsedMarkdown) -> Result<KnowledgeCard, String> {
+    Ok(KnowledgeCard {
+        id: string_field(parsed, "lifeos_id")?,
+        r#type: string_field(parsed, "type")?,
+        title: string_field(parsed, "title")?,
+        summary: optional_string_field(parsed, "summary")?,
+        content: parsed.body.clone(),
+        source_candidate_id: string_field(parsed, "source_candidate_id")?,
+        source_journal_id: string_field(parsed, "source_journal_id")?,
+        source_excerpt: string_field(parsed, "source_excerpt")?,
+        evidence: optional_string_field(parsed, "evidence")?,
+        applicable_scenario: optional_string_field(parsed, "applicable_scenario")?,
+        boundary: optional_string_field(parsed, "boundary")?,
+        status: string_field(parsed, "status")?,
+        created_at: string_field(parsed, "created_at")?,
+        updated_at: string_field(parsed, "updated_at")?,
+    })
+}
+
+fn card_type_folder(card_type: &str) -> Result<&'static str, String> {
+    match card_type {
+        "viewpoint" => Ok("观点卡片"),
+        "concept" => Ok("概念卡片"),
+        "method" => Ok("方法卡片"),
+        _ => Err(format!("卡片类型无效：{card_type}")),
+    }
 }
 
 const JOURNAL_PROMPTS: [&str; 7] = [

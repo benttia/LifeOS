@@ -205,6 +205,36 @@ pub enum DomainMutation {
         date: String,
         status: String,
     },
+    CreateCardCandidate {
+        source_journal_id: String,
+        source_prompt_index: u8,
+        source_excerpt: String,
+        card_type: String,
+        title: String,
+        content: String,
+    },
+    UpdateCardCandidate {
+        candidate_id: String,
+        card_type: String,
+        title: String,
+        content: String,
+    },
+    ReviewCardCandidate {
+        candidate_id: String,
+        decision: String,
+        rejection_reason: Option<String>,
+    },
+    UpdateKnowledgeCard {
+        card_id: String,
+        card_type: String,
+        title: String,
+        summary: Option<String>,
+        content: String,
+        evidence: Option<String>,
+        applicable_scenario: Option<String>,
+        boundary: Option<String>,
+        status: String,
+    },
 }
 
 #[derive(Debug, Clone)]

@@ -1,5 +1,7 @@
 use crate::{
-    domain::{Action, Goal, JournalEntry, Note, Project, WorkspaceSnapshot},
+    domain::{
+        Action, CardCandidate, Goal, JournalEntry, KnowledgeCard, Note, Project, WorkspaceSnapshot,
+    },
     vault::{decode_markdown, encode_markdown, FileBaseline},
 };
 use serde::Serialize;
@@ -15,6 +17,8 @@ pub enum ManagedSchema {
     Goal,
     Action,
     Journal,
+    CardCandidate,
+    KnowledgeCard,
 }
 
 impl ManagedSchema {
@@ -26,6 +30,8 @@ impl ManagedSchema {
             Self::Goal => "lifeos.goal/v1",
             Self::Action => "lifeos.action/v1",
             Self::Journal => "lifeos.journal/v1",
+            Self::CardCandidate => "lifeos.card-candidate/v1",
+            Self::KnowledgeCard => "lifeos.knowledge-card/v1",
         }
     }
 
@@ -37,6 +43,8 @@ impl ManagedSchema {
             "lifeos.goal/v1" => Ok(Self::Goal),
             "lifeos.action/v1" => Ok(Self::Action),
             "lifeos.journal/v1" => Ok(Self::Journal),
+            "lifeos.card-candidate/v1" => Ok(Self::CardCandidate),
+            "lifeos.knowledge-card/v1" => Ok(Self::KnowledgeCard),
             _ => Err(format!("未知 LifeOS schema：{value}")),
         }
     }
@@ -62,6 +70,14 @@ pub enum ManagedEntity<'a> {
         workspace_id: &'a str,
         entry: &'a JournalEntry,
     },
+    CardCandidate {
+        workspace_id: &'a str,
+        candidate: &'a CardCandidate,
+    },
+    KnowledgeCard {
+        workspace_id: &'a str,
+        card: &'a KnowledgeCard,
+    },
 }
 
 impl ManagedEntity<'_> {
@@ -73,6 +89,8 @@ impl ManagedEntity<'_> {
             Self::Goal { .. } => ManagedSchema::Goal,
             Self::Action { .. } => ManagedSchema::Action,
             Self::Journal { .. } => ManagedSchema::Journal,
+            Self::CardCandidate { .. } => ManagedSchema::CardCandidate,
+            Self::KnowledgeCard { .. } => ManagedSchema::KnowledgeCard,
         }
     }
 
@@ -84,6 +102,8 @@ impl ManagedEntity<'_> {
             Self::Goal { goal, .. } => &goal.id,
             Self::Action { action, .. } => &action.id,
             Self::Journal { entry, .. } => &entry.id,
+            Self::CardCandidate { candidate, .. } => &candidate.id,
+            Self::KnowledgeCard { card, .. } => &card.id,
         }
     }
 }
@@ -255,6 +275,37 @@ fn require_entity_in_snapshot(
                 }
             }
         }
+        ManagedEntity::CardCandidate {
+            workspace_id,
+            candidate,
+        } => {
+            if workspace_id != snapshot.id {
+                false
+            } else {
+                match snapshot
+                    .card_candidates
+                    .iter()
+                    .find(|item| item.id == candidate.id)
+                {
+                    Some(item) => json_equal(item, candidate)?,
+                    None => false,
+                }
+            }
+        }
+        ManagedEntity::KnowledgeCard { workspace_id, card } => {
+            if workspace_id != snapshot.id {
+                false
+            } else {
+                match snapshot
+                    .knowledge_cards
+                    .iter()
+                    .find(|item| item.id == card.id)
+                {
+                    Some(item) => json_equal(item, card)?,
+                    None => false,
+                }
+            }
+        }
     };
     if matches {
         Ok(())
@@ -361,6 +412,40 @@ fn fill_new_fields(
             put(fields, "updated_at", &entry.updated_at)?;
             Ok(journal_body(&entry.answers))
         }
+        ManagedEntity::CardCandidate {
+            workspace_id,
+            candidate,
+        } => {
+            put(fields, "workspace_id", workspace_id)?;
+            put(fields, "source_journal_id", &candidate.source_journal_id)?;
+            put(fields, "source_prompt_index", candidate.source_prompt_index)?;
+            put(fields, "source_excerpt", &candidate.source_excerpt)?;
+            put(fields, "type", &candidate.r#type)?;
+            put(fields, "title", &candidate.title)?;
+            put(fields, "status", &candidate.status)?;
+            put(fields, "rejection_reason", &candidate.rejection_reason)?;
+            put(fields, "formal_card_id", &candidate.formal_card_id)?;
+            put(fields, "reviewed_at", &candidate.reviewed_at)?;
+            put(fields, "created_at", &candidate.created_at)?;
+            put(fields, "updated_at", &candidate.updated_at)?;
+            Ok(candidate.content.clone())
+        }
+        ManagedEntity::KnowledgeCard { workspace_id, card } => {
+            put(fields, "workspace_id", workspace_id)?;
+            put(fields, "type", &card.r#type)?;
+            put(fields, "title", &card.title)?;
+            put(fields, "summary", &card.summary)?;
+            put(fields, "source_candidate_id", &card.source_candidate_id)?;
+            put(fields, "source_journal_id", &card.source_journal_id)?;
+            put(fields, "source_excerpt", &card.source_excerpt)?;
+            put(fields, "evidence", &card.evidence)?;
+            put(fields, "applicable_scenario", &card.applicable_scenario)?;
+            put(fields, "boundary", &card.boundary)?;
+            put(fields, "status", &card.status)?;
+            put(fields, "created_at", &card.created_at)?;
+            put(fields, "updated_at", &card.updated_at)?;
+            Ok(card.content.clone())
+        }
     }
 }
 
@@ -430,6 +515,27 @@ fn fill_patch_fields(
             put(fields, "updated_at", &entry.updated_at)?;
             Ok(journal_body(&entry.answers))
         }
+        ManagedEntity::CardCandidate { candidate, .. } => {
+            put(fields, "type", &candidate.r#type)?;
+            put(fields, "title", &candidate.title)?;
+            put(fields, "status", &candidate.status)?;
+            put(fields, "rejection_reason", &candidate.rejection_reason)?;
+            put(fields, "formal_card_id", &candidate.formal_card_id)?;
+            put(fields, "reviewed_at", &candidate.reviewed_at)?;
+            put(fields, "updated_at", &candidate.updated_at)?;
+            Ok(candidate.content.clone())
+        }
+        ManagedEntity::KnowledgeCard { card, .. } => {
+            put(fields, "type", &card.r#type)?;
+            put(fields, "title", &card.title)?;
+            put(fields, "summary", &card.summary)?;
+            put(fields, "evidence", &card.evidence)?;
+            put(fields, "applicable_scenario", &card.applicable_scenario)?;
+            put(fields, "boundary", &card.boundary)?;
+            put(fields, "status", &card.status)?;
+            put(fields, "updated_at", &card.updated_at)?;
+            Ok(card.content.clone())
+        }
     }
 }
 
@@ -466,6 +572,22 @@ fn assert_relation_identity(
             ("workspace_id", yaml(workspace_id)?),
             ("date", yaml(&entry.date)?),
             ("prompt_version", yaml(&entry.prompt_version)?),
+        ],
+        ManagedEntity::CardCandidate {
+            workspace_id,
+            candidate,
+        } => vec![
+            ("workspace_id", yaml(workspace_id)?),
+            ("source_journal_id", yaml(&candidate.source_journal_id)?),
+            ("source_prompt_index", yaml(candidate.source_prompt_index)?),
+            ("source_excerpt", yaml(&candidate.source_excerpt)?),
+        ],
+        ManagedEntity::KnowledgeCard { workspace_id, card } => vec![
+            ("workspace_id", yaml(workspace_id)?),
+            ("type", yaml(&card.r#type)?),
+            ("source_candidate_id", yaml(&card.source_candidate_id)?),
+            ("source_journal_id", yaml(&card.source_journal_id)?),
+            ("source_excerpt", yaml(&card.source_excerpt)?),
         ],
     };
     for (key, value) in expected {
@@ -652,6 +774,8 @@ mod tests {
             habit_logs: vec![],
             habit_pauses: vec![],
             journal_entries: vec![],
+            card_candidates: vec![],
+            knowledge_cards: vec![],
             attachments: vec![],
             created_at: STAMP.into(),
             updated_at: STAMP.into(),

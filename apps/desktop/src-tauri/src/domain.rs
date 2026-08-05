@@ -38,6 +38,10 @@ pub struct WorkspaceSnapshot {
     #[serde(default)]
     pub journal_entries: Vec<JournalEntry>,
     #[serde(default)]
+    pub card_candidates: Vec<CardCandidate>,
+    #[serde(default)]
+    pub knowledge_cards: Vec<KnowledgeCard>,
+    #[serde(default)]
     pub attachments: Vec<Attachment>,
     pub created_at: String,
     pub updated_at: String,
@@ -240,6 +244,43 @@ pub struct JournalEntry {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CardCandidate {
+    pub id: String,
+    pub source_journal_id: String,
+    pub source_prompt_index: u8,
+    pub source_excerpt: String,
+    pub r#type: String,
+    pub title: String,
+    pub content: String,
+    pub status: String,
+    pub rejection_reason: Option<String>,
+    pub formal_card_id: Option<String>,
+    pub reviewed_at: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct KnowledgeCard {
+    pub id: String,
+    pub r#type: String,
+    pub title: String,
+    pub summary: Option<String>,
+    pub content: String,
+    pub source_candidate_id: String,
+    pub source_journal_id: String,
+    pub source_excerpt: String,
+    pub evidence: Option<String>,
+    pub applicable_scenario: Option<String>,
+    pub boundary: Option<String>,
+    pub status: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Note {
@@ -328,6 +369,8 @@ impl Default for WorkspaceSnapshot {
             habit_logs: vec![],
             habit_pauses: vec![],
             journal_entries: vec![],
+            card_candidates: vec![],
+            knowledge_cards: vec![],
             attachments: vec![],
             created_at: stamp.clone(),
             updated_at: stamp,
@@ -401,8 +444,15 @@ impl WorkspaceSnapshot {
         for entry in &self.journal_entries {
             register_id(&mut ids, &entry.id, "日记")?;
         }
+        for candidate in &self.card_candidates {
+            register_id(&mut ids, &candidate.id, "候选卡片")?;
+        }
+        for card in &self.knowledge_cards {
+            register_id(&mut ids, &card.id, "正式卡片")?;
+        }
         self.validate_habits()?;
         self.validate_journal_entries()?;
+        self.validate_cards()?;
         for attachment in &self.attachments {
             register_id(&mut ids, &attachment.id, "附件")?;
         }
@@ -2328,6 +2378,245 @@ impl WorkspaceSnapshot {
         Ok(())
     }
 
+    pub fn create_card_candidate(
+        &mut self,
+        source_journal_id: String,
+        source_prompt_index: u8,
+        source_excerpt: String,
+        card_type: String,
+        title: String,
+        content: String,
+    ) -> Result<String, String> {
+        let journal = self
+            .journal_entries
+            .iter()
+            .find(|item| item.id == source_journal_id)
+            .ok_or("来源日记不存在")?;
+        let answer = journal
+            .answers
+            .get(source_prompt_index as usize)
+            .ok_or("来源问题序号必须为 0—6")?;
+        let source_excerpt = required(source_excerpt, "来源摘录", 10_000)?;
+        if !answer.contains(&source_excerpt) {
+            return Err("来源摘录必须完整存在于对应日记回答中".into());
+        }
+        validate_card_type(&card_type)?;
+        let title = required(title, "候选标题", 120)?;
+        let content = required(content, "候选正文", 20_000)?;
+        let stamp = now();
+        let id = new_id("candidate");
+        self.card_candidates.push(CardCandidate {
+            id: id.clone(),
+            source_journal_id,
+            source_prompt_index,
+            source_excerpt,
+            r#type: card_type,
+            title,
+            content,
+            status: "pending".into(),
+            rejection_reason: None,
+            formal_card_id: None,
+            reviewed_at: None,
+            created_at: stamp.clone(),
+            updated_at: stamp,
+        });
+        Ok(id)
+    }
+
+    pub fn update_card_candidate(
+        &mut self,
+        candidate_id: &str,
+        card_type: String,
+        title: String,
+        content: String,
+    ) -> Result<(), String> {
+        validate_card_type(&card_type)?;
+        let title = required(title, "候选标题", 120)?;
+        let content = required(content, "候选正文", 20_000)?;
+        let candidate = self
+            .card_candidates
+            .iter_mut()
+            .find(|item| item.id == candidate_id)
+            .ok_or("候选卡片不存在")?;
+        if candidate.status != "pending" {
+            return Err("只有待确认候选可以编辑".into());
+        }
+        candidate.r#type = card_type;
+        candidate.title = title;
+        candidate.content = content;
+        candidate.updated_at = now();
+        Ok(())
+    }
+
+    pub fn review_card_candidate(
+        &mut self,
+        candidate_id: &str,
+        decision: String,
+        rejection_reason: Option<String>,
+    ) -> Result<Option<String>, String> {
+        require_enum(&decision, &["accept", "reject"], "候选审核决定")?;
+        let index = self
+            .card_candidates
+            .iter()
+            .position(|item| item.id == candidate_id)
+            .ok_or("候选卡片不存在")?;
+        if self.card_candidates[index].status != "pending" {
+            return Err("候选卡片已经审核".into());
+        }
+        let stamp = now();
+        if decision == "reject" {
+            self.card_candidates[index].status = "rejected".into();
+            self.card_candidates[index].rejection_reason = clean_optional(rejection_reason, 500)?;
+            self.card_candidates[index].reviewed_at = Some(stamp.clone());
+            self.card_candidates[index].updated_at = stamp;
+            return Ok(None);
+        }
+        if rejection_reason.is_some() {
+            return Err("接受候选时不能填写拒绝原因".into());
+        }
+        let candidate = self.card_candidates[index].clone();
+        let card_id = new_id("card");
+        self.knowledge_cards.push(KnowledgeCard {
+            id: card_id.clone(),
+            r#type: candidate.r#type,
+            title: candidate.title,
+            summary: None,
+            content: candidate.content,
+            source_candidate_id: candidate.id.clone(),
+            source_journal_id: candidate.source_journal_id,
+            source_excerpt: candidate.source_excerpt,
+            evidence: None,
+            applicable_scenario: None,
+            boundary: None,
+            status: "active".into(),
+            created_at: stamp.clone(),
+            updated_at: stamp.clone(),
+        });
+        self.card_candidates[index].status = "accepted".into();
+        self.card_candidates[index].formal_card_id = Some(card_id.clone());
+        self.card_candidates[index].reviewed_at = Some(stamp.clone());
+        self.card_candidates[index].updated_at = stamp;
+        Ok(Some(card_id))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_knowledge_card(
+        &mut self,
+        card_id: &str,
+        card_type: String,
+        title: String,
+        summary: Option<String>,
+        content: String,
+        evidence: Option<String>,
+        applicable_scenario: Option<String>,
+        boundary: Option<String>,
+        status: String,
+    ) -> Result<(), String> {
+        validate_card_type(&card_type)?;
+        let title = required(title, "卡片标题", 120)?;
+        let content = required(content, "卡片正文", 20_000)?;
+        require_enum(&status, &["active", "archived"], "正式卡片状态")?;
+        let card = self
+            .knowledge_cards
+            .iter_mut()
+            .find(|item| item.id == card_id)
+            .ok_or("正式卡片不存在")?;
+        if card.r#type != card_type {
+            return Err("正式入库后不能修改卡片类型；请在候选审核阶段确认类型".into());
+        }
+        card.title = title;
+        card.summary = clean_optional(summary, 300)?;
+        card.content = content;
+        card.evidence = clean_optional(evidence, 5_000)?;
+        card.applicable_scenario = clean_optional(applicable_scenario, 2_000)?;
+        card.boundary = clean_optional(boundary, 2_000)?;
+        card.status = status;
+        card.updated_at = now();
+        Ok(())
+    }
+
+    fn validate_cards(&self) -> Result<(), String> {
+        let journals: HashSet<&str> = self
+            .journal_entries
+            .iter()
+            .map(|item| item.id.as_str())
+            .collect();
+        let candidates: HashMap<&str, &CardCandidate> = self
+            .card_candidates
+            .iter()
+            .map(|item| (item.id.as_str(), item))
+            .collect();
+        let cards: HashMap<&str, &KnowledgeCard> = self
+            .knowledge_cards
+            .iter()
+            .map(|item| (item.id.as_str(), item))
+            .collect();
+        for candidate in &self.card_candidates {
+            let journal = self
+                .journal_entries
+                .iter()
+                .find(|item| item.id == candidate.source_journal_id)
+                .ok_or_else(|| format!("候选卡片 {} 的来源日记不存在", candidate.id))?;
+            let answer = journal
+                .answers
+                .get(candidate.source_prompt_index as usize)
+                .ok_or_else(|| format!("候选卡片 {} 的来源问题无效", candidate.id))?;
+            if candidate.source_excerpt.trim().is_empty()
+                || !answer.contains(&candidate.source_excerpt)
+            {
+                return Err(format!("候选卡片 {} 的来源摘录无法追溯", candidate.id));
+            }
+            validate_card_type(&candidate.r#type)?;
+            required(candidate.title.clone(), "候选标题", 120)?;
+            required(candidate.content.clone(), "候选正文", 20_000)?;
+            require_enum(
+                &candidate.status,
+                &["pending", "accepted", "rejected"],
+                "候选状态",
+            )?;
+            if (candidate.status == "accepted") != candidate.formal_card_id.is_some()
+                || (candidate.status == "pending") != candidate.reviewed_at.is_none()
+                || (candidate.status == "rejected" && candidate.formal_card_id.is_some())
+            {
+                return Err(format!("候选卡片 {} 的审核字段不一致", candidate.id));
+            }
+            if let Some(card_id) = &candidate.formal_card_id {
+                let card = cards
+                    .get(card_id.as_str())
+                    .ok_or_else(|| format!("候选卡片 {} 的正式卡片不存在", candidate.id))?;
+                if card.source_candidate_id != candidate.id {
+                    return Err(format!("候选卡片 {} 与正式卡片来源不一致", candidate.id));
+                }
+            }
+            validate_timestamp(&candidate.created_at, "候选卡片创建时间")?;
+            validate_timestamp(&candidate.updated_at, "候选卡片更新时间")?;
+            if let Some(value) = &candidate.reviewed_at {
+                validate_timestamp(value, "候选卡片审核时间")?;
+            }
+        }
+        for card in &self.knowledge_cards {
+            validate_card_type(&card.r#type)?;
+            required(card.title.clone(), "卡片标题", 120)?;
+            required(card.content.clone(), "卡片正文", 20_000)?;
+            require_enum(&card.status, &["active", "archived"], "正式卡片状态")?;
+            if !journals.contains(card.source_journal_id.as_str()) {
+                return Err(format!("正式卡片 {} 的来源日记不存在", card.id));
+            }
+            let candidate = candidates
+                .get(card.source_candidate_id.as_str())
+                .ok_or_else(|| format!("正式卡片 {} 的来源候选不存在", card.id))?;
+            if candidate.status != "accepted"
+                || candidate.formal_card_id.as_deref() != Some(card.id.as_str())
+                || card.source_excerpt != candidate.source_excerpt
+            {
+                return Err(format!("正式卡片 {} 的来源链不一致", card.id));
+            }
+            validate_timestamp(&card.created_at, "正式卡片创建时间")?;
+            validate_timestamp(&card.updated_at, "正式卡片更新时间")?;
+        }
+        Ok(())
+    }
+
     fn validate_habits(&self) -> Result<(), String> {
         let habits: HashMap<&str, &Habit> = self
             .habits
@@ -2610,6 +2899,9 @@ fn validate_rating(value: Option<u8>, label: &str) -> Result<(), String> {
     } else {
         Ok(())
     }
+}
+fn validate_card_type(value: &str) -> Result<(), String> {
+    require_enum(value, &["viewpoint", "concept", "method"], "卡片类型")
 }
 fn normalize_journal_answers(answers: Vec<String>) -> Result<Vec<String>, String> {
     if answers.len() != 7 {
@@ -3355,6 +3647,8 @@ mod tests {
         value.as_object_mut().unwrap().remove("habitLogs");
         value.as_object_mut().unwrap().remove("habitPauses");
         value.as_object_mut().unwrap().remove("journalEntries");
+        value.as_object_mut().unwrap().remove("cardCandidates");
+        value.as_object_mut().unwrap().remove("knowledgeCards");
         value["projects"][0]
             .as_object_mut()
             .unwrap()
@@ -3379,6 +3673,8 @@ mod tests {
         assert!(restored.habit_logs.is_empty());
         assert!(restored.habit_pauses.is_empty());
         assert!(restored.journal_entries.is_empty());
+        assert!(restored.card_candidates.is_empty());
+        assert!(restored.knowledge_cards.is_empty());
         assert_eq!(restored.projects[0].workflow_id, None);
         restored.validate().unwrap();
     }
@@ -3474,6 +3770,80 @@ mod tests {
         assert_eq!(ws.journal_entries.len(), 1);
         assert_eq!(ws.journal_entries[0].status, "completed");
         assert_eq!(ws.journal_entries[0].answers[0], "完成了日记闭环");
+        ws.validate().unwrap();
+    }
+
+    #[test]
+    fn manual_candidate_review_creates_a_traceable_card_without_changing_journal() {
+        let mut ws = WorkspaceSnapshot::default();
+        let mut answers = vec![String::new(); 7];
+        answers[4] = "把原始事实和派生结论分开保存，系统才不会逐渐失真。".into();
+        let journal_id = ws
+            .save_journal_entry("2026-08-05".into(), None, None, answers.clone())
+            .unwrap();
+        let candidate_id = ws
+            .create_card_candidate(
+                journal_id.clone(),
+                4,
+                answers[4].clone(),
+                "viewpoint".into(),
+                "事实与结论分层".into(),
+                answers[4].clone(),
+            )
+            .unwrap();
+        let card_id = ws
+            .review_card_candidate(&candidate_id, "accept".into(), None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(ws.journal_entries[0].answers, answers);
+        assert_eq!(
+            ws.card_candidates[0].formal_card_id.as_deref(),
+            Some(card_id.as_str())
+        );
+        assert_eq!(ws.knowledge_cards[0].source_journal_id, journal_id);
+        ws.update_knowledge_card(
+            &card_id,
+            "viewpoint".into(),
+            "事实与结论必须分层".into(),
+            Some("避免系统失真".into()),
+            "原始事实不由派生结论覆盖。".into(),
+            None,
+            Some("个人数据系统".into()),
+            Some("纠正原始事实不属于覆盖".into()),
+            "active".into(),
+        )
+        .unwrap();
+        ws.validate().unwrap();
+    }
+
+    #[test]
+    fn rejected_candidate_keeps_lightweight_review_record() {
+        let mut ws = WorkspaceSnapshot::default();
+        let mut answers = vec![String::new(); 7];
+        answers[6] = "今天有点累。".into();
+        let journal_id = ws
+            .save_journal_entry("2026-08-05".into(), None, None, answers.clone())
+            .unwrap();
+        let candidate_id = ws
+            .create_card_candidate(
+                journal_id,
+                6,
+                answers[6].clone(),
+                "viewpoint".into(),
+                "暂时感受".into(),
+                answers[6].clone(),
+            )
+            .unwrap();
+        assert!(ws
+            .review_card_candidate(
+                &candidate_id,
+                "reject".into(),
+                Some("只是一时情绪，没有可复用判断".into()),
+            )
+            .unwrap()
+            .is_none());
+        assert_eq!(ws.card_candidates[0].status, "rejected");
+        assert!(ws.knowledge_cards.is_empty());
         ws.validate().unwrap();
     }
 }

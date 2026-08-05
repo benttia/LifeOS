@@ -25,6 +25,29 @@ class TestLockManager implements BrowserLockManager {
 }
 
 describe("browser development repository store contract", () => {
+  it("keeps the manual journal candidate and formal card source chain after reload", async () => {
+    const storage = new MemoryStorage();
+    const repository = new BrowserDevelopmentRepository(storage, new TestLockManager());
+    const initial = await repository.load();
+    const answer = "今天确认：先把每天的真实记录保存下来，再从中提炼稳定的方法。";
+    const journal = await repository.saveJournalEntry(initial.token, { date: "2026-08-05", mood: 4, energy: 4, answers: [answer, "", "", "", "", "", ""] });
+    const journalId = journal.snapshot.journalEntries[0].id;
+    const candidate = await repository.createCardCandidate(journal.token, { sourceJournalId: journalId, sourcePromptIndex: 0, sourceExcerpt: "先把每天的真实记录保存下来", cardType: "method", title: "先记录事实再提炼方法", content: "每天先保留原始事实记录，之后再人工整理为可复用的方法。" });
+    const candidateId = candidate.snapshot.cardCandidates[0].id;
+    const accepted = await repository.reviewCardCandidate(candidate.token, candidateId, "accept", null);
+    const card = accepted.snapshot.knowledgeCards[0];
+
+    expect(accepted.snapshot.cardCandidates[0]).toMatchObject({ status: "accepted", formalCardId: card.id });
+    expect(card).toMatchObject({ type: "method", sourceCandidateId: candidateId, sourceJournalId: journalId, sourceExcerpt: "先把每天的真实记录保存下来" });
+    await expect(repository.updateKnowledgeCard(accepted.token, { cardId: card.id, cardType: "viewpoint", title: card.title, summary: null, content: card.content, evidence: null, applicableScenario: null, boundary: null, status: "active" })).rejects.toMatchObject({ code: "validation" });
+    await expect(repository.reviewCardCandidate(accepted.token, candidateId, "reject", "重复")).rejects.toMatchObject({ code: "validation" });
+
+    const reloaded = await repository.load();
+    expect(reloaded.snapshot.journalEntries[0].answers[0]).toBe(answer);
+    expect(reloaded.snapshot.cardCandidates[0].formalCardId).toBe(card.id);
+    expect(reloaded.snapshot.knowledgeCards[0].sourceCandidateId).toBe(candidateId);
+  });
+
   it("keeps one current habit result and preserves pause history", async () => {
     const repository = new BrowserDevelopmentRepository(new MemoryStorage(), new TestLockManager());
     const initial = await repository.load();
