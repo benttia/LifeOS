@@ -61,6 +61,8 @@ pub fn run() {
             commands::set_habit_paused,
             commands::save_journal_entry,
             commands::set_journal_status,
+            commands::save_review_entry,
+            commands::set_review_status,
             commands::create_card_candidate,
             commands::update_card_candidate,
             commands::review_card_candidate,

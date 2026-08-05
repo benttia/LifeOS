@@ -38,6 +38,8 @@ pub struct WorkspaceSnapshot {
     #[serde(default)]
     pub journal_entries: Vec<JournalEntry>,
     #[serde(default)]
+    pub review_entries: Vec<ReviewEntry>,
+    #[serde(default)]
     pub card_candidates: Vec<CardCandidate>,
     #[serde(default)]
     pub knowledge_cards: Vec<KnowledgeCard>,
@@ -246,6 +248,27 @@ pub struct JournalEntry {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct ReviewEntry {
+    pub id: String,
+    pub scope: String,
+    pub period_start: String,
+    pub period_end: String,
+    pub project_id: Option<String>,
+    pub prompt_version: String,
+    pub status: String,
+    pub answers: Vec<String>,
+    #[serde(default)]
+    pub source_journal_ids: Vec<String>,
+    #[serde(default)]
+    pub source_note_ids: Vec<String>,
+    #[serde(default)]
+    pub source_card_ids: Vec<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct CardCandidate {
     pub id: String,
     pub source_journal_id: String,
@@ -369,6 +392,7 @@ impl Default for WorkspaceSnapshot {
             habit_logs: vec![],
             habit_pauses: vec![],
             journal_entries: vec![],
+            review_entries: vec![],
             card_candidates: vec![],
             knowledge_cards: vec![],
             attachments: vec![],
@@ -444,6 +468,9 @@ impl WorkspaceSnapshot {
         for entry in &self.journal_entries {
             register_id(&mut ids, &entry.id, "日记")?;
         }
+        for entry in &self.review_entries {
+            register_id(&mut ids, &entry.id, "复盘")?;
+        }
         for candidate in &self.card_candidates {
             register_id(&mut ids, &candidate.id, "候选卡片")?;
         }
@@ -452,6 +479,7 @@ impl WorkspaceSnapshot {
         }
         self.validate_habits()?;
         self.validate_journal_entries()?;
+        self.validate_review_entries()?;
         self.validate_cards()?;
         for attachment in &self.attachments {
             register_id(&mut ids, &attachment.id, "附件")?;
@@ -2378,6 +2406,207 @@ impl WorkspaceSnapshot {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_review_entry(
+        &mut self,
+        review_id: Option<String>,
+        scope: String,
+        period_start: String,
+        period_end: String,
+        project_id: Option<String>,
+        answers: Vec<String>,
+        source_journal_ids: Vec<String>,
+        source_note_ids: Vec<String>,
+        source_card_ids: Vec<String>,
+    ) -> Result<String, String> {
+        require_enum(&scope, &["monthly", "project"], "复盘范围")?;
+        let start = NaiveDate::parse_from_str(&period_start, "%Y-%m-%d")
+            .map_err(|_| "复盘开始日期必须是有效的 YYYY-MM-DD 日期".to_string())?;
+        let end = NaiveDate::parse_from_str(&period_end, "%Y-%m-%d")
+            .map_err(|_| "复盘结束日期必须是有效的 YYYY-MM-DD 日期".to_string())?;
+        if end < start {
+            return Err("复盘结束日期不能早于开始日期".into());
+        }
+        if scope == "monthly" && project_id.is_some() {
+            return Err("月度复盘不能绑定单个项目".into());
+        }
+        if scope == "project" {
+            self.require_project(project_id.as_deref().ok_or("项目复盘必须选择项目")?)?;
+        }
+        let answers = normalize_review_answers(answers)?;
+        self.validate_review_links(
+            &period_start,
+            &period_end,
+            project_id.as_deref(),
+            &source_journal_ids,
+            &source_note_ids,
+            &source_card_ids,
+            "待保存复盘",
+        )?;
+        let stamp = now();
+        if let Some(review_id) = review_id {
+            let review = self
+                .review_entries
+                .iter_mut()
+                .find(|item| item.id == review_id)
+                .ok_or("复盘不存在")?;
+            if review.scope != scope
+                || review.period_start != period_start
+                || review.period_end != period_end
+                || review.project_id != project_id
+            {
+                return Err("复盘范围、周期和项目创建后不能修改".into());
+            }
+            review.answers = answers;
+            review.source_journal_ids = source_journal_ids;
+            review.source_note_ids = source_note_ids;
+            review.source_card_ids = source_card_ids;
+            review.updated_at = stamp;
+            return Ok(review.id.clone());
+        }
+        if self.review_entries.iter().any(|item| {
+            item.scope == scope
+                && item.period_start == period_start
+                && item.project_id == project_id
+        }) {
+            return Err("相同范围和周期的复盘已经存在".into());
+        }
+        let id = new_id("review");
+        self.review_entries.push(ReviewEntry {
+            id: id.clone(),
+            scope,
+            period_start,
+            period_end,
+            project_id,
+            prompt_version: "review-v1".into(),
+            status: "draft".into(),
+            answers,
+            source_journal_ids,
+            source_note_ids,
+            source_card_ids,
+            created_at: stamp.clone(),
+            updated_at: stamp,
+        });
+        Ok(id)
+    }
+
+    pub fn set_review_status(&mut self, review_id: &str, status: String) -> Result<(), String> {
+        require_enum(&status, &["draft", "completed"], "复盘状态")?;
+        let review = self
+            .review_entries
+            .iter_mut()
+            .find(|item| item.id == review_id)
+            .ok_or("复盘不存在")?;
+        review.status = status;
+        review.updated_at = now();
+        Ok(())
+    }
+
+    fn validate_review_entries(&self) -> Result<(), String> {
+        let mut unique = HashSet::new();
+        for review in &self.review_entries {
+            require_enum(&review.scope, &["monthly", "project"], "复盘范围")?;
+            if !unique.insert((
+                review.scope.as_str(),
+                review.period_start.as_str(),
+                review.project_id.as_deref(),
+            )) {
+                return Err(format!("复盘 {} 的范围与周期重复", review.id));
+            }
+            if review.scope == "monthly" && review.project_id.is_some() {
+                return Err(format!("月度复盘 {} 不能绑定项目", review.id));
+            }
+            if review.scope == "project" {
+                self.require_project(
+                    review
+                        .project_id
+                        .as_deref()
+                        .ok_or_else(|| format!("项目复盘 {} 缺少项目", review.id))?,
+                )?;
+            }
+            if review.prompt_version != "review-v1" {
+                return Err(format!("复盘 {} 的问题版本不受支持", review.id));
+            }
+            require_enum(&review.status, &["draft", "completed"], "复盘状态")?;
+            normalize_review_answers(review.answers.clone())?;
+            self.validate_review_links(
+                &review.period_start,
+                &review.period_end,
+                review.project_id.as_deref(),
+                &review.source_journal_ids,
+                &review.source_note_ids,
+                &review.source_card_ids,
+                &review.id,
+            )?;
+            validate_timestamp(&review.created_at, "复盘创建时间")?;
+            validate_timestamp(&review.updated_at, "复盘更新时间")?;
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn validate_review_links(
+        &self,
+        period_start: &str,
+        period_end: &str,
+        project_id: Option<&str>,
+        source_journal_ids: &[String],
+        source_note_ids: &[String],
+        source_card_ids: &[String],
+        review_id: &str,
+    ) -> Result<(), String> {
+        let start = NaiveDate::parse_from_str(period_start, "%Y-%m-%d")
+            .map_err(|_| "复盘开始日期无效".to_string())?;
+        let end = NaiveDate::parse_from_str(period_end, "%Y-%m-%d")
+            .map_err(|_| "复盘结束日期无效".to_string())?;
+        if end < start {
+            return Err("复盘结束日期不能早于开始日期".into());
+        }
+        let journals: HashMap<&str, &JournalEntry> = self
+            .journal_entries
+            .iter()
+            .map(|item| (item.id.as_str(), item))
+            .collect();
+        validate_unique_references(source_journal_ids, "复盘来源日记")?;
+        for journal_id in source_journal_ids {
+            let journal = journals
+                .get(journal_id.as_str())
+                .ok_or_else(|| format!("复盘 {review_id} 引用了不存在的日记"))?;
+            if journal.date.as_str() < period_start || journal.date.as_str() > period_end {
+                return Err(format!("复盘 {review_id} 的来源日记超出复盘周期"));
+            }
+        }
+        let notes: HashMap<&str, &Note> = self
+            .notes
+            .iter()
+            .map(|item| (item.id.as_str(), item))
+            .collect();
+        validate_unique_references(source_note_ids, "复盘来源笔记")?;
+        for note_id in source_note_ids {
+            let note = notes
+                .get(note_id.as_str())
+                .ok_or_else(|| format!("复盘 {review_id} 引用了不存在的笔记"))?;
+            if note.kind != "document"
+                || project_id.is_some_and(|project_id| note.project_id != project_id)
+            {
+                return Err(format!("复盘 {review_id} 的来源笔记范围无效"));
+            }
+        }
+        let cards: HashSet<&str> = self
+            .knowledge_cards
+            .iter()
+            .map(|item| item.id.as_str())
+            .collect();
+        validate_unique_references(source_card_ids, "复盘来源卡片")?;
+        if source_card_ids
+            .iter()
+            .any(|card_id| !cards.contains(card_id.as_str()))
+        {
+            return Err(format!("复盘 {review_id} 引用了不存在的正式卡片"));
+        }
+        Ok(())
+    }
+
     pub fn create_card_candidate(
         &mut self,
         source_journal_id: String,
@@ -2911,6 +3140,22 @@ fn normalize_journal_answers(answers: Vec<String>) -> Result<Vec<String>, String
         return Err("单段日记正文不能超过 10000 字".into());
     }
     Ok(answers)
+}
+fn normalize_review_answers(answers: Vec<String>) -> Result<Vec<String>, String> {
+    if answers.len() != 4 {
+        return Err("复盘必须包含四个固定问题的回答".into());
+    }
+    if answers.iter().any(|answer| answer.chars().count() > 10_000) {
+        return Err("单段复盘正文不能超过 10000 字".into());
+    }
+    Ok(answers)
+}
+fn validate_unique_references(values: &[String], label: &str) -> Result<(), String> {
+    let mut unique = HashSet::new();
+    if values.iter().any(|value| !unique.insert(value.as_str())) {
+        return Err(format!("{label}不能重复"));
+    }
+    Ok(())
 }
 fn validate_deadline(value: Option<&str>) -> Result<(), String> {
     if let Some(value) = value {
@@ -3647,6 +3892,7 @@ mod tests {
         value.as_object_mut().unwrap().remove("habitLogs");
         value.as_object_mut().unwrap().remove("habitPauses");
         value.as_object_mut().unwrap().remove("journalEntries");
+        value.as_object_mut().unwrap().remove("reviewEntries");
         value.as_object_mut().unwrap().remove("cardCandidates");
         value.as_object_mut().unwrap().remove("knowledgeCards");
         value["projects"][0]
@@ -3673,6 +3919,7 @@ mod tests {
         assert!(restored.habit_logs.is_empty());
         assert!(restored.habit_pauses.is_empty());
         assert!(restored.journal_entries.is_empty());
+        assert!(restored.review_entries.is_empty());
         assert!(restored.card_candidates.is_empty());
         assert!(restored.knowledge_cards.is_empty());
         assert_eq!(restored.projects[0].workflow_id, None);
@@ -3770,6 +4017,64 @@ mod tests {
         assert_eq!(ws.journal_entries.len(), 1);
         assert_eq!(ws.journal_entries[0].status, "completed");
         assert_eq!(ws.journal_entries[0].answers[0], "完成了日记闭环");
+        ws.validate().unwrap();
+    }
+
+    #[test]
+    fn review_keeps_identity_stable_and_rejects_cross_project_evidence() {
+        let mut ws = WorkspaceSnapshot::default();
+        let project = ws.create_project("复盘项目".into(), "".into()).unwrap();
+        let other = ws.create_project("其他项目".into(), "".into()).unwrap();
+        let note = ws
+            .create_note(project.clone(), None, "document".into(), "项目证据".into())
+            .unwrap();
+        let other_note = ws
+            .create_note(other, None, "document".into(), "跨项目证据".into())
+            .unwrap();
+        let journal = ws
+            .save_journal_entry("2026-08-05".into(), None, None, vec![String::new(); 7])
+            .unwrap();
+        let review = ws
+            .save_review_entry(
+                None,
+                "project".into(),
+                "2026-08-01".into(),
+                "2026-08-31".into(),
+                Some(project.clone()),
+                vec![String::new(); 4],
+                vec![journal.clone()],
+                vec![note.clone()],
+                vec![],
+            )
+            .unwrap();
+        assert!(ws
+            .save_review_entry(
+                Some(review.clone()),
+                "monthly".into(),
+                "2026-08-01".into(),
+                "2026-08-31".into(),
+                None,
+                vec![String::new(); 4],
+                vec![journal.clone()],
+                vec![],
+                vec![],
+            )
+            .unwrap_err()
+            .contains("不能修改"));
+        assert!(ws
+            .save_review_entry(
+                Some(review),
+                "project".into(),
+                "2026-08-01".into(),
+                "2026-08-31".into(),
+                Some(project),
+                vec![String::new(); 4],
+                vec![journal],
+                vec![other_note],
+                vec![],
+            )
+            .unwrap_err()
+            .contains("来源笔记范围无效"));
         ws.validate().unwrap();
     }
 

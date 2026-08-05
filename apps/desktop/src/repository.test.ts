@@ -25,6 +25,22 @@ class TestLockManager implements BrowserLockManager {
 }
 
 describe("browser development repository store contract", () => {
+  it("keeps manual monthly and project reviews with traceable sources", async () => {
+    const repository = new BrowserDevelopmentRepository(new MemoryStorage(), new TestLockManager());
+    const initial = await repository.load();
+    const project = await repository.createProject(initial.token, "复盘项目", ""); const projectId = project.snapshot.projects[0].id;
+    const note = await repository.createNote(project.token, { projectId, parentId: null, kind: "document", title: "项目证据" }); const noteId = note.snapshot.notes[0].id;
+    const journal = await repository.saveJournalEntry(note.token, { date: "2026-08-05", mood: 4, energy: 3, answers: ["完成关键交付", "", "", "", "", "", ""] }); const journalId = journal.snapshot.journalEntries[0].id;
+    const monthly = await repository.saveReviewEntry(journal.token, { reviewId: null, scope: "monthly", periodStart: "2026-08-01", periodEnd: "2026-08-31", projectId: null, answers: ["完成关键交付", "", "", "继续执行"], sourceJournalIds: [journalId], sourceNoteIds: [noteId], sourceCardIds: [] });
+    const projectReview = await repository.saveReviewEntry(monthly.token, { reviewId: null, scope: "project", periodStart: "2026-08-01", periodEnd: "2026-08-31", projectId, answers: ["形成项目闭环", "", "", "完成验收"], sourceJournalIds: [journalId], sourceNoteIds: [noteId], sourceCardIds: [] });
+    const review = projectReview.snapshot.reviewEntries.find((item) => item.scope === "project")!;
+    const completed = await repository.setReviewStatus(projectReview.token, review.id, "completed");
+    await expect(repository.saveReviewEntry(completed.token, { reviewId: review.id, scope: "monthly", periodStart: review.periodStart, periodEnd: review.periodEnd, projectId: null, answers: review.answers, sourceJournalIds: review.sourceJournalIds, sourceNoteIds: review.sourceNoteIds, sourceCardIds: [] })).rejects.toMatchObject({ code: "validation" });
+    const reloaded = await repository.load();
+    expect(reloaded.snapshot.reviewEntries).toHaveLength(2);
+    expect(reloaded.snapshot.reviewEntries.find((item) => item.id === review.id)).toMatchObject({ status: "completed", projectId, sourceJournalIds: [journalId], sourceNoteIds: [noteId] });
+  });
+
   it("keeps the manual journal candidate and formal card source chain after reload", async () => {
     const storage = new MemoryStorage();
     const repository = new BrowserDevelopmentRepository(storage, new TestLockManager());

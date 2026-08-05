@@ -7,11 +7,11 @@ use crate::{
     domain::{
         Action, Attachment, CardCandidate, FinanceAccount, FinanceCategory, FinanceTransaction,
         Goal, Habit, HabitLog, HabitPause, JournalEntry, KnowledgeCard, Note, Project,
-        ProjectBudget, TimePlan, TimeSession, Workflow, WorkspaceSnapshot,
+        ProjectBudget, ReviewEntry, TimePlan, TimeSession, Workflow, WorkspaceSnapshot,
     },
     storage::transaction::{with_guard, VaultTransactionGuard},
 };
-use chrono::Utc;
+use chrono::{NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -27,6 +27,7 @@ use yaml_serde::Value as YamlValue;
 const WORKSPACE_PATH: &str = "00-系统/LifeOS/workspace.md";
 const PROJECTS_PATH: &str = "02-项目";
 const JOURNALS_PATH: &str = "日记";
+const REVIEWS_PATH: &str = "复盘";
 const CARDS_PATH: &str = "10-卡片盒";
 const ACTIVATION_SEAL: &str = ".lifeos/activation-seal.json";
 
@@ -517,6 +518,7 @@ pub fn rebuild_workspace(root: &VaultRoot) -> Result<WorkspaceSnapshot, String> 
         habit_logs: yaml_list_field(&workspace, "habit_logs", "习惯记录")?,
         habit_pauses: yaml_list_field(&workspace, "habit_pauses", "习惯暂停")?,
         journal_entries: Vec::new(),
+        review_entries: Vec::new(),
         card_candidates: Vec::new(),
         knowledge_cards: Vec::new(),
         attachments: attachment_vec_field(&workspace, "attachments")?,
@@ -633,6 +635,25 @@ pub fn rebuild_workspace(root: &VaultRoot) -> Result<WorkspaceSnapshot, String> 
             snapshot.journal_entries.push(entry);
         }
     }
+    let reviews_root = root.safe_path(Path::new(REVIEWS_PATH))?;
+    if reviews_root.exists() {
+        for path in markdown_files(&reviews_root)? {
+            let Some(parsed) = maybe_parse_managed_file(&path)? else {
+                continue;
+            };
+            require_schema(&parsed, "lifeos.review/v1")?;
+            let review = review_from_markdown(&parsed)?;
+            let expected = review_relative(&review)?;
+            let relative = path
+                .strip_prefix(root.path())
+                .map_err(|_| "复盘路径不在 Vault 内")?
+                .to_string_lossy();
+            if relative != expected {
+                return Err(format!("复盘 {} 的物理路径与范围不一致", review.id));
+            }
+            snapshot.review_entries.push(review);
+        }
+    }
     let cards_root = root.safe_path(Path::new(CARDS_PATH))?;
     if cards_root.exists() {
         for path in markdown_files(&cards_root)? {
@@ -674,6 +695,9 @@ pub fn rebuild_workspace(root: &VaultRoot) -> Result<WorkspaceSnapshot, String> 
     snapshot.goals.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.actions.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.journal_entries.sort_by(|a, b| a.date.cmp(&b.date));
+    snapshot.review_entries.sort_by(|a, b| {
+        (&a.period_start, &a.project_id, &a.id).cmp(&(&b.period_start, &b.project_id, &b.id))
+    });
     snapshot.card_candidates.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.knowledge_cards.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.attachments.sort_by(|a, b| a.id.cmp(&b.id));
@@ -776,6 +800,14 @@ fn validate_pending_replacement(
         "lifeos.goal/v1" => &["workspace_id", "project_id", "type"],
         "lifeos.action/v1" => &["workspace_id", "project_id", "goal_id"],
         "lifeos.journal/v1" => &["workspace_id", "date", "prompt_version"],
+        "lifeos.review/v1" => &[
+            "workspace_id",
+            "scope",
+            "period_start",
+            "period_end",
+            "project_id",
+            "prompt_version",
+        ],
         "lifeos.card-candidate/v1" => &[
             "workspace_id",
             "source_journal_id",
@@ -872,6 +904,14 @@ fn validate_pending_replacement(
                 return Err("日记元数据无效".into());
             }
         }
+        "lifeos.review/v1" => {
+            let review = review_from_markdown(pending)?;
+            require_value(&review.scope, &["monthly", "project"], "复盘范围")?;
+            require_value(&review.status, &["draft", "completed"], "复盘状态")?;
+            if review.prompt_version != "review-v1" {
+                return Err("复盘问题版本无效".into());
+            }
+        }
         "lifeos.card-candidate/v1" => {
             let _ = card_candidate_from_markdown(pending)?;
         }
@@ -956,6 +996,15 @@ fn validate_candidate_snapshot(
                 .iter_mut()
                 .find(|item| item.id == id)
                 .ok_or("待替换日记不在当前 Workspace")?;
+            *target = replacement;
+        }
+        "lifeos.review/v1" => {
+            let replacement = review_from_markdown(pending)?;
+            let target = snapshot
+                .review_entries
+                .iter_mut()
+                .find(|item| item.id == id)
+                .ok_or("待替换复盘不在当前 Workspace")?;
             *target = replacement;
         }
         "lifeos.card-candidate/v1" => {
@@ -1081,6 +1130,10 @@ fn plan_snapshot(snapshot: &WorkspaceSnapshot) -> Result<Vec<PlannedFile>, Strin
     for entry in &snapshot.journal_entries {
         validate_stable_id(&entry.id)?;
         files.push(planned_journal(snapshot, entry)?);
+    }
+    for review in &snapshot.review_entries {
+        validate_stable_id(&review.id)?;
+        files.push(planned_review(snapshot, review)?);
     }
     for candidate in &snapshot.card_candidates {
         validate_stable_id(&candidate.id)?;
@@ -1337,6 +1390,64 @@ fn planned_card_candidate(
     )
 }
 
+fn planned_review(
+    snapshot: &WorkspaceSnapshot,
+    review: &ReviewEntry,
+) -> Result<PlannedFile, String> {
+    let path = review_relative(review)?;
+    let title = if review.scope == "monthly" {
+        format!("{} 月度复盘", review_month(&review.period_start)?)
+    } else {
+        format!("{} 项目复盘", review_month(&review.period_start)?)
+    };
+    let fields = fields([
+        ("lifeos_schema", yaml("lifeos.review/v1")?),
+        ("lifeos_id", yaml(&review.id)?),
+        ("workspace_id", yaml(&snapshot.id)?),
+        ("title", yaml(title)?),
+        ("scope", yaml(&review.scope)?),
+        ("period_start", yaml(&review.period_start)?),
+        ("period_end", yaml(&review.period_end)?),
+        ("project_id", yaml(&review.project_id)?),
+        ("prompt_version", yaml(&review.prompt_version)?),
+        ("status", yaml(&review.status)?),
+        ("source_journal_ids", yaml(&review.source_journal_ids)?),
+        ("source_note_ids", yaml(&review.source_note_ids)?),
+        ("source_card_ids", yaml(&review.source_card_ids)?),
+        ("revision", yaml(snapshot.revision)?),
+        ("created_at", yaml(&review.created_at)?),
+        ("updated_at", yaml(&review.updated_at)?),
+    ]);
+    planned(
+        "review",
+        &review.id,
+        &path,
+        fields,
+        &review_body(&review.answers),
+    )
+}
+
+fn review_relative(review: &ReviewEntry) -> Result<String, String> {
+    let month = review_month(&review.period_start)?;
+    match review.scope.as_str() {
+        "monthly" => Ok(format!("{REVIEWS_PATH}/月度/{month}--{}.md", review.id)),
+        "project" => {
+            let project_id = review.project_id.as_deref().ok_or("项目复盘缺少项目")?;
+            validate_stable_id(project_id)?;
+            Ok(format!(
+                "{REVIEWS_PATH}/项目/{project_id}/{month}--{}.md",
+                review.id
+            ))
+        }
+        _ => Err("复盘范围无效".into()),
+    }
+}
+
+fn review_month(date: &str) -> Result<&str, String> {
+    NaiveDate::parse_from_str(date, "%Y-%m-%d").map_err(|_| "复盘开始日期无效".to_string())?;
+    Ok(&date[..7])
+}
+
 fn planned_knowledge_card(
     snapshot: &WorkspaceSnapshot,
     card: &KnowledgeCard,
@@ -1464,6 +1575,24 @@ fn journal_from_markdown(parsed: &ParsedMarkdown) -> Result<JournalEntry, String
     })
 }
 
+fn review_from_markdown(parsed: &ParsedMarkdown) -> Result<ReviewEntry, String> {
+    Ok(ReviewEntry {
+        id: string_field(parsed, "lifeos_id")?,
+        scope: string_field(parsed, "scope")?,
+        period_start: string_field(parsed, "period_start")?,
+        period_end: string_field(parsed, "period_end")?,
+        project_id: optional_string_field(parsed, "project_id")?,
+        prompt_version: string_field(parsed, "prompt_version")?,
+        status: string_field(parsed, "status")?,
+        answers: review_answers(&parsed.body)?,
+        source_journal_ids: string_vec_field(parsed, "source_journal_ids")?,
+        source_note_ids: string_vec_field(parsed, "source_note_ids")?,
+        source_card_ids: string_vec_field(parsed, "source_card_ids")?,
+        created_at: string_field(parsed, "created_at")?,
+        updated_at: string_field(parsed, "updated_at")?,
+    })
+}
+
 fn card_candidate_from_markdown(parsed: &ParsedMarkdown) -> Result<CardCandidate, String> {
     Ok(CardCandidate {
         id: string_field(parsed, "lifeos_id")?,
@@ -1544,6 +1673,53 @@ fn journal_answers(body: &str) -> Result<Vec<String>, String> {
             let position = rest
                 .find(&marker)
                 .ok_or_else(|| format!("日记正文缺少固定问题：{next}"))?;
+            let answer = rest[..position].to_string();
+            rest = &rest[position + 2..];
+            answer
+        } else {
+            let answer = rest.trim_end_matches('\n').to_string();
+            rest = "";
+            answer
+        };
+        answers.push(answer);
+    }
+    Ok(answers)
+}
+
+const REVIEW_PROMPTS: [&str; 4] = [
+    "这个周期最重要的进展是什么？",
+    "哪些结果没有达到预期，原因是什么？",
+    "哪些做法值得保留，哪些需要停止？",
+    "下一个周期最重要的调整是什么？",
+];
+
+fn review_body(answers: &[String]) -> String {
+    REVIEW_PROMPTS
+        .iter()
+        .zip(answers)
+        .map(|(prompt, answer)| format!("## {prompt}\n\n{answer}"))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+fn review_answers(body: &str) -> Result<Vec<String>, String> {
+    fixed_prompt_answers(body, &REVIEW_PROMPTS, "复盘")
+}
+
+fn fixed_prompt_answers(body: &str, prompts: &[&str], label: &str) -> Result<Vec<String>, String> {
+    let mut rest = body;
+    let mut answers = Vec::with_capacity(prompts.len());
+    for (index, prompt) in prompts.iter().enumerate() {
+        let heading = format!("## {prompt}\n\n");
+        if !rest.starts_with(&heading) {
+            return Err(format!("{label}正文缺少或改变了固定问题：{prompt}"));
+        }
+        rest = &rest[heading.len()..];
+        let answer = if let Some(next) = prompts.get(index + 1) {
+            let marker = format!("\n\n## {next}\n\n");
+            let position = rest
+                .find(&marker)
+                .ok_or_else(|| format!("{label}正文缺少固定问题：{next}"))?;
             let answer = rest[..position].to_string();
             rest = &rest[position + 2..];
             answer
@@ -2532,6 +2708,11 @@ fn normalized_json(snapshot: &WorkspaceSnapshot) -> Result<serde_json::Value, St
     snapshot.notes.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.goals.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.actions.sort_by(|a, b| a.id.cmp(&b.id));
+    snapshot.journal_entries.sort_by(|a, b| a.date.cmp(&b.date));
+    snapshot.review_entries.sort_by(|a, b| a.id.cmp(&b.id));
+    snapshot.card_candidates.sort_by(|a, b| a.id.cmp(&b.id));
+    snapshot.knowledge_cards.sort_by(|a, b| a.id.cmp(&b.id));
+    snapshot.attachments.sort_by(|a, b| a.id.cmp(&b.id));
     serde_json::to_value(snapshot).map_err(|error| format!("无法归一化工作区：{error}"))
 }
 

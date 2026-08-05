@@ -441,6 +441,32 @@ pub(crate) fn apply_domain_mutation(
         DomainMutation::SetJournalStatus { date, status } => {
             workspace.set_journal_status(&date, status)?;
         }
+        DomainMutation::SaveReviewEntry {
+            review_id,
+            scope,
+            period_start,
+            period_end,
+            project_id,
+            answers,
+            source_journal_ids,
+            source_note_ids,
+            source_card_ids,
+        } => {
+            workspace.save_review_entry(
+                review_id,
+                scope,
+                period_start,
+                period_end,
+                project_id,
+                answers,
+                source_journal_ids,
+                source_note_ids,
+                source_card_ids,
+            )?;
+        }
+        DomainMutation::SetReviewStatus { review_id, status } => {
+            workspace.set_review_status(&review_id, status)?;
+        }
         DomainMutation::CreateCardCandidate {
             source_journal_id,
             source_prompt_index,

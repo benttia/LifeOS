@@ -736,6 +736,27 @@ pub struct SetJournalStatusInput {
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SaveReviewEntryInput {
+    expected_token: StoreToken,
+    review_id: Option<String>,
+    scope: String,
+    period_start: String,
+    period_end: String,
+    project_id: Option<String>,
+    answers: Vec<String>,
+    source_journal_ids: Vec<String>,
+    source_note_ids: Vec<String>,
+    source_card_ids: Vec<String>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetReviewStatusInput {
+    expected_token: StoreToken,
+    review_id: String,
+    status: String,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CreateCardCandidateInput {
     expected_token: StoreToken,
     source_journal_id: String,
@@ -1674,6 +1695,49 @@ pub fn set_journal_status(
             input.expected_token,
             DomainMutation::SetJournalStatus {
                 date: input.date,
+                status: input.status,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+pub fn save_review_entry(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: SaveReviewEntryInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::SaveReviewEntry {
+                review_id: input.review_id,
+                scope: input.scope,
+                period_start: input.period_start,
+                period_end: input.period_end,
+                project_id: input.project_id,
+                answers: input.answers,
+                source_journal_ids: input.source_journal_ids,
+                source_note_ids: input.source_note_ids,
+                source_card_ids: input.source_card_ids,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+pub fn set_review_status(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: SetReviewStatusInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::SetReviewStatus {
+                review_id: input.review_id,
                 status: input.status,
             },
         )

@@ -1,6 +1,7 @@
 use crate::{
     domain::{
-        Action, CardCandidate, Goal, JournalEntry, KnowledgeCard, Note, Project, WorkspaceSnapshot,
+        Action, CardCandidate, Goal, JournalEntry, KnowledgeCard, Note, Project, ReviewEntry,
+        WorkspaceSnapshot,
     },
     vault::{decode_markdown, encode_markdown, FileBaseline},
 };
@@ -17,6 +18,7 @@ pub enum ManagedSchema {
     Goal,
     Action,
     Journal,
+    Review,
     CardCandidate,
     KnowledgeCard,
 }
@@ -30,6 +32,7 @@ impl ManagedSchema {
             Self::Goal => "lifeos.goal/v1",
             Self::Action => "lifeos.action/v1",
             Self::Journal => "lifeos.journal/v1",
+            Self::Review => "lifeos.review/v1",
             Self::CardCandidate => "lifeos.card-candidate/v1",
             Self::KnowledgeCard => "lifeos.knowledge-card/v1",
         }
@@ -43,6 +46,7 @@ impl ManagedSchema {
             "lifeos.goal/v1" => Ok(Self::Goal),
             "lifeos.action/v1" => Ok(Self::Action),
             "lifeos.journal/v1" => Ok(Self::Journal),
+            "lifeos.review/v1" => Ok(Self::Review),
             "lifeos.card-candidate/v1" => Ok(Self::CardCandidate),
             "lifeos.knowledge-card/v1" => Ok(Self::KnowledgeCard),
             _ => Err(format!("未知 LifeOS schema：{value}")),
@@ -70,6 +74,10 @@ pub enum ManagedEntity<'a> {
         workspace_id: &'a str,
         entry: &'a JournalEntry,
     },
+    Review {
+        workspace_id: &'a str,
+        entry: &'a ReviewEntry,
+    },
     CardCandidate {
         workspace_id: &'a str,
         candidate: &'a CardCandidate,
@@ -89,6 +97,7 @@ impl ManagedEntity<'_> {
             Self::Goal { .. } => ManagedSchema::Goal,
             Self::Action { .. } => ManagedSchema::Action,
             Self::Journal { .. } => ManagedSchema::Journal,
+            Self::Review { .. } => ManagedSchema::Review,
             Self::CardCandidate { .. } => ManagedSchema::CardCandidate,
             Self::KnowledgeCard { .. } => ManagedSchema::KnowledgeCard,
         }
@@ -102,6 +111,7 @@ impl ManagedEntity<'_> {
             Self::Goal { goal, .. } => &goal.id,
             Self::Action { action, .. } => &action.id,
             Self::Journal { entry, .. } => &entry.id,
+            Self::Review { entry, .. } => &entry.id,
             Self::CardCandidate { candidate, .. } => &candidate.id,
             Self::KnowledgeCard { card, .. } => &card.id,
         }
@@ -275,6 +285,23 @@ fn require_entity_in_snapshot(
                 }
             }
         }
+        ManagedEntity::Review {
+            workspace_id,
+            entry,
+        } => {
+            if workspace_id != snapshot.id {
+                false
+            } else {
+                match snapshot
+                    .review_entries
+                    .iter()
+                    .find(|candidate| candidate.id == entry.id)
+                {
+                    Some(candidate) => json_equal(candidate, entry)?,
+                    None => false,
+                }
+            }
+        }
         ManagedEntity::CardCandidate {
             workspace_id,
             candidate,
@@ -412,6 +439,25 @@ fn fill_new_fields(
             put(fields, "updated_at", &entry.updated_at)?;
             Ok(journal_body(&entry.answers))
         }
+        ManagedEntity::Review {
+            workspace_id,
+            entry,
+        } => {
+            put(fields, "workspace_id", workspace_id)?;
+            put(fields, "title", review_title(entry))?;
+            put(fields, "scope", &entry.scope)?;
+            put(fields, "period_start", &entry.period_start)?;
+            put(fields, "period_end", &entry.period_end)?;
+            put(fields, "project_id", &entry.project_id)?;
+            put(fields, "prompt_version", &entry.prompt_version)?;
+            put(fields, "status", &entry.status)?;
+            put(fields, "source_journal_ids", &entry.source_journal_ids)?;
+            put(fields, "source_note_ids", &entry.source_note_ids)?;
+            put(fields, "source_card_ids", &entry.source_card_ids)?;
+            put(fields, "created_at", &entry.created_at)?;
+            put(fields, "updated_at", &entry.updated_at)?;
+            Ok(review_body(&entry.answers))
+        }
         ManagedEntity::CardCandidate {
             workspace_id,
             candidate,
@@ -515,6 +561,15 @@ fn fill_patch_fields(
             put(fields, "updated_at", &entry.updated_at)?;
             Ok(journal_body(&entry.answers))
         }
+        ManagedEntity::Review { entry, .. } => {
+            put(fields, "title", review_title(entry))?;
+            put(fields, "status", &entry.status)?;
+            put(fields, "source_journal_ids", &entry.source_journal_ids)?;
+            put(fields, "source_note_ids", &entry.source_note_ids)?;
+            put(fields, "source_card_ids", &entry.source_card_ids)?;
+            put(fields, "updated_at", &entry.updated_at)?;
+            Ok(review_body(&entry.answers))
+        }
         ManagedEntity::CardCandidate { candidate, .. } => {
             put(fields, "type", &candidate.r#type)?;
             put(fields, "title", &candidate.title)?;
@@ -573,6 +628,17 @@ fn assert_relation_identity(
             ("date", yaml(&entry.date)?),
             ("prompt_version", yaml(&entry.prompt_version)?),
         ],
+        ManagedEntity::Review {
+            workspace_id,
+            entry,
+        } => vec![
+            ("workspace_id", yaml(workspace_id)?),
+            ("scope", yaml(&entry.scope)?),
+            ("period_start", yaml(&entry.period_start)?),
+            ("period_end", yaml(&entry.period_end)?),
+            ("project_id", yaml(&entry.project_id)?),
+            ("prompt_version", yaml(&entry.prompt_version)?),
+        ],
         ManagedEntity::CardCandidate {
             workspace_id,
             candidate,
@@ -615,6 +681,29 @@ fn journal_body(answers: &[String]) -> String {
         .map(|(prompt, answer)| format!("## {prompt}\n\n{answer}"))
         .collect::<Vec<_>>()
         .join("\n\n")
+}
+
+const REVIEW_PROMPTS: [&str; 4] = [
+    "这个周期最重要的进展是什么？",
+    "哪些结果没有达到预期，原因是什么？",
+    "哪些做法值得保留，哪些需要停止？",
+    "下一个周期最重要的调整是什么？",
+];
+
+fn review_body(answers: &[String]) -> String {
+    REVIEW_PROMPTS
+        .iter()
+        .zip(answers)
+        .map(|(prompt, answer)| format!("## {prompt}\n\n{answer}"))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+fn review_title(entry: &ReviewEntry) -> String {
+    match &entry.project_id {
+        Some(project_id) => format!("{} 项目复盘 · {}", &entry.period_start[..7], project_id),
+        None => format!("{} 月度复盘", &entry.period_start[..7]),
+    }
 }
 
 fn put<T: Serialize>(
@@ -774,6 +863,7 @@ mod tests {
             habit_logs: vec![],
             habit_pauses: vec![],
             journal_entries: vec![],
+            review_entries: vec![],
             card_candidates: vec![],
             knowledge_cards: vec![],
             attachments: vec![],

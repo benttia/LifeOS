@@ -205,6 +205,21 @@ pub enum DomainMutation {
         date: String,
         status: String,
     },
+    SaveReviewEntry {
+        review_id: Option<String>,
+        scope: String,
+        period_start: String,
+        period_end: String,
+        project_id: Option<String>,
+        answers: Vec<String>,
+        source_journal_ids: Vec<String>,
+        source_note_ids: Vec<String>,
+        source_card_ids: Vec<String>,
+    },
+    SetReviewStatus {
+        review_id: String,
+        status: String,
+    },
     CreateCardCandidate {
         source_journal_id: String,
         source_prompt_index: u8,

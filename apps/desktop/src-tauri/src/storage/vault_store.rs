@@ -13,7 +13,7 @@ use super::{
 use crate::{
     domain::{
         touch, Action, CardCandidate, Goal, JournalEntry, KnowledgeCard, Note, Project,
-        WorkspaceSnapshot,
+        ReviewEntry, WorkspaceSnapshot,
     },
     vault::{baseline_file, rebuild_workspace, safe_slug, FileBaseline, VaultRoot},
 };
@@ -372,6 +372,11 @@ fn append_entity_changes(
             push_journal(changes, after, entry, index, root)?;
         }
     }
+    for review in &after.review_entries {
+        if changed_or_new(&before.review_entries, &review.id, review)? {
+            push_review(changes, after, review, index, root)?;
+        }
+    }
     for candidate in &after.card_candidates {
         if changed_or_new(&before.card_candidates, &candidate.id, candidate)? {
             push_card_candidate(changes, after, candidate, index, root)?;
@@ -425,6 +430,11 @@ impl EntityId for Action {
     }
 }
 impl EntityId for JournalEntry {
+    fn entity_id(&self) -> &str {
+        &self.id
+    }
+}
+impl EntityId for ReviewEntry {
     fn entity_id(&self) -> &str {
         &self.id
     }
@@ -609,6 +619,42 @@ fn push_card_candidate(
     )
 }
 
+fn push_review(
+    changes: &mut Vec<FileChange>,
+    after: &WorkspaceSnapshot,
+    review: &ReviewEntry,
+    index: &HashMap<String, IndexedDocument>,
+    _root: &VaultRoot,
+) -> Result<(), StoreError> {
+    push_entity(
+        changes,
+        after,
+        index.get(&review.id),
+        ManagedEntity::Review {
+            workspace_id: &after.id,
+            entry: review,
+        },
+        || {
+            let month = review
+                .period_start
+                .get(..7)
+                .ok_or_else(|| StoreError::Repository("复盘开始日期无效".into()))?;
+            match review.scope.as_str() {
+                "monthly" => Ok(format!("复盘/月度/{month}--{}.md", review.id)),
+                "project" => Ok(format!(
+                    "复盘/项目/{}/{month}--{}.md",
+                    review
+                        .project_id
+                        .as_deref()
+                        .ok_or_else(|| StoreError::Repository("项目复盘缺少项目".into()))?,
+                    review.id
+                )),
+                _ => Err(StoreError::Repository("复盘范围无效".into())),
+            }
+        },
+    )
+}
+
 fn push_knowledge_card(
     changes: &mut Vec<FileChange>,
     after: &WorkspaceSnapshot,
@@ -686,6 +732,7 @@ fn normalized(snapshot: &WorkspaceSnapshot) -> Result<serde_json::Value, StoreEr
     snapshot.goals.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.actions.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.journal_entries.sort_by(|a, b| a.date.cmp(&b.date));
+    snapshot.review_entries.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.card_candidates.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.knowledge_cards.sort_by(|a, b| a.id.cmp(&b.id));
     snapshot.attachments.sort_by(|a, b| a.id.cmp(&b.id));
@@ -1198,6 +1245,39 @@ mod tests {
                 },
             )
             .unwrap();
+        loaded = fixture
+            .store
+            .mutate(
+                loaded.token,
+                DomainMutation::SaveReviewEntry {
+                    review_id: None,
+                    scope: "project".into(),
+                    period_start: "2026-08-01".into(),
+                    period_end: "2026-08-31".into(),
+                    project_id: Some(fixture.project_id.clone()),
+                    answers: vec![
+                        "完成本地闭环".into(),
+                        "仍需更多真实数据".into(),
+                        "保留人工审核".into(),
+                        "继续原生验收".into(),
+                    ],
+                    source_journal_ids: vec![loaded.snapshot.journal_entries[0].id.clone()],
+                    source_note_ids: vec![fixture.note_id.clone()],
+                    source_card_ids: vec![loaded.snapshot.knowledge_cards[0].id.clone()],
+                },
+            )
+            .unwrap();
+        let review_id = loaded.snapshot.review_entries[0].id.clone();
+        loaded = fixture
+            .store
+            .mutate(
+                loaded.token,
+                DomainMutation::SetReviewStatus {
+                    review_id: review_id.clone(),
+                    status: "completed".into(),
+                },
+            )
+            .unwrap();
         assert!(fixture
             .vault_path
             .join(format!(
@@ -1216,6 +1296,13 @@ mod tests {
             .vault_path
             .join("日记/2026/08/2026-08-04.md")
             .exists());
+        assert!(fixture
+            .vault_path
+            .join(format!(
+                "复盘/项目/{}/2026-08--{}.md",
+                fixture.project_id, review_id
+            ))
+            .exists());
         let restarted = VaultWorkspaceStore::new(&fixture.app_data, &fixture.vault_path)
             .unwrap()
             .load()
@@ -1231,6 +1318,12 @@ mod tests {
         assert_eq!(restarted.snapshot.habit_pauses.len(), 1);
         assert_eq!(restarted.snapshot.journal_entries.len(), 1);
         assert_eq!(restarted.snapshot.journal_entries[0].status, "completed");
+        assert_eq!(restarted.snapshot.review_entries.len(), 1);
+        assert_eq!(restarted.snapshot.review_entries[0].status, "completed");
+        assert_eq!(
+            restarted.snapshot.review_entries[0].source_note_ids,
+            vec![fixture.note_id]
+        );
         assert_eq!(restarted.snapshot.card_candidates.len(), 1);
         assert_eq!(restarted.snapshot.knowledge_cards.len(), 1);
     }
