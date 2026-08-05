@@ -813,6 +813,95 @@ pub struct SaveCreatorWeeklyReviewInput {
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SaveExamCampaignInput {
+    expected_token: StoreToken,
+    campaign_id: Option<String>,
+    project_id: String,
+    goal_id: Option<String>,
+    exam_name: String,
+    exam_date: Option<String>,
+    current_phase: String,
+    primary_module: String,
+    status: String,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveExamPhasePlanInput {
+    expected_token: StoreToken,
+    phase_id: String,
+    name: String,
+    status: String,
+    primary_module: String,
+    goal: String,
+    entry_criteria: String,
+    completion_criteria: String,
+    start_date: Option<String>,
+    end_date: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordExamTrainingInput {
+    expected_token: StoreToken,
+    campaign_id: String,
+    date: String,
+    module: String,
+    submodule: Option<String>,
+    mode: String,
+    duration_minutes: u32,
+    question_count: u32,
+    correct_count: u32,
+    reviewed_mistake_count: u32,
+    bottleneck: Option<String>,
+    note_id: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveExamMistakeInput {
+    expected_token: StoreToken,
+    mistake_id: Option<String>,
+    campaign_id: String,
+    training_id: String,
+    module: String,
+    question_ref: String,
+    error_cause: String,
+    correct_method: String,
+    status: String,
+    redo_date: Option<String>,
+    note_id: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveExamMockExamInput {
+    expected_token: StoreToken,
+    mock_exam_id: Option<String>,
+    campaign_id: String,
+    name: String,
+    date: String,
+    duration_minutes: u32,
+    question_count: u32,
+    correct_count: u32,
+    score: Option<f64>,
+    section_summary: String,
+    next_action_ids: Vec<String>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveExamReviewInput {
+    expected_token: StoreToken,
+    review_id: Option<String>,
+    campaign_id: String,
+    scope: String,
+    period_start: String,
+    period_end: String,
+    status: String,
+    answers: Vec<String>,
+    source_training_ids: Vec<String>,
+    source_mistake_ids: Vec<String>,
+    source_mock_exam_ids: Vec<String>,
+    next_action_ids: Vec<String>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CreateCardCandidateInput {
     expected_token: StoreToken,
     source_journal_id: String,
@@ -1894,6 +1983,156 @@ pub fn save_creator_weekly_review(
                 status: input.status,
                 answers: input.answers,
                 source_metric_ids: input.source_metric_ids,
+                next_action_ids: input.next_action_ids,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+pub fn save_exam_campaign(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: SaveExamCampaignInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::SaveExamCampaign {
+                campaign_id: input.campaign_id,
+                project_id: input.project_id,
+                goal_id: input.goal_id,
+                exam_name: input.exam_name,
+                exam_date: input.exam_date,
+                current_phase: input.current_phase,
+                primary_module: input.primary_module,
+                status: input.status,
+            },
+        )
+    })
+}
+#[tauri::command]
+pub fn save_exam_phase_plan(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: SaveExamPhasePlanInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::SaveExamPhasePlan {
+                phase_id: input.phase_id,
+                name: input.name,
+                status: input.status,
+                primary_module: input.primary_module,
+                goal: input.goal,
+                entry_criteria: input.entry_criteria,
+                completion_criteria: input.completion_criteria,
+                start_date: input.start_date,
+                end_date: input.end_date,
+            },
+        )
+    })
+}
+#[tauri::command]
+pub fn record_exam_training(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: RecordExamTrainingInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::RecordExamTraining {
+                campaign_id: input.campaign_id,
+                date: input.date,
+                module: input.module,
+                submodule: input.submodule,
+                mode: input.mode,
+                duration_minutes: input.duration_minutes,
+                question_count: input.question_count,
+                correct_count: input.correct_count,
+                reviewed_mistake_count: input.reviewed_mistake_count,
+                bottleneck: input.bottleneck,
+                note_id: input.note_id,
+            },
+        )
+    })
+}
+#[tauri::command]
+pub fn save_exam_mistake(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: SaveExamMistakeInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::SaveExamMistake {
+                mistake_id: input.mistake_id,
+                campaign_id: input.campaign_id,
+                training_id: input.training_id,
+                module: input.module,
+                question_ref: input.question_ref,
+                error_cause: input.error_cause,
+                correct_method: input.correct_method,
+                status: input.status,
+                redo_date: input.redo_date,
+                note_id: input.note_id,
+            },
+        )
+    })
+}
+#[tauri::command]
+pub fn save_exam_mock_exam(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: SaveExamMockExamInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::SaveExamMockExam {
+                mock_exam_id: input.mock_exam_id,
+                campaign_id: input.campaign_id,
+                name: input.name,
+                date: input.date,
+                duration_minutes: input.duration_minutes,
+                question_count: input.question_count,
+                correct_count: input.correct_count,
+                score: input.score,
+                section_summary: input.section_summary,
+                next_action_ids: input.next_action_ids,
+            },
+        )
+    })
+}
+#[tauri::command]
+pub fn save_exam_review(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: SaveExamReviewInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::SaveExamReview {
+                review_id: input.review_id,
+                campaign_id: input.campaign_id,
+                scope: input.scope,
+                period_start: input.period_start,
+                period_end: input.period_end,
+                status: input.status,
+                answers: input.answers,
+                source_training_ids: input.source_training_ids,
+                source_mistake_ids: input.source_mistake_ids,
+                source_mock_exam_ids: input.source_mock_exam_ids,
                 next_action_ids: input.next_action_ids,
             },
         )

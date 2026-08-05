@@ -373,6 +373,12 @@ fn fill_new_fields(
                 "creator_weekly_reviews",
                 &item.creator_weekly_reviews,
             )?;
+            put(fields, "exam_campaigns", &item.exam_campaigns)?;
+            put(fields, "exam_phase_plans", &item.exam_phase_plans)?;
+            put(fields, "exam_trainings", &item.exam_trainings)?;
+            put(fields, "exam_mistakes", &item.exam_mistakes)?;
+            put(fields, "exam_mock_exams", &item.exam_mock_exams)?;
+            put(fields, "exam_reviews", &item.exam_reviews)?;
             put(fields, "attachments", &item.attachments)?;
             put(fields, "created_at", &item.created_at)?;
             put(fields, "updated_at", &item.updated_at)?;
@@ -529,6 +535,12 @@ fn fill_patch_fields(
                 "creator_weekly_reviews",
                 &item.creator_weekly_reviews,
             )?;
+            put(fields, "exam_campaigns", &item.exam_campaigns)?;
+            put(fields, "exam_phase_plans", &item.exam_phase_plans)?;
+            put(fields, "exam_trainings", &item.exam_trainings)?;
+            put(fields, "exam_mistakes", &item.exam_mistakes)?;
+            put(fields, "exam_mock_exams", &item.exam_mock_exams)?;
+            put(fields, "exam_reviews", &item.exam_reviews)?;
             put(fields, "attachments", &item.attachments)?;
             put(fields, "updated_at", &item.updated_at)?;
             Ok(original_body.into())
@@ -884,6 +896,12 @@ mod tests {
             creator_publications: vec![],
             creator_metrics: vec![],
             creator_weekly_reviews: vec![],
+            exam_campaigns: vec![],
+            exam_phase_plans: vec![],
+            exam_trainings: vec![],
+            exam_mistakes: vec![],
+            exam_mock_exams: vec![],
+            exam_reviews: vec![],
             card_candidates: vec![],
             knowledge_cards: vec![],
             attachments: vec![],

@@ -246,6 +246,21 @@ describe("browser development repository store contract", () => {
     await expect(repository.saveCreatorPublication(reloaded.token, { publicationId: null, contentId, platform: "douyin", status: "planned", title: "重复", copy: "不能新增第二份抖音版本", tags: [], plannedDate: "2026-08-09", publishedAt: null, url: null })).rejects.toMatchObject({ code: "validation" });
   });
 
+  it("persists an exam training loop with action time mistake mock and review evidence", async () => {
+    const storage=new MemoryStorage();const repository=new BrowserDevelopmentRepository(storage,new TestLockManager());
+    const initial=await repository.load();const project=await repository.createProject(initial.token,"2027 广东省考","真实备考");const projectId=project.snapshot.projects[0].id;
+    const note=await repository.createNote(project.token,{projectId,parentId:null,kind:"document",title:"资料分析训练笔记"});const noteId=note.snapshot.notes[0].id;
+    const campaignResult=await repository.saveExamCampaign(note.token,{campaignId:null,projectId,goalId:null,examName:"2027 广东省考",examDate:null,currentPhase:"恢复启动",primaryModule:"资料分析",status:"active"});const campaign=campaignResult.snapshot.examCampaigns[0];
+    expect(campaignResult.snapshot.examPhasePlans).toHaveLength(4);
+    const trained=await repository.recordExamTraining(campaignResult.token,{campaignId:campaign.id,date:"2026-08-05",module:"资料分析",submodule:"速算",mode:"minimum",durationMinutes:30,questionCount:5,correctCount:4,reviewedMistakeCount:1,bottleneck:"分数比较速度慢",noteId});
+    expect(trained.snapshot.examCampaigns[0].d1Date).toBe("2026-08-05");expect(trained.snapshot.actions[0].status).toBe("completed");expect(trained.snapshot.timeSessions[0].durationMinutes).toBe(30);
+    const training=trained.snapshot.examTrainings[0];const mistake=await repository.saveExamMistake(trained.token,{mistakeId:null,campaignId:campaign.id,trainingId:training.id,module:"资料分析",questionRef:"题册 01-05",errorCause:"方向判断错误",correctMethod:"先定基期方向",status:"pending",redoDate:"2026-08-08",noteId:null});
+    const mock=await repository.saveExamMockExam(mistake.token,{mockExamId:null,campaignId:campaign.id,name:"恢复阶段诊断 1",date:"2026-08-06",durationMinutes:40,questionCount:20,correctCount:15,score:75,sectionSummary:"资料分析速度不足。",nextActionIds:[]});
+    const action=await repository.createAction(mock.token,{projectId,goalId:null,title:"重做资料分析错题",sourceNoteIds:[]});
+    const review=await repository.saveExamReview(action.token,{reviewId:null,campaignId:campaign.id,scope:"weekly",periodStart:"2026-08-03",periodEnd:"2026-08-09",status:"completed",answers:["完成训练和诊断","正确率尚可但速度慢","速算方法不稳定","重做错题"],sourceTrainingIds:[training.id],sourceMistakeIds:[mistake.snapshot.examMistakes[0].id],sourceMockExamIds:[mock.snapshot.examMockExams[0].id],nextActionIds:[action.snapshot.actions.at(-1)!.id]});
+    const reloaded=await repository.load();expect(reloaded.token).toEqual(review.token);expect(reloaded.snapshot.examReviews).toHaveLength(1);expect(reloaded.snapshot.examTrainings[0].actionId).toBe(reloaded.snapshot.actions[0].id);
+  });
+
   it("validates a candidate completely before writing it", async () => {
     const storage = new MemoryStorage();
     const repository = new BrowserDevelopmentRepository(storage, new TestLockManager());

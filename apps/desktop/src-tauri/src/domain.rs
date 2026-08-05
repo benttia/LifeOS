@@ -48,6 +48,18 @@ pub struct WorkspaceSnapshot {
     #[serde(default)]
     pub creator_weekly_reviews: Vec<CreatorWeeklyReview>,
     #[serde(default)]
+    pub exam_campaigns: Vec<ExamCampaign>,
+    #[serde(default)]
+    pub exam_phase_plans: Vec<ExamPhasePlan>,
+    #[serde(default)]
+    pub exam_trainings: Vec<ExamTraining>,
+    #[serde(default)]
+    pub exam_mistakes: Vec<ExamMistake>,
+    #[serde(default)]
+    pub exam_mock_exams: Vec<ExamMockExam>,
+    #[serde(default)]
+    pub exam_reviews: Vec<ExamReview>,
+    #[serde(default)]
     pub card_candidates: Vec<CardCandidate>,
     #[serde(default)]
     pub knowledge_cards: Vec<KnowledgeCard>,
@@ -345,6 +357,113 @@ pub struct CreatorWeeklyReview {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct ExamCampaign {
+    pub id: String,
+    pub project_id: String,
+    pub goal_id: Option<String>,
+    pub exam_name: String,
+    pub exam_date: Option<String>,
+    pub current_phase: String,
+    pub primary_module: String,
+    pub d1_date: Option<String>,
+    pub status: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExamPhasePlan {
+    pub id: String,
+    pub campaign_id: String,
+    pub name: String,
+    pub sort_order: usize,
+    pub status: String,
+    pub primary_module: String,
+    pub goal: String,
+    pub entry_criteria: String,
+    pub completion_criteria: String,
+    pub start_date: Option<String>,
+    pub end_date: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExamTraining {
+    pub id: String,
+    pub campaign_id: String,
+    pub action_id: String,
+    pub time_session_id: String,
+    pub date: String,
+    pub module: String,
+    pub submodule: Option<String>,
+    pub mode: String,
+    pub duration_minutes: u32,
+    pub question_count: u32,
+    pub correct_count: u32,
+    pub reviewed_mistake_count: u32,
+    pub bottleneck: Option<String>,
+    pub note_id: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExamMistake {
+    pub id: String,
+    pub campaign_id: String,
+    pub training_id: String,
+    pub module: String,
+    pub question_ref: String,
+    pub error_cause: String,
+    pub correct_method: String,
+    pub status: String,
+    pub redo_date: Option<String>,
+    pub note_id: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExamMockExam {
+    pub id: String,
+    pub campaign_id: String,
+    pub name: String,
+    pub date: String,
+    pub duration_minutes: u32,
+    pub question_count: u32,
+    pub correct_count: u32,
+    pub score: Option<f64>,
+    pub section_summary: String,
+    pub next_action_ids: Vec<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExamReview {
+    pub id: String,
+    pub campaign_id: String,
+    pub scope: String,
+    pub period_start: String,
+    pub period_end: String,
+    pub status: String,
+    pub answers: Vec<String>,
+    pub source_training_ids: Vec<String>,
+    pub source_mistake_ids: Vec<String>,
+    pub source_mock_exam_ids: Vec<String>,
+    pub next_action_ids: Vec<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct CardCandidate {
     pub id: String,
     pub source_journal_id: String,
@@ -473,6 +592,12 @@ impl Default for WorkspaceSnapshot {
             creator_publications: vec![],
             creator_metrics: vec![],
             creator_weekly_reviews: vec![],
+            exam_campaigns: vec![],
+            exam_phase_plans: vec![],
+            exam_trainings: vec![],
+            exam_mistakes: vec![],
+            exam_mock_exams: vec![],
+            exam_reviews: vec![],
             card_candidates: vec![],
             knowledge_cards: vec![],
             attachments: vec![],
@@ -563,6 +688,24 @@ impl WorkspaceSnapshot {
         for review in &self.creator_weekly_reviews {
             register_id(&mut ids, &review.id, "创作周复盘")?;
         }
+        for campaign in &self.exam_campaigns {
+            register_id(&mut ids, &campaign.id, "备考项目")?;
+        }
+        for phase in &self.exam_phase_plans {
+            register_id(&mut ids, &phase.id, "备考阶段")?;
+        }
+        for training in &self.exam_trainings {
+            register_id(&mut ids, &training.id, "训练记录")?;
+        }
+        for mistake in &self.exam_mistakes {
+            register_id(&mut ids, &mistake.id, "错题记录")?;
+        }
+        for mock_exam in &self.exam_mock_exams {
+            register_id(&mut ids, &mock_exam.id, "模考记录")?;
+        }
+        for review in &self.exam_reviews {
+            register_id(&mut ids, &review.id, "备考复盘")?;
+        }
         for candidate in &self.card_candidates {
             register_id(&mut ids, &candidate.id, "候选卡片")?;
         }
@@ -573,6 +716,7 @@ impl WorkspaceSnapshot {
         self.validate_journal_entries()?;
         self.validate_review_entries()?;
         self.validate_creator_workspace()?;
+        self.validate_exam_workspace()?;
         self.validate_cards()?;
         for attachment in &self.attachments {
             register_id(&mut ids, &attachment.id, "附件")?;
@@ -3193,6 +3337,643 @@ impl WorkspaceSnapshot {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_exam_campaign(
+        &mut self,
+        campaign_id: Option<String>,
+        project_id: String,
+        goal_id: Option<String>,
+        exam_name: String,
+        exam_date: Option<String>,
+        current_phase: String,
+        primary_module: String,
+        status: String,
+    ) -> Result<String, String> {
+        self.require_project(&project_id)?;
+        let exam_name = required(exam_name, "目标考试", 120)?;
+        let current_phase = required(current_phase, "当前阶段", 80)?;
+        let primary_module = required(primary_module, "当前主攻模块", 80)?;
+        require_enum(&status, &["active", "paused", "completed"], "备考状态")?;
+        validate_deadline(exam_date.as_deref())?;
+        if let Some(goal_id) = &goal_id {
+            let goal = self
+                .goals
+                .iter()
+                .find(|item| item.id == *goal_id)
+                .ok_or("目标不存在")?;
+            if goal.project_id != project_id {
+                return Err("备考目标必须属于当前项目".into());
+            }
+        }
+        if self.exam_campaigns.iter().any(|item| {
+            item.project_id == project_id && campaign_id.as_deref() != Some(item.id.as_str())
+        }) {
+            return Err("同一项目只能有一个上岸作战室".into());
+        }
+        let stamp = now();
+        if let Some(campaign_id) = campaign_id {
+            let campaign = self
+                .exam_campaigns
+                .iter_mut()
+                .find(|item| item.id == campaign_id)
+                .ok_or("备考项目不存在")?;
+            if campaign.project_id != project_id {
+                return Err("备考项目创建后不能更换所属项目".into());
+            }
+            campaign.goal_id = goal_id;
+            campaign.exam_name = exam_name;
+            campaign.exam_date = exam_date;
+            campaign.current_phase = current_phase;
+            campaign.primary_module = primary_module;
+            campaign.status = status;
+            campaign.updated_at = stamp;
+            return Ok(campaign.id.clone());
+        }
+        let id = new_id("exam");
+        self.exam_campaigns.push(ExamCampaign {
+            id: id.clone(),
+            project_id,
+            goal_id,
+            exam_name,
+            exam_date,
+            current_phase,
+            primary_module,
+            d1_date: None,
+            status,
+            created_at: stamp.clone(),
+            updated_at: stamp.clone(),
+        });
+        for (sort_order, name, module, goal, entry, completion) in [
+            (
+                0,
+                "恢复启动",
+                "资料分析",
+                "建立真实学习基线",
+                "完成第一次有效训练",
+                "5个学习日、12小时、60道资料分析题和2次诊断",
+            ),
+            (
+                1,
+                "基础重建",
+                "资料分析 / 判断推理 / 数量关系",
+                "重建高收益模块基础",
+                "恢复阶段门槛达成",
+                "各主模块完成阶段小测",
+            ),
+            (
+                2,
+                "专项训练",
+                "全模块",
+                "稳定刷题与错题重做",
+                "基础重建完成",
+                "核心模块不计时正确率达到既定标准",
+            ),
+            (
+                3,
+                "限时模考",
+                "套题与申论",
+                "建立限时作答和复盘节奏",
+                "专项训练完成",
+                "形成稳定模考记录与阶段调整",
+            ),
+        ] {
+            self.exam_phase_plans.push(ExamPhasePlan {
+                id: new_id("phase"),
+                campaign_id: id.clone(),
+                name: name.into(),
+                sort_order,
+                status: if sort_order == 0 {
+                    "active".into()
+                } else {
+                    "planned".into()
+                },
+                primary_module: module.into(),
+                goal: goal.into(),
+                entry_criteria: entry.into(),
+                completion_criteria: completion.into(),
+                start_date: None,
+                end_date: None,
+                created_at: stamp.clone(),
+                updated_at: stamp.clone(),
+            });
+        }
+        Ok(id)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_exam_phase_plan(
+        &mut self,
+        phase_id: String,
+        name: String,
+        status: String,
+        primary_module: String,
+        goal: String,
+        entry_criteria: String,
+        completion_criteria: String,
+        start_date: Option<String>,
+        end_date: Option<String>,
+    ) -> Result<(), String> {
+        require_enum(&status, &["planned", "active", "completed"], "阶段状态")?;
+        validate_date_range(start_date.as_deref(), end_date.as_deref(), "阶段计划")?;
+        let phase = self
+            .exam_phase_plans
+            .iter_mut()
+            .find(|item| item.id == phase_id)
+            .ok_or("备考阶段不存在")?;
+        phase.name = required(name, "阶段名称", 80)?;
+        phase.status = status;
+        phase.primary_module = required(primary_module, "阶段主攻模块", 160)?;
+        phase.goal = required(goal, "阶段目标", 500)?;
+        phase.entry_criteria = required(entry_criteria, "进入条件", 500)?;
+        phase.completion_criteria = required(completion_criteria, "完成条件", 500)?;
+        phase.start_date = start_date;
+        phase.end_date = end_date;
+        phase.updated_at = now();
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_exam_training(
+        &mut self,
+        campaign_id: String,
+        date: String,
+        module: String,
+        submodule: Option<String>,
+        mode: String,
+        duration_minutes: u32,
+        question_count: u32,
+        correct_count: u32,
+        reviewed_mistake_count: u32,
+        bottleneck: Option<String>,
+        note_id: Option<String>,
+    ) -> Result<String, String> {
+        validate_deadline(Some(&date))?;
+        require_enum(
+            &mode,
+            &["standard", "busy", "minimum", "launch"],
+            "训练档位",
+        )?;
+        if duration_minutes == 0 || duration_minutes > 1440 {
+            return Err("训练时长必须为 1—1440 分钟".into());
+        }
+        if correct_count > question_count || reviewed_mistake_count > question_count {
+            return Err("正确题数或复盘错题数不能超过总题量".into());
+        }
+        let module = required(module, "训练模块", 80)?;
+        let submodule = clean_optional(submodule, 80)?;
+        let bottleneck = clean_optional(bottleneck, 500)?;
+        let campaign = self
+            .exam_campaigns
+            .iter()
+            .find(|item| item.id == campaign_id && item.status != "completed")
+            .ok_or("有效备考项目不存在")?
+            .clone();
+        if let Some(note_id) = &note_id {
+            self.require_source_notes(&campaign.project_id, std::slice::from_ref(note_id))?;
+        }
+        let title = format!(
+            "{} · {}训练",
+            module,
+            match mode.as_str() {
+                "standard" => "标准",
+                "busy" => "忙碌",
+                "minimum" => "最低",
+                _ => "5分钟启动",
+            }
+        );
+        let action_id = self.create_action(
+            campaign.project_id.clone(),
+            campaign.goal_id.clone(),
+            title.clone(),
+            note_id.clone().into_iter().collect(),
+        )?;
+        self.schedule_action(&action_id, Some(date.clone()), None)?;
+        let time_session_id = self.record_time_session(
+            title,
+            Some(action_id.clone()),
+            None,
+            Some(campaign.project_id.clone()),
+            date.clone(),
+            None,
+            None,
+            Some(duration_minutes),
+            "approximate".into(),
+            "manual".into(),
+            bottleneck.clone(),
+        )?;
+        self.set_action_status(&action_id, "completed".into())?;
+        let stamp = now();
+        let id = new_id("training");
+        self.exam_trainings.push(ExamTraining {
+            id: id.clone(),
+            campaign_id: campaign_id.clone(),
+            action_id,
+            time_session_id,
+            date: date.clone(),
+            module,
+            submodule,
+            mode: mode.clone(),
+            duration_minutes,
+            question_count,
+            correct_count,
+            reviewed_mistake_count,
+            bottleneck,
+            note_id,
+            created_at: stamp.clone(),
+            updated_at: stamp.clone(),
+        });
+        if mode != "launch" {
+            let campaign = self
+                .exam_campaigns
+                .iter_mut()
+                .find(|item| item.id == campaign_id)
+                .ok_or("备考项目不存在")?;
+            if campaign.d1_date.is_none() {
+                campaign.d1_date = Some(date);
+            }
+            campaign.updated_at = stamp;
+        }
+        Ok(id)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_exam_mistake(
+        &mut self,
+        mistake_id: Option<String>,
+        campaign_id: String,
+        training_id: String,
+        module: String,
+        question_ref: String,
+        error_cause: String,
+        correct_method: String,
+        status: String,
+        redo_date: Option<String>,
+        note_id: Option<String>,
+    ) -> Result<String, String> {
+        require_enum(&status, &["pending", "redo", "mastered"], "错题状态")?;
+        validate_deadline(redo_date.as_deref())?;
+        let campaign = self
+            .exam_campaigns
+            .iter()
+            .find(|item| item.id == campaign_id)
+            .ok_or("备考项目不存在")?;
+        if !self
+            .exam_trainings
+            .iter()
+            .any(|item| item.id == training_id && item.campaign_id == campaign_id)
+        {
+            return Err("错题必须关联当前备考项目的训练记录".into());
+        }
+        if let Some(note_id) = &note_id {
+            self.require_source_notes(&campaign.project_id, std::slice::from_ref(note_id))?;
+        }
+        let module = required(module, "错题模块", 80)?;
+        let question_ref = required(question_ref, "题目标识", 200)?;
+        let error_cause = required(error_cause, "错误原因", 2_000)?;
+        let correct_method = required(correct_method, "正确方法", 2_000)?;
+        let stamp = now();
+        if let Some(mistake_id) = mistake_id {
+            let item = self
+                .exam_mistakes
+                .iter_mut()
+                .find(|item| item.id == mistake_id)
+                .ok_or("错题不存在")?;
+            if item.campaign_id != campaign_id || item.training_id != training_id {
+                return Err("错题创建后不能更换备考项目或训练来源".into());
+            }
+            item.module = module;
+            item.question_ref = question_ref;
+            item.error_cause = error_cause;
+            item.correct_method = correct_method;
+            item.status = status;
+            item.redo_date = redo_date;
+            item.note_id = note_id;
+            item.updated_at = stamp;
+            return Ok(item.id.clone());
+        }
+        let id = new_id("mistake");
+        self.exam_mistakes.push(ExamMistake {
+            id: id.clone(),
+            campaign_id,
+            training_id,
+            module,
+            question_ref,
+            error_cause,
+            correct_method,
+            status,
+            redo_date,
+            note_id,
+            created_at: stamp.clone(),
+            updated_at: stamp,
+        });
+        Ok(id)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_exam_mock_exam(
+        &mut self,
+        mock_exam_id: Option<String>,
+        campaign_id: String,
+        name: String,
+        date: String,
+        duration_minutes: u32,
+        question_count: u32,
+        correct_count: u32,
+        score: Option<f64>,
+        section_summary: String,
+        next_action_ids: Vec<String>,
+    ) -> Result<String, String> {
+        let campaign = self
+            .exam_campaigns
+            .iter()
+            .find(|item| item.id == campaign_id)
+            .ok_or("备考项目不存在")?;
+        validate_deadline(Some(&date))?;
+        if duration_minutes == 0
+            || duration_minutes > 1440
+            || question_count == 0
+            || correct_count > question_count
+        {
+            return Err("模考时长或题量无效".into());
+        }
+        if score.is_some_and(|v| !v.is_finite() || !(0.0..=1000.0).contains(&v)) {
+            return Err("模考分数无效".into());
+        }
+        validate_unique_references(&next_action_ids, "模考后续行动")?;
+        if next_action_ids.iter().any(|id| {
+            !self
+                .actions
+                .iter()
+                .any(|a| a.id == *id && a.project_id == campaign.project_id)
+        }) {
+            return Err("模考后续行动必须属于当前项目".into());
+        }
+        let name = required(name, "模考名称", 120)?;
+        let section_summary = required(section_summary, "模考分项复盘", 10_000)?;
+        let stamp = now();
+        if let Some(mock_exam_id) = mock_exam_id {
+            let item = self
+                .exam_mock_exams
+                .iter_mut()
+                .find(|i| i.id == mock_exam_id)
+                .ok_or("模考记录不存在")?;
+            if item.campaign_id != campaign_id {
+                return Err("模考记录创建后不能更换备考项目".into());
+            }
+            item.name = name;
+            item.date = date;
+            item.duration_minutes = duration_minutes;
+            item.question_count = question_count;
+            item.correct_count = correct_count;
+            item.score = score;
+            item.section_summary = section_summary;
+            item.next_action_ids = next_action_ids;
+            item.updated_at = stamp;
+            return Ok(item.id.clone());
+        }
+        let id = new_id("mock");
+        self.exam_mock_exams.push(ExamMockExam {
+            id: id.clone(),
+            campaign_id,
+            name,
+            date,
+            duration_minutes,
+            question_count,
+            correct_count,
+            score,
+            section_summary,
+            next_action_ids,
+            created_at: stamp.clone(),
+            updated_at: stamp,
+        });
+        Ok(id)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_exam_review(
+        &mut self,
+        review_id: Option<String>,
+        campaign_id: String,
+        scope: String,
+        period_start: String,
+        period_end: String,
+        status: String,
+        answers: Vec<String>,
+        source_training_ids: Vec<String>,
+        source_mistake_ids: Vec<String>,
+        source_mock_exam_ids: Vec<String>,
+        next_action_ids: Vec<String>,
+    ) -> Result<String, String> {
+        let campaign = self
+            .exam_campaigns
+            .iter()
+            .find(|i| i.id == campaign_id)
+            .ok_or("备考项目不存在")?;
+        require_enum(&scope, &["weekly", "phase"], "备考复盘范围")?;
+        require_enum(&status, &["draft", "completed"], "备考复盘状态")?;
+        validate_date_range(Some(&period_start), Some(&period_end), "备考复盘")?;
+        if scope == "weekly" {
+            validate_creator_week(&period_start, &period_end)?;
+        }
+        let answers = normalize_review_answers(answers)?;
+        for (ids, label) in [
+            (&source_training_ids, "训练来源"),
+            (&source_mistake_ids, "错题来源"),
+            (&source_mock_exam_ids, "模考来源"),
+            (&next_action_ids, "下周行动"),
+        ] {
+            validate_unique_references(ids, label)?;
+        }
+        if source_training_ids.iter().any(|id| {
+            !self.exam_trainings.iter().any(|i| {
+                i.id == *id
+                    && i.campaign_id == campaign_id
+                    && i.date >= period_start
+                    && i.date <= period_end
+            })
+        }) {
+            return Err("备考复盘训练来源超出项目或周期".into());
+        }
+        if source_mistake_ids.iter().any(|id| {
+            !self
+                .exam_mistakes
+                .iter()
+                .any(|i| i.id == *id && i.campaign_id == campaign_id)
+        }) || source_mock_exam_ids.iter().any(|id| {
+            !self.exam_mock_exams.iter().any(|i| {
+                i.id == *id
+                    && i.campaign_id == campaign_id
+                    && i.date >= period_start
+                    && i.date <= period_end
+            })
+        }) {
+            return Err("备考复盘证据超出当前备考项目".into());
+        }
+        if next_action_ids.iter().any(|id| {
+            !self
+                .actions
+                .iter()
+                .any(|i| i.id == *id && i.project_id == campaign.project_id)
+        }) {
+            return Err("备考复盘行动必须属于当前项目".into());
+        }
+        if self.exam_reviews.iter().any(|i| {
+            i.campaign_id == campaign_id
+                && i.scope == scope
+                && i.period_start == period_start
+                && review_id.as_deref() != Some(i.id.as_str())
+        }) {
+            return Err("同一备考项目同一周期只能保留一篇复盘".into());
+        }
+        let stamp = now();
+        if let Some(review_id) = review_id {
+            let item = self
+                .exam_reviews
+                .iter_mut()
+                .find(|i| i.id == review_id)
+                .ok_or("备考复盘不存在")?;
+            if item.campaign_id != campaign_id
+                || item.scope != scope
+                || item.period_start != period_start
+                || item.period_end != period_end
+            {
+                return Err("备考复盘创建后不能更换范围或周期".into());
+            }
+            item.status = status;
+            item.answers = answers;
+            item.source_training_ids = source_training_ids;
+            item.source_mistake_ids = source_mistake_ids;
+            item.source_mock_exam_ids = source_mock_exam_ids;
+            item.next_action_ids = next_action_ids;
+            item.updated_at = stamp;
+            return Ok(item.id.clone());
+        }
+        let id = new_id("examreview");
+        self.exam_reviews.push(ExamReview {
+            id: id.clone(),
+            campaign_id,
+            scope,
+            period_start,
+            period_end,
+            status,
+            answers,
+            source_training_ids,
+            source_mistake_ids,
+            source_mock_exam_ids,
+            next_action_ids,
+            created_at: stamp.clone(),
+            updated_at: stamp,
+        });
+        Ok(id)
+    }
+
+    fn validate_exam_workspace(&self) -> Result<(), String> {
+        let mut projects = HashSet::new();
+        for item in &self.exam_campaigns {
+            self.require_project(&item.project_id)?;
+            if !projects.insert(item.project_id.as_str()) {
+                return Err("同一项目只能有一个上岸作战室".into());
+            }
+            required(item.exam_name.clone(), "目标考试", 120)?;
+            required(item.current_phase.clone(), "当前阶段", 80)?;
+            required(item.primary_module.clone(), "当前主攻模块", 80)?;
+            require_enum(&item.status, &["active", "paused", "completed"], "备考状态")?;
+            validate_deadline(item.exam_date.as_deref())?;
+            validate_deadline(item.d1_date.as_deref())?;
+            validate_timestamp(&item.created_at, "备考项目创建时间")?;
+            validate_timestamp(&item.updated_at, "备考项目更新时间")?;
+        }
+        for phase in &self.exam_phase_plans {
+            if !self
+                .exam_campaigns
+                .iter()
+                .any(|i| i.id == phase.campaign_id)
+            {
+                return Err("备考阶段引用了不存在的备考项目".into());
+            }
+            require_enum(
+                &phase.status,
+                &["planned", "active", "completed"],
+                "阶段状态",
+            )?;
+            validate_date_range(
+                phase.start_date.as_deref(),
+                phase.end_date.as_deref(),
+                "阶段计划",
+            )?;
+        }
+        for training in &self.exam_trainings {
+            let campaign = self
+                .exam_campaigns
+                .iter()
+                .find(|i| i.id == training.campaign_id)
+                .ok_or("训练引用了不存在的备考项目")?;
+            if !self.actions.iter().any(|i| {
+                i.id == training.action_id
+                    && i.project_id == campaign.project_id
+                    && i.status == "completed"
+            }) || !self.time_sessions.iter().any(|i| {
+                i.id == training.time_session_id
+                    && i.action_id.as_deref() == Some(training.action_id.as_str())
+            }) {
+                return Err("训练记录缺少已完成行动或实际时间".into());
+            }
+            validate_deadline(Some(&training.date))?;
+            require_enum(
+                &training.mode,
+                &["standard", "busy", "minimum", "launch"],
+                "训练档位",
+            )?;
+            if training.duration_minutes == 0
+                || training.correct_count > training.question_count
+                || training.reviewed_mistake_count > training.question_count
+            {
+                return Err("训练题量或时长无效".into());
+            }
+        }
+        for mistake in &self.exam_mistakes {
+            if !self
+                .exam_trainings
+                .iter()
+                .any(|i| i.id == mistake.training_id && i.campaign_id == mistake.campaign_id)
+            {
+                return Err("错题训练来源无效".into());
+            }
+            require_enum(
+                &mistake.status,
+                &["pending", "redo", "mastered"],
+                "错题状态",
+            )?;
+            validate_deadline(mistake.redo_date.as_deref())?;
+        }
+        for mock_exam in &self.exam_mock_exams {
+            if !self
+                .exam_campaigns
+                .iter()
+                .any(|i| i.id == mock_exam.campaign_id)
+                || mock_exam.duration_minutes == 0
+                || mock_exam.question_count == 0
+                || mock_exam.correct_count > mock_exam.question_count
+            {
+                return Err("模考记录无效".into());
+            }
+            validate_deadline(Some(&mock_exam.date))?;
+        }
+        for review in &self.exam_reviews {
+            if !self
+                .exam_campaigns
+                .iter()
+                .any(|i| i.id == review.campaign_id)
+            {
+                return Err("备考复盘引用了不存在的备考项目".into());
+            }
+            require_enum(&review.scope, &["weekly", "phase"], "备考复盘范围")?;
+            require_enum(&review.status, &["draft", "completed"], "备考复盘状态")?;
+            normalize_review_answers(review.answers.clone())?;
+        }
+        Ok(())
+    }
+
     pub fn create_card_candidate(
         &mut self,
         source_journal_id: String,
@@ -3781,6 +4562,16 @@ fn validate_deadline(value: Option<&str>) -> Result<(), String> {
     if let Some(value) = value {
         NaiveDate::parse_from_str(value, "%Y-%m-%d")
             .map_err(|_| "截止日期必须是有效的 YYYY-MM-DD 日期".to_string())?;
+    }
+    Ok(())
+}
+fn validate_date_range(start: Option<&str>, end: Option<&str>, label: &str) -> Result<(), String> {
+    validate_deadline(start)?;
+    validate_deadline(end)?;
+    if let (Some(start), Some(end)) = (start, end) {
+        if end < start {
+            return Err(format!("{label}的结束日期不能早于开始日期"));
+        }
     }
     Ok(())
 }
@@ -4895,6 +5686,118 @@ mod tests {
             )
             .unwrap_err()
             .contains("不能早于"));
+        ws.validate().unwrap();
+    }
+
+    #[test]
+    fn exam_studio_writes_training_into_action_time_mistake_mock_and_review() {
+        let mut ws = WorkspaceSnapshot::default();
+        let project = ws
+            .create_project("2027 广东省考".into(), "真实备考".into())
+            .unwrap();
+        let note = ws
+            .create_note(
+                project.clone(),
+                None,
+                "document".into(),
+                "资料分析训练笔记".into(),
+            )
+            .unwrap();
+        let goal = ws
+            .create_goal(
+                project.clone(),
+                "完成省考备考".into(),
+                "numeric".into(),
+                Some(0.0),
+                Some(100.0),
+                Some("阶段".into()),
+                None,
+                vec![note.clone()],
+            )
+            .unwrap();
+        let campaign = ws
+            .save_exam_campaign(
+                None,
+                project.clone(),
+                Some(goal),
+                "2027 广东省考".into(),
+                None,
+                "恢复启动".into(),
+                "资料分析".into(),
+                "active".into(),
+            )
+            .unwrap();
+        assert_eq!(ws.exam_phase_plans.len(), 4);
+        let training = ws
+            .record_exam_training(
+                campaign.clone(),
+                "2026-08-05".into(),
+                "资料分析".into(),
+                Some("速算".into()),
+                "minimum".into(),
+                30,
+                5,
+                4,
+                1,
+                Some("分数比较速度慢".into()),
+                Some(note),
+            )
+            .unwrap();
+        assert_eq!(ws.exam_campaigns[0].d1_date.as_deref(), Some("2026-08-05"));
+        assert_eq!(ws.actions.len(), 1);
+        assert_eq!(ws.actions[0].status, "completed");
+        assert_eq!(ws.time_sessions[0].duration_minutes, Some(30));
+        let mistake = ws
+            .save_exam_mistake(
+                None,
+                campaign.clone(),
+                training.clone(),
+                "资料分析".into(),
+                "题册 01-05".into(),
+                "基期比较方向判断错误".into(),
+                "先定基期方向，再比较分数".into(),
+                "pending".into(),
+                Some("2026-08-08".into()),
+                None,
+            )
+            .unwrap();
+        let next_action = ws
+            .create_action(project, None, "重做资料分析错题".into(), vec![])
+            .unwrap();
+        let mock_exam = ws
+            .save_exam_mock_exam(
+                None,
+                campaign.clone(),
+                "恢复阶段诊断 1".into(),
+                "2026-08-06".into(),
+                40,
+                20,
+                15,
+                Some(75.0),
+                "资料分析速度不足，判断推理较稳定。".into(),
+                vec![next_action.clone()],
+            )
+            .unwrap();
+        ws.save_exam_review(
+            None,
+            campaign,
+            "weekly".into(),
+            "2026-08-03".into(),
+            "2026-08-09".into(),
+            "completed".into(),
+            vec![
+                "完成最低模式训练和一次诊断".into(),
+                "正确率尚可但速度慢".into(),
+                "速算方法不稳定".into(),
+                "重做错题并完成第二次诊断".into(),
+            ],
+            vec![training],
+            vec![mistake],
+            vec![mock_exam],
+            vec![next_action],
+        )
+        .unwrap();
+        assert_eq!(ws.exam_reviews.len(), 1);
         ws.validate().unwrap();
     }
 }

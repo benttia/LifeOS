@@ -559,6 +559,154 @@ pub(crate) fn apply_domain_mutation(
                 next_action_ids,
             )?;
         }
+        DomainMutation::SaveExamCampaign {
+            campaign_id,
+            project_id,
+            goal_id,
+            exam_name,
+            exam_date,
+            current_phase,
+            primary_module,
+            status,
+        } => {
+            workspace.save_exam_campaign(
+                campaign_id,
+                project_id,
+                goal_id,
+                exam_name,
+                exam_date,
+                current_phase,
+                primary_module,
+                status,
+            )?;
+        }
+        DomainMutation::SaveExamPhasePlan {
+            phase_id,
+            name,
+            status,
+            primary_module,
+            goal,
+            entry_criteria,
+            completion_criteria,
+            start_date,
+            end_date,
+        } => {
+            workspace.save_exam_phase_plan(
+                phase_id,
+                name,
+                status,
+                primary_module,
+                goal,
+                entry_criteria,
+                completion_criteria,
+                start_date,
+                end_date,
+            )?;
+        }
+        DomainMutation::RecordExamTraining {
+            campaign_id,
+            date,
+            module,
+            submodule,
+            mode,
+            duration_minutes,
+            question_count,
+            correct_count,
+            reviewed_mistake_count,
+            bottleneck,
+            note_id,
+        } => {
+            workspace.record_exam_training(
+                campaign_id,
+                date,
+                module,
+                submodule,
+                mode,
+                duration_minutes,
+                question_count,
+                correct_count,
+                reviewed_mistake_count,
+                bottleneck,
+                note_id,
+            )?;
+        }
+        DomainMutation::SaveExamMistake {
+            mistake_id,
+            campaign_id,
+            training_id,
+            module,
+            question_ref,
+            error_cause,
+            correct_method,
+            status,
+            redo_date,
+            note_id,
+        } => {
+            workspace.save_exam_mistake(
+                mistake_id,
+                campaign_id,
+                training_id,
+                module,
+                question_ref,
+                error_cause,
+                correct_method,
+                status,
+                redo_date,
+                note_id,
+            )?;
+        }
+        DomainMutation::SaveExamMockExam {
+            mock_exam_id,
+            campaign_id,
+            name,
+            date,
+            duration_minutes,
+            question_count,
+            correct_count,
+            score,
+            section_summary,
+            next_action_ids,
+        } => {
+            workspace.save_exam_mock_exam(
+                mock_exam_id,
+                campaign_id,
+                name,
+                date,
+                duration_minutes,
+                question_count,
+                correct_count,
+                score,
+                section_summary,
+                next_action_ids,
+            )?;
+        }
+        DomainMutation::SaveExamReview {
+            review_id,
+            campaign_id,
+            scope,
+            period_start,
+            period_end,
+            status,
+            answers,
+            source_training_ids,
+            source_mistake_ids,
+            source_mock_exam_ids,
+            next_action_ids,
+        } => {
+            workspace.save_exam_review(
+                review_id,
+                campaign_id,
+                scope,
+                period_start,
+                period_end,
+                status,
+                answers,
+                source_training_ids,
+                source_mistake_ids,
+                source_mock_exam_ids,
+                next_action_ids,
+            )?;
+        }
         DomainMutation::CreateCardCandidate {
             source_journal_id,
             source_prompt_index,

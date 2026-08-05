@@ -1,0 +1,5 @@
+.exam-panel header button.primary {
+  background: var(--exam);
+  border-color: var(--exam);
+  color: #fff;
+}

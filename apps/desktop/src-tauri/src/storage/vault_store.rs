@@ -1353,6 +1353,105 @@ mod tests {
                 },
             )
             .unwrap();
+        loaded = fixture
+            .store
+            .mutate(
+                loaded.token,
+                DomainMutation::SaveExamCampaign {
+                    campaign_id: None,
+                    project_id: fixture.project_id.clone(),
+                    goal_id: Some(fixture.goal_id.clone()),
+                    exam_name: "2027 广东省考".into(),
+                    exam_date: None,
+                    current_phase: "恢复启动".into(),
+                    primary_module: "资料分析".into(),
+                    status: "active".into(),
+                },
+            )
+            .unwrap();
+        let exam_campaign_id = loaded.snapshot.exam_campaigns[0].id.clone();
+        loaded = fixture
+            .store
+            .mutate(
+                loaded.token,
+                DomainMutation::RecordExamTraining {
+                    campaign_id: exam_campaign_id.clone(),
+                    date: "2026-08-05".into(),
+                    module: "资料分析".into(),
+                    submodule: Some("速算".into()),
+                    mode: "minimum".into(),
+                    duration_minutes: 30,
+                    question_count: 5,
+                    correct_count: 4,
+                    reviewed_mistake_count: 1,
+                    bottleneck: Some("分数比较速度慢".into()),
+                    note_id: Some(fixture.note_id.clone()),
+                },
+            )
+            .unwrap();
+        let exam_training_id = loaded.snapshot.exam_trainings[0].id.clone();
+        loaded = fixture
+            .store
+            .mutate(
+                loaded.token,
+                DomainMutation::SaveExamMistake {
+                    mistake_id: None,
+                    campaign_id: exam_campaign_id.clone(),
+                    training_id: exam_training_id.clone(),
+                    module: "资料分析".into(),
+                    question_ref: "题册 01-05".into(),
+                    error_cause: "方向判断错误".into(),
+                    correct_method: "先定基期方向".into(),
+                    status: "pending".into(),
+                    redo_date: Some("2026-08-08".into()),
+                    note_id: None,
+                },
+            )
+            .unwrap();
+        let exam_mistake_id = loaded.snapshot.exam_mistakes[0].id.clone();
+        loaded = fixture
+            .store
+            .mutate(
+                loaded.token,
+                DomainMutation::SaveExamMockExam {
+                    mock_exam_id: None,
+                    campaign_id: exam_campaign_id.clone(),
+                    name: "恢复阶段诊断 1".into(),
+                    date: "2026-08-06".into(),
+                    duration_minutes: 40,
+                    question_count: 20,
+                    correct_count: 15,
+                    score: Some(75.0),
+                    section_summary: "资料分析速度不足。".into(),
+                    next_action_ids: vec![fixture.action_id.clone()],
+                },
+            )
+            .unwrap();
+        let exam_mock_id = loaded.snapshot.exam_mock_exams[0].id.clone();
+        loaded = fixture
+            .store
+            .mutate(
+                loaded.token,
+                DomainMutation::SaveExamReview {
+                    review_id: None,
+                    campaign_id: exam_campaign_id,
+                    scope: "weekly".into(),
+                    period_start: "2026-08-03".into(),
+                    period_end: "2026-08-09".into(),
+                    status: "completed".into(),
+                    answers: vec![
+                        "完成训练和诊断".into(),
+                        "正确率尚可但速度慢".into(),
+                        "速算方法不稳定".into(),
+                        "重做错题".into(),
+                    ],
+                    source_training_ids: vec![exam_training_id],
+                    source_mistake_ids: vec![exam_mistake_id],
+                    source_mock_exam_ids: vec![exam_mock_id],
+                    next_action_ids: vec![fixture.action_id.clone()],
+                },
+            )
+            .unwrap();
         assert!(fixture
             .vault_path
             .join(format!(
@@ -1409,6 +1508,12 @@ mod tests {
             restarted.snapshot.creator_weekly_reviews[0].status,
             "completed"
         );
+        assert_eq!(restarted.snapshot.exam_campaigns.len(), 1);
+        assert_eq!(restarted.snapshot.exam_phase_plans.len(), 4);
+        assert_eq!(restarted.snapshot.exam_trainings.len(), 1);
+        assert_eq!(restarted.snapshot.exam_mistakes.len(), 1);
+        assert_eq!(restarted.snapshot.exam_mock_exams.len(), 1);
+        assert_eq!(restarted.snapshot.exam_reviews[0].status, "completed");
     }
 
     #[test]

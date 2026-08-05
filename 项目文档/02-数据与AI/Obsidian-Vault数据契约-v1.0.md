@@ -67,7 +67,7 @@ revision: 1
 
 | 对象 | Frontmatter | Markdown 正文 |
 |---|---|---|
-| Workspace | schema、ID、name、workflows、time/finance/habit 数组、creator_contents、creator_publications、creator_metrics、creator_weekly_reviews、revision、时间 | 可读说明；不保存派生统计、看板副本、时间汇总、预算实际额或账户余额 |
+| Workspace | schema、ID、name、workflows、time/finance/habit 数组、creator_*、exam_*、revision、时间 | 可读说明；不保存派生统计、看板副本、时间汇总、预算实际额或账户余额 |
 | Project | ID、workspace_id、name、status、workflow_id、current_stage_id、时间、revision | 项目说明 description |
 | Note | ID、project_id、parent_id、kind、sort_order、title、时间、revision | 文档 content；文件夹正文为空 |
 | Goal | ID、project_id、type、status、数值、单位、期限、source_note_ids、时间、revision | 可选人工备注，首版不映射领域字段 |
@@ -84,6 +84,7 @@ revision: 1
 - 当前财务闭环将账户、分类、项目预算和流水作为 `workspace.md` 受管 YAML 数组，使用同一 StoreToken、事务 journal 和恢复路径。金额以分保存，预算实际额、月收支、账期消费、账户余额和净资产均由有效流水派生；达到分页阈值后只允许版本化迁移为月文件，不能并行双写。
 - 当前习惯闭环将习惯配置、同日唯一结果和暂停区间分别作为 `workspace.md` 的 `habits`、`habit_logs`、`habit_pauses` 受管 YAML 数组，使用同一 StoreToken、事务 journal 和恢复路径。累计天数、最近 30 天五状态与周目标统计全部派生；达到分页阈值后只允许版本化迁移为月文件，不能并行双写。
 - 个人创作室首版将母内容元数据、双平台版本、手动指标快照和周复盘分别作为 `workspace.md` 的 `creator_contents`、`creator_publications`、`creator_metrics`、`creator_weekly_reviews` 受管 YAML 数组。实际稿件和素材正文继续保存在项目 Note 文件；周复盘下一步复用项目 Action。百日进度、库存统计和指标汇总均实时派生，不写入重复字段。
+- 上岸作战室首版将考试配置、阶段路线、训练、错题、模考和备考复盘分别作为 `workspace.md` 的 `exam_campaigns`、`exam_phase_plans`、`exam_trainings`、`exam_mistakes`、`exam_mock_exams`、`exam_reviews` 受管 YAML 数组。训练保存稳定的 Action 与 TimeSession 引用；备考笔记继续保存在项目 Note 文件。模块正确率、学习日、有效学时和门槛完成度全部实时派生。
 - 基础日记使用独立路径 `日记/YYYY/MM/YYYY-MM-DD.md` 和 `lifeos.journal/v1`。frontmatter 保存稳定 ID、日期、可选心情/能量、问题版本、草稿/完成状态与时间戳；正文按七个固定二级标题保存回答。日期、问题版本和工作区关系不可在原地修改，外部修改由文件哈希与 StoreToken 冲突检查拦截。
 - 月度复盘使用 `复盘/月度/YYYY-MM--<review_id>.md`，项目复盘使用 `复盘/项目/<project_id>/YYYY-MM--<review_id>.md`，schema 均为 `lifeos.review/v1`。范围、周期、项目和问题版本属于冻结身份字段；正文按四个固定二级标题保存人工回答，frontmatter 保存日记、文档和正式卡片来源 ID。
 - 手动候选卡片保存于 `10-卡片盒/候选卡片/<candidate_id>.md`，schema 为 `lifeos.card-candidate/v1`；正式卡片按类型进入 `10-卡片盒/观点卡片|概念卡片|方法卡片/`，schema 为 `lifeos.knowledge-card/v1`。来源日记、问题序号、原文摘录和候选关系属于冻结身份字段；接受候选与创建正式卡片必须在同一文件事务中完成。

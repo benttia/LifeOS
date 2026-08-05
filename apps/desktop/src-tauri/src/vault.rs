@@ -6,7 +6,8 @@
 use crate::{
     domain::{
         Action, Attachment, CardCandidate, CreatorContent, CreatorMetricSnapshot,
-        CreatorPublication, CreatorWeeklyReview, FinanceAccount, FinanceCategory,
+        CreatorPublication, CreatorWeeklyReview, ExamCampaign, ExamMistake, ExamMockExam,
+        ExamPhasePlan, ExamReview, ExamTraining, FinanceAccount, FinanceCategory,
         FinanceTransaction, Goal, Habit, HabitLog, HabitPause, JournalEntry, KnowledgeCard, Note,
         Project, ProjectBudget, ReviewEntry, TimePlan, TimeSession, Workflow, WorkspaceSnapshot,
     },
@@ -528,6 +529,12 @@ pub fn rebuild_workspace(root: &VaultRoot) -> Result<WorkspaceSnapshot, String> 
             "creator_weekly_reviews",
             "创作周复盘",
         )?,
+        exam_campaigns: yaml_list_field(&workspace, "exam_campaigns", "备考项目")?,
+        exam_phase_plans: yaml_list_field(&workspace, "exam_phase_plans", "备考阶段")?,
+        exam_trainings: yaml_list_field(&workspace, "exam_trainings", "训练记录")?,
+        exam_mistakes: yaml_list_field(&workspace, "exam_mistakes", "错题记录")?,
+        exam_mock_exams: yaml_list_field(&workspace, "exam_mock_exams", "模考记录")?,
+        exam_reviews: yaml_list_field(&workspace, "exam_reviews", "备考复盘")?,
         card_candidates: Vec::new(),
         knowledge_cards: Vec::new(),
         attachments: attachment_vec_field(&workspace, "attachments")?,
@@ -972,6 +979,18 @@ fn validate_candidate_snapshot(
                 "creator_weekly_reviews",
                 "创作周复盘",
             )?;
+            snapshot.exam_campaigns =
+                yaml_list_field::<ExamCampaign>(pending, "exam_campaigns", "备考项目")?;
+            snapshot.exam_phase_plans =
+                yaml_list_field::<ExamPhasePlan>(pending, "exam_phase_plans", "备考阶段")?;
+            snapshot.exam_trainings =
+                yaml_list_field::<ExamTraining>(pending, "exam_trainings", "训练记录")?;
+            snapshot.exam_mistakes =
+                yaml_list_field::<ExamMistake>(pending, "exam_mistakes", "错题记录")?;
+            snapshot.exam_mock_exams =
+                yaml_list_field::<ExamMockExam>(pending, "exam_mock_exams", "模考记录")?;
+            snapshot.exam_reviews =
+                yaml_list_field::<ExamReview>(pending, "exam_reviews", "备考复盘")?;
             snapshot.attachments = attachment_vec_field(pending, "attachments")?;
             snapshot.created_at = string_field(pending, "created_at")?;
             snapshot.updated_at = string_field(pending, "updated_at")?;
@@ -1206,6 +1225,12 @@ fn planned_workspace(snapshot: &WorkspaceSnapshot) -> Result<PlannedFile, String
             "creator_weekly_reviews",
             yaml(&snapshot.creator_weekly_reviews)?,
         ),
+        ("exam_campaigns", yaml(&snapshot.exam_campaigns)?),
+        ("exam_phase_plans", yaml(&snapshot.exam_phase_plans)?),
+        ("exam_trainings", yaml(&snapshot.exam_trainings)?),
+        ("exam_mistakes", yaml(&snapshot.exam_mistakes)?),
+        ("exam_mock_exams", yaml(&snapshot.exam_mock_exams)?),
+        ("exam_reviews", yaml(&snapshot.exam_reviews)?),
         ("attachments", yaml(&snapshot.attachments)?),
         ("revision", yaml(snapshot.revision)?),
         ("created_at", yaml(&snapshot.created_at)?),
