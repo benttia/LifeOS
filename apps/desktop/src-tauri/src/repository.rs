@@ -739,6 +739,41 @@ mod tests {
         assert_eq!(temp_files, 0);
     }
 
+    #[test]
+    fn backup_rotation_failure_preserves_current_workspace_bytes() {
+        let directory = tempfile::tempdir().unwrap();
+        let repository = WorkspaceRepository::new(directory.path());
+        for revision in 0..4 {
+            repository
+                .mutate(revision, |workspace| {
+                    workspace.create_project(format!("稳定项目 {revision}"), String::new())?;
+                    Ok(())
+                })
+                .unwrap();
+        }
+        let current_before = fs::read(&repository.path).unwrap();
+        let oldest_backup = repository.backup_path(BACKUP_COUNT);
+        fs::remove_file(&oldest_backup).unwrap();
+        fs::create_dir(&oldest_backup).unwrap();
+
+        let error = repository
+            .mutate(4, |workspace| {
+                workspace.create_project("不得写入".into(), String::new())?;
+                Ok(())
+            })
+            .unwrap_err();
+
+        assert!(error.contains("无法轮换最旧备份"));
+        assert_eq!(fs::read(&repository.path).unwrap(), current_before);
+        assert_eq!(repository.load().unwrap().revision, 4);
+        assert!(!repository
+            .load()
+            .unwrap()
+            .projects
+            .iter()
+            .any(|project| project.name == "不得写入"));
+    }
+
     #[cfg(unix)]
     #[test]
     fn recovers_lock_left_by_terminated_process() {

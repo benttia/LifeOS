@@ -1,12 +1,17 @@
 {
   "name": "lifeos-workspace",
   "private": true,
+  "packageManager": "pnpm@10.33.0",
   "scripts": {
     "dev": "pnpm --filter @lifeos/desktop dev",
     "build": "pnpm --filter @lifeos/desktop build",
     "test": "pnpm --filter @lifeos/desktop test",
     "check": "pnpm --filter @lifeos/desktop check",
     "tauri": "pnpm --filter @lifeos/desktop tauri",
-    "package:macos": "bash scripts/build-macos-dmg.sh"
+    "package:macos": "bash scripts/build-macos-dmg.sh",
+    "package:macos:unsigned": "bash scripts/build-macos-app-unsigned.sh",
+    "verify:offline": "node scripts/verify-offline-boundary.mjs",
+    "verify:resilience": "bash scripts/run-resilience-suite.sh",
+    "stability:gate": "pnpm verify:offline && pnpm check && pnpm verify:resilience"
   }
 }
