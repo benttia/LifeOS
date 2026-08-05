@@ -5,11 +5,12 @@
 
 use crate::{
     domain::{
-        Action, Attachment, CardCandidate, CreatorContent, CreatorMetricSnapshot,
-        CreatorPublication, CreatorWeeklyReview, ExamCampaign, ExamMistake, ExamMockExam,
-        ExamPhasePlan, ExamReview, ExamTraining, FinanceAccount, FinanceCategory,
-        FinanceTransaction, Goal, Habit, HabitLog, HabitPause, JournalEntry, KnowledgeCard, Note,
-        Project, ProjectBudget, ReviewEntry, TimePlan, TimeSession, Workflow, WorkspaceSnapshot,
+        Action, Attachment, BeautyProfile, BeautyReview, BeautyTraining, CardCandidate,
+        CreatorContent, CreatorMetricSnapshot, CreatorPublication, CreatorWeeklyReview,
+        ExamCampaign, ExamMistake, ExamMockExam, ExamPhasePlan, ExamReview, ExamTraining,
+        FinanceAccount, FinanceCategory, FinanceTransaction, Goal, Habit, HabitLog, HabitPause,
+        HealthPhoto, JournalEntry, KnowledgeCard, Note, PostureItem, Project, ProjectBudget,
+        ReviewEntry, TimePlan, TimeSession, WeightEntry, Workflow, WorkspaceSnapshot,
     },
     storage::transaction::{with_guard, VaultTransactionGuard},
 };
@@ -535,6 +536,12 @@ pub fn rebuild_workspace(root: &VaultRoot) -> Result<WorkspaceSnapshot, String> 
         exam_mistakes: yaml_list_field(&workspace, "exam_mistakes", "错题记录")?,
         exam_mock_exams: yaml_list_field(&workspace, "exam_mock_exams", "模考记录")?,
         exam_reviews: yaml_list_field(&workspace, "exam_reviews", "备考复盘")?,
+        beauty_profiles: yaml_list_field(&workspace, "beauty_profiles", "健康档案")?,
+        weight_entries: yaml_list_field(&workspace, "weight_entries", "体重记录")?,
+        posture_items: yaml_list_field(&workspace, "posture_items", "体态项目")?,
+        beauty_trainings: yaml_list_field(&workspace, "beauty_trainings", "健康训练")?,
+        health_photos: yaml_list_field(&workspace, "health_photos", "健康照片")?,
+        beauty_reviews: yaml_list_field(&workspace, "beauty_reviews", "健康复盘")?,
         card_candidates: Vec::new(),
         knowledge_cards: Vec::new(),
         attachments: attachment_vec_field(&workspace, "attachments")?,
@@ -991,6 +998,18 @@ fn validate_candidate_snapshot(
                 yaml_list_field::<ExamMockExam>(pending, "exam_mock_exams", "模考记录")?;
             snapshot.exam_reviews =
                 yaml_list_field::<ExamReview>(pending, "exam_reviews", "备考复盘")?;
+            snapshot.beauty_profiles =
+                yaml_list_field::<BeautyProfile>(pending, "beauty_profiles", "健康档案")?;
+            snapshot.weight_entries =
+                yaml_list_field::<WeightEntry>(pending, "weight_entries", "体重记录")?;
+            snapshot.posture_items =
+                yaml_list_field::<PostureItem>(pending, "posture_items", "体态项目")?;
+            snapshot.beauty_trainings =
+                yaml_list_field::<BeautyTraining>(pending, "beauty_trainings", "健康训练")?;
+            snapshot.health_photos =
+                yaml_list_field::<HealthPhoto>(pending, "health_photos", "健康照片")?;
+            snapshot.beauty_reviews =
+                yaml_list_field::<BeautyReview>(pending, "beauty_reviews", "健康复盘")?;
             snapshot.attachments = attachment_vec_field(pending, "attachments")?;
             snapshot.created_at = string_field(pending, "created_at")?;
             snapshot.updated_at = string_field(pending, "updated_at")?;
@@ -1231,6 +1250,12 @@ fn planned_workspace(snapshot: &WorkspaceSnapshot) -> Result<PlannedFile, String
         ("exam_mistakes", yaml(&snapshot.exam_mistakes)?),
         ("exam_mock_exams", yaml(&snapshot.exam_mock_exams)?),
         ("exam_reviews", yaml(&snapshot.exam_reviews)?),
+        ("beauty_profiles", yaml(&snapshot.beauty_profiles)?),
+        ("weight_entries", yaml(&snapshot.weight_entries)?),
+        ("posture_items", yaml(&snapshot.posture_items)?),
+        ("beauty_trainings", yaml(&snapshot.beauty_trainings)?),
+        ("health_photos", yaml(&snapshot.health_photos)?),
+        ("beauty_reviews", yaml(&snapshot.beauty_reviews)?),
         ("attachments", yaml(&snapshot.attachments)?),
         ("revision", yaml(snapshot.revision)?),
         ("created_at", yaml(&snapshot.created_at)?),

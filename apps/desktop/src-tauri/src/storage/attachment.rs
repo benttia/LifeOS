@@ -37,6 +37,37 @@ struct AttachmentImportJournal {
 
 impl PreparedAttachment {
     pub fn from_source(source: &Path, project_id: &str, note_id: &str) -> Result<Self, StoreError> {
+        Self::from_source_in(source, project_id, note_id, None)
+    }
+
+    pub fn from_health_source(
+        source: &Path,
+        project_id: &str,
+        note_id: &str,
+        date: &str,
+        stage: &str,
+        view: &str,
+    ) -> Result<Self, StoreError> {
+        if date.len() != 10
+            || !date.chars().enumerate().all(|(index, value)| {
+                matches!(index, 4 | 7) && value == '-'
+                    || !matches!(index, 4 | 7) && value.is_ascii_digit()
+            })
+        {
+            return Err(StoreError::Validation("健康照片日期格式无效".into()));
+        }
+        let safe_stage = safe_file_name(stage);
+        let safe_view = safe_file_name(view);
+        let prefix = format!("90-附件/LifeOS/健康进度照片/{date}/{safe_stage}/{safe_view}");
+        Self::from_source_in(source, project_id, note_id, Some(&prefix))
+    }
+
+    fn from_source_in(
+        source: &Path,
+        project_id: &str,
+        note_id: &str,
+        relative_prefix: Option<&str>,
+    ) -> Result<Self, StoreError> {
         if !source.is_absolute() {
             return Err(StoreError::Validation("附件源路径必须是绝对路径".into()));
         }
@@ -65,7 +96,10 @@ impl PreparedAttachment {
         }
         let id = format!("att_{}", Ulid::new());
         let stored_name = safe_file_name(&file_name);
-        let relative_path = format!("90-附件/LifeOS/项目附件/{project_id}/{id}--{stored_name}");
+        let relative_path = match relative_prefix {
+            Some(prefix) => format!("{prefix}/{id}--{stored_name}"),
+            None => format!("90-附件/LifeOS/项目附件/{project_id}/{id}--{stored_name}"),
+        };
         let sha256 = hash_file(&canonical)?;
         Ok(Self {
             metadata: Attachment {
@@ -487,6 +521,27 @@ mod tests {
         let path = installed.path.clone();
         installed.rollback(&prepared.metadata.sha256).unwrap();
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn health_photo_uses_private_date_stage_and_view_path() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("正面照片.jpg");
+        fs::write(&source, b"private photo").unwrap();
+        let prepared = PreparedAttachment::from_health_source(
+            &source,
+            "prj_1",
+            "note_1",
+            "2026-08-05",
+            "建立基线",
+            "front",
+        )
+        .unwrap();
+        assert!(prepared
+            .metadata
+            .relative_path
+            .starts_with("90-附件/LifeOS/健康进度照片/2026-08-05/建立基线/front/"));
+        assert_eq!(prepared.metadata.media_type.as_deref(), Some("image/jpeg"));
     }
 
     #[cfg(unix)]

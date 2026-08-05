@@ -379,6 +379,12 @@ fn fill_new_fields(
             put(fields, "exam_mistakes", &item.exam_mistakes)?;
             put(fields, "exam_mock_exams", &item.exam_mock_exams)?;
             put(fields, "exam_reviews", &item.exam_reviews)?;
+            put(fields, "beauty_profiles", &item.beauty_profiles)?;
+            put(fields, "weight_entries", &item.weight_entries)?;
+            put(fields, "posture_items", &item.posture_items)?;
+            put(fields, "beauty_trainings", &item.beauty_trainings)?;
+            put(fields, "health_photos", &item.health_photos)?;
+            put(fields, "beauty_reviews", &item.beauty_reviews)?;
             put(fields, "attachments", &item.attachments)?;
             put(fields, "created_at", &item.created_at)?;
             put(fields, "updated_at", &item.updated_at)?;
@@ -541,6 +547,12 @@ fn fill_patch_fields(
             put(fields, "exam_mistakes", &item.exam_mistakes)?;
             put(fields, "exam_mock_exams", &item.exam_mock_exams)?;
             put(fields, "exam_reviews", &item.exam_reviews)?;
+            put(fields, "beauty_profiles", &item.beauty_profiles)?;
+            put(fields, "weight_entries", &item.weight_entries)?;
+            put(fields, "posture_items", &item.posture_items)?;
+            put(fields, "beauty_trainings", &item.beauty_trainings)?;
+            put(fields, "health_photos", &item.health_photos)?;
+            put(fields, "beauty_reviews", &item.beauty_reviews)?;
             put(fields, "attachments", &item.attachments)?;
             put(fields, "updated_at", &item.updated_at)?;
             Ok(original_body.into())
@@ -902,6 +914,12 @@ mod tests {
             exam_mistakes: vec![],
             exam_mock_exams: vec![],
             exam_reviews: vec![],
+            beauty_profiles: vec![],
+            weight_entries: vec![],
+            posture_items: vec![],
+            beauty_trainings: vec![],
+            health_photos: vec![],
+            beauty_reviews: vec![],
             card_candidates: vec![],
             knowledge_cards: vec![],
             attachments: vec![],

@@ -1452,6 +1452,97 @@ mod tests {
                 },
             )
             .unwrap();
+        loaded = fixture
+            .store
+            .mutate(
+                loaded.token,
+                DomainMutation::SaveBeautyProfile {
+                    profile_id: None,
+                    project_id: fixture.project_id.clone(),
+                    goal_id: Some(fixture.goal_id.clone()),
+                    target_weight_kg: 45.0,
+                    current_theme: "增重与体态重建".into(),
+                    current_stage: "建立真实基线".into(),
+                    status: "active".into(),
+                },
+            )
+            .unwrap();
+        let beauty_profile_id = loaded.snapshot.beauty_profiles[0].id.clone();
+        loaded = fixture
+            .store
+            .mutate(
+                loaded.token,
+                DomainMutation::SaveWeightEntry {
+                    entry_id: None,
+                    profile_id: beauty_profile_id.clone(),
+                    date: "2026-08-05".into(),
+                    weight_kg: 38.5,
+                    appetite: Some(4),
+                    energy: Some(3),
+                    note: Some("食欲稳定".into()),
+                },
+            )
+            .unwrap();
+        let weight_id = loaded.snapshot.weight_entries[0].id.clone();
+        loaded = fixture
+            .store
+            .mutate(
+                loaded.token,
+                DomainMutation::SavePostureItem {
+                    item_id: None,
+                    profile_id: beauty_profile_id.clone(),
+                    name: "头前引".into(),
+                    status: "active".into(),
+                    current_stage: "建立主观基线".into(),
+                    plan: "记录颈肩感受".into(),
+                    frequency: "每周 3 次".into(),
+                    subjective: Some("久坐后紧张".into()),
+                    professional_note: None,
+                    assessment_date: None,
+                    next_review_date: Some("2026-08-09".into()),
+                },
+            )
+            .unwrap();
+        loaded = fixture
+            .store
+            .mutate(
+                loaded.token,
+                DomainMutation::RecordBeautyTraining {
+                    profile_id: beauty_profile_id.clone(),
+                    date: "2026-08-05".into(),
+                    kind: "posture".into(),
+                    theme: "颈肩与核心激活".into(),
+                    duration_minutes: 35,
+                    intensity: Some(3),
+                    subjective: Some("训练后更放松".into()),
+                    note_id: Some(fixture.note_id.clone()),
+                },
+            )
+            .unwrap();
+        let beauty_training_id = loaded.snapshot.beauty_trainings[0].id.clone();
+        loaded = fixture
+            .store
+            .mutate(
+                loaded.token,
+                DomainMutation::SaveBeautyReview {
+                    review_id: None,
+                    profile_id: beauty_profile_id,
+                    period_start: "2026-08-03".into(),
+                    period_end: "2026-08-09".into(),
+                    status: "completed".into(),
+                    answers: vec![
+                        "建立体重基线".into(),
+                        "完成一次训练".into(),
+                        "继续观察久坐紧张".into(),
+                        "完成三次训练".into(),
+                    ],
+                    source_weight_entry_ids: vec![weight_id],
+                    source_training_ids: vec![beauty_training_id],
+                    source_photo_ids: vec![],
+                    next_action_ids: vec![fixture.action_id.clone()],
+                },
+            )
+            .unwrap();
         assert!(fixture
             .vault_path
             .join(format!(
@@ -1514,6 +1605,11 @@ mod tests {
         assert_eq!(restarted.snapshot.exam_mistakes.len(), 1);
         assert_eq!(restarted.snapshot.exam_mock_exams.len(), 1);
         assert_eq!(restarted.snapshot.exam_reviews[0].status, "completed");
+        assert_eq!(restarted.snapshot.beauty_profiles.len(), 1);
+        assert_eq!(restarted.snapshot.weight_entries.len(), 1);
+        assert_eq!(restarted.snapshot.posture_items.len(), 1);
+        assert_eq!(restarted.snapshot.beauty_trainings.len(), 1);
+        assert_eq!(restarted.snapshot.beauty_reviews[0].status, "completed");
     }
 
     #[test]

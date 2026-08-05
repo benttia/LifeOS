@@ -707,6 +707,147 @@ pub(crate) fn apply_domain_mutation(
                 next_action_ids,
             )?;
         }
+        DomainMutation::SaveBeautyProfile {
+            profile_id,
+            project_id,
+            goal_id,
+            target_weight_kg,
+            current_theme,
+            current_stage,
+            status,
+        } => {
+            workspace.save_beauty_profile(
+                profile_id,
+                project_id,
+                goal_id,
+                target_weight_kg,
+                current_theme,
+                current_stage,
+                status,
+            )?;
+        }
+        DomainMutation::SaveWeightEntry {
+            entry_id,
+            profile_id,
+            date,
+            weight_kg,
+            appetite,
+            energy,
+            note,
+        } => {
+            workspace.save_weight_entry(
+                entry_id, profile_id, date, weight_kg, appetite, energy, note,
+            )?;
+        }
+        DomainMutation::SavePostureItem {
+            item_id,
+            profile_id,
+            name,
+            status,
+            current_stage,
+            plan,
+            frequency,
+            subjective,
+            professional_note,
+            assessment_date,
+            next_review_date,
+        } => {
+            workspace.save_posture_item(
+                item_id,
+                profile_id,
+                name,
+                status,
+                current_stage,
+                plan,
+                frequency,
+                subjective,
+                professional_note,
+                assessment_date,
+                next_review_date,
+            )?;
+        }
+        DomainMutation::RecordBeautyTraining {
+            profile_id,
+            date,
+            kind,
+            theme,
+            duration_minutes,
+            intensity,
+            subjective,
+            note_id,
+        } => {
+            workspace.record_beauty_training(
+                profile_id,
+                date,
+                kind,
+                theme,
+                duration_minutes,
+                intensity,
+                subjective,
+                note_id,
+            )?;
+        }
+        DomainMutation::AddHealthPhotoWithAttachment {
+            profile_id,
+            date,
+            stage,
+            view,
+            weight_kg,
+            observation,
+            attachment_id,
+            project_id,
+            note_id,
+            file_name,
+            media_type,
+            byte_size,
+            sha256,
+            relative_path,
+        } => {
+            workspace.add_attachment(
+                attachment_id.clone(),
+                project_id,
+                note_id,
+                file_name,
+                media_type,
+                byte_size,
+                sha256,
+                relative_path,
+            )?;
+            workspace.add_health_photo(
+                profile_id,
+                attachment_id,
+                date,
+                stage,
+                view,
+                weight_kg,
+                observation,
+            )?;
+        }
+        DomainMutation::SaveBeautyReview {
+            review_id,
+            profile_id,
+            period_start,
+            period_end,
+            status,
+            answers,
+            source_weight_entry_ids,
+            source_training_ids,
+            source_photo_ids,
+            next_action_ids,
+        } => {
+            workspace.save_beauty_review(
+                review_id,
+                profile_id,
+                period_start,
+                period_end,
+                status,
+                answers,
+                source_weight_entry_ids,
+                source_training_ids,
+                source_photo_ids,
+                next_action_ids,
+            )?;
+        }
         DomainMutation::CreateCardCandidate {
             source_journal_id,
             source_prompt_index,

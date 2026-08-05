@@ -35,6 +35,8 @@ supersedes: MVP核心数据契约-v0.1 的项目、笔记、目标、任务章�
         └── 行动/<slug>--<action-id>.md
 └── 90-附件/LifeOS/项目附件/
     └── <project-id>/<attachment-id>--<safe-name>
+└── 90-附件/LifeOS/健康进度照片/
+    └── <YYYY-MM-DD>/<stage>/<view>/<attachment-id>--<safe-name>
 ```
 
 - 文件夹笔记使用目录中的 `_目录.md` 保存实体信息；文档笔记使用普通 `.md`。
@@ -85,6 +87,7 @@ revision: 1
 - 当前习惯闭环将习惯配置、同日唯一结果和暂停区间分别作为 `workspace.md` 的 `habits`、`habit_logs`、`habit_pauses` 受管 YAML 数组，使用同一 StoreToken、事务 journal 和恢复路径。累计天数、最近 30 天五状态与周目标统计全部派生；达到分页阈值后只允许版本化迁移为月文件，不能并行双写。
 - 个人创作室首版将母内容元数据、双平台版本、手动指标快照和周复盘分别作为 `workspace.md` 的 `creator_contents`、`creator_publications`、`creator_metrics`、`creator_weekly_reviews` 受管 YAML 数组。实际稿件和素材正文继续保存在项目 Note 文件；周复盘下一步复用项目 Action。百日进度、库存统计和指标汇总均实时派生，不写入重复字段。
 - 上岸作战室首版将考试配置、阶段路线、训练、错题、模考和备考复盘分别作为 `workspace.md` 的 `exam_campaigns`、`exam_phase_plans`、`exam_trainings`、`exam_mistakes`、`exam_mock_exams`、`exam_reviews` 受管 YAML 数组。训练保存稳定的 Action 与 TimeSession 引用；备考笔记继续保存在项目 Note 文件。模块正确率、学习日、有效学时和门槛完成度全部实时派生。
+- 变美训练营首版将项目健康档案、体重、体态、训练、照片和周期复盘分别作为 `workspace.md` 的 `beauty_profiles`、`weight_entries`、`posture_items`、`beauty_trainings`、`health_photos`、`beauty_reviews` 受管 YAML 数组。训练保存稳定的 Action 与 TimeSession 引用；健康照片必须关联同项目文档与受管附件，调理状态直接复用全局 `habit_logs`。目标差距、阶段变化和训练投入全部实时派生。
 - 基础日记使用独立路径 `日记/YYYY/MM/YYYY-MM-DD.md` 和 `lifeos.journal/v1`。frontmatter 保存稳定 ID、日期、可选心情/能量、问题版本、草稿/完成状态与时间戳；正文按七个固定二级标题保存回答。日期、问题版本和工作区关系不可在原地修改，外部修改由文件哈希与 StoreToken 冲突检查拦截。
 - 月度复盘使用 `复盘/月度/YYYY-MM--<review_id>.md`，项目复盘使用 `复盘/项目/<project_id>/YYYY-MM--<review_id>.md`，schema 均为 `lifeos.review/v1`。范围、周期、项目和问题版本属于冻结身份字段；正文按四个固定二级标题保存人工回答，frontmatter 保存日记、文档和正式卡片来源 ID。
 - 手动候选卡片保存于 `10-卡片盒/候选卡片/<candidate_id>.md`，schema 为 `lifeos.card-candidate/v1`；正式卡片按类型进入 `10-卡片盒/观点卡片|概念卡片|方法卡片/`，schema 为 `lifeos.knowledge-card/v1`。来源日记、问题序号、原文摘录和候选关系属于冻结身份字段；接受候选与创建正式卡片必须在同一文件事务中完成。

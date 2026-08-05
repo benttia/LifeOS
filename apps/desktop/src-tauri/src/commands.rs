@@ -14,6 +14,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsString,
+    fs,
     path::{Component, Path, PathBuf},
 };
 use tauri::{AppHandle, Manager, State};
@@ -898,6 +899,88 @@ pub struct SaveExamReviewInput {
     source_training_ids: Vec<String>,
     source_mistake_ids: Vec<String>,
     source_mock_exam_ids: Vec<String>,
+    next_action_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveBeautyProfileInput {
+    expected_token: StoreToken,
+    profile_id: Option<String>,
+    project_id: String,
+    goal_id: Option<String>,
+    target_weight_kg: f64,
+    current_theme: String,
+    current_stage: String,
+    status: String,
+}
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveWeightEntryInput {
+    expected_token: StoreToken,
+    entry_id: Option<String>,
+    profile_id: String,
+    date: String,
+    weight_kg: f64,
+    appetite: Option<u8>,
+    energy: Option<u8>,
+    note: Option<String>,
+}
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavePostureItemInput {
+    expected_token: StoreToken,
+    item_id: Option<String>,
+    profile_id: String,
+    name: String,
+    status: String,
+    current_stage: String,
+    plan: String,
+    frequency: String,
+    subjective: Option<String>,
+    professional_note: Option<String>,
+    assessment_date: Option<String>,
+    next_review_date: Option<String>,
+}
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordBeautyTrainingInput {
+    expected_token: StoreToken,
+    profile_id: String,
+    date: String,
+    kind: String,
+    theme: String,
+    duration_minutes: u32,
+    intensity: Option<u8>,
+    subjective: Option<String>,
+    note_id: Option<String>,
+}
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportHealthPhotoInput {
+    expected_token: StoreToken,
+    profile_id: String,
+    note_id: String,
+    source_path: String,
+    date: String,
+    stage: String,
+    view: String,
+    weight_kg: Option<f64>,
+    observation: Option<String>,
+}
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveBeautyReviewInput {
+    expected_token: StoreToken,
+    review_id: Option<String>,
+    profile_id: String,
+    period_start: String,
+    period_end: String,
+    status: String,
+    answers: Vec<String>,
+    source_weight_entry_ids: Vec<String>,
+    source_training_ids: Vec<String>,
+    source_photo_ids: Vec<String>,
     next_action_ids: Vec<String>,
 }
 #[derive(Deserialize)]
@@ -2140,6 +2223,287 @@ pub fn save_exam_review(
 }
 
 #[tauri::command]
+pub fn save_beauty_profile(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: SaveBeautyProfileInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::SaveBeautyProfile {
+                profile_id: input.profile_id,
+                project_id: input.project_id,
+                goal_id: input.goal_id,
+                target_weight_kg: input.target_weight_kg,
+                current_theme: input.current_theme,
+                current_stage: input.current_stage,
+                status: input.status,
+            },
+        )
+    })
+}
+#[tauri::command]
+pub fn save_weight_entry(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: SaveWeightEntryInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::SaveWeightEntry {
+                entry_id: input.entry_id,
+                profile_id: input.profile_id,
+                date: input.date,
+                weight_kg: input.weight_kg,
+                appetite: input.appetite,
+                energy: input.energy,
+                note: input.note,
+            },
+        )
+    })
+}
+#[tauri::command]
+pub fn save_posture_item(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: SavePostureItemInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::SavePostureItem {
+                item_id: input.item_id,
+                profile_id: input.profile_id,
+                name: input.name,
+                status: input.status,
+                current_stage: input.current_stage,
+                plan: input.plan,
+                frequency: input.frequency,
+                subjective: input.subjective,
+                professional_note: input.professional_note,
+                assessment_date: input.assessment_date,
+                next_review_date: input.next_review_date,
+            },
+        )
+    })
+}
+#[tauri::command]
+pub fn record_beauty_training(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: RecordBeautyTrainingInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::RecordBeautyTraining {
+                profile_id: input.profile_id,
+                date: input.date,
+                kind: input.kind,
+                theme: input.theme,
+                duration_minutes: input.duration_minutes,
+                intensity: input.intensity,
+                subjective: input.subjective,
+                note_id: input.note_id,
+            },
+        )
+    })
+}
+#[tauri::command]
+pub fn save_beauty_review(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: SaveBeautyReviewInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        mutate_store(
+            &repository(&app)?,
+            input.expected_token,
+            DomainMutation::SaveBeautyReview {
+                review_id: input.review_id,
+                profile_id: input.profile_id,
+                period_start: input.period_start,
+                period_end: input.period_end,
+                status: input.status,
+                answers: input.answers,
+                source_weight_entry_ids: input.source_weight_entry_ids,
+                source_training_ids: input.source_training_ids,
+                source_photo_ids: input.source_photo_ids,
+                next_action_ids: input.next_action_ids,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+pub fn import_health_photo(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: ImportHealthPhotoInput,
+) -> Result<WorkspaceResult, CommandError> {
+    locked(state, || {
+        let app_data = app_data_dir(&app)?;
+        let repository = RepositoryRouter::new(&app_data);
+        let current = repository.load()?;
+        if current.token.workspace_revision != input.expected_token.workspace_revision {
+            return Err(StoreError::RevisionConflict {
+                expected: input.expected_token.workspace_revision,
+                actual: current.token.workspace_revision,
+            }
+            .into());
+        }
+        if current.token.generation_sha256 != input.expected_token.generation_sha256 {
+            return Err(StoreError::GenerationConflict {
+                expected: input.expected_token.generation_sha256.clone(),
+                actual: current.token.generation_sha256,
+            }
+            .into());
+        }
+        let profile = current
+            .snapshot
+            .beauty_profiles
+            .iter()
+            .find(|item| item.id == input.profile_id)
+            .ok_or_else(|| StoreError::Validation("健康档案不存在".into()))?;
+        let note = current
+            .snapshot
+            .notes
+            .iter()
+            .find(|item| {
+                item.id == input.note_id
+                    && item.project_id == profile.project_id
+                    && item.kind == "document"
+            })
+            .ok_or_else(|| StoreError::Validation("健康照片必须关联当前项目文档".into()))?;
+        let prepared = PreparedAttachment::from_health_source(
+            Path::new(&input.source_path),
+            &profile.project_id,
+            &note.id,
+            &input.date,
+            &input.stage,
+            &input.view,
+        )?;
+        if !prepared
+            .metadata
+            .media_type
+            .as_deref()
+            .is_some_and(|value| value.starts_with("image/"))
+        {
+            return Err(StoreError::Validation("健康照片只支持图片文件".into()).into());
+        }
+        let attachment = prepared.metadata.clone();
+        let intent = prepared.begin_intent(&app_data, &current.connection.connection)?;
+        let installed = match prepared.install(&app_data, &current.connection.connection) {
+            Ok(value) => value,
+            Err(error) => {
+                intent.complete()?;
+                return Err(error.into());
+            }
+        };
+        let mutation = DomainMutation::AddHealthPhotoWithAttachment {
+            profile_id: input.profile_id,
+            date: input.date,
+            stage: input.stage,
+            view: input.view,
+            weight_kg: input.weight_kg,
+            observation: input.observation,
+            attachment_id: attachment.id.clone(),
+            project_id: attachment.project_id,
+            note_id: attachment.note_id,
+            file_name: attachment.file_name,
+            media_type: attachment.media_type,
+            byte_size: attachment.byte_size,
+            sha256: attachment.sha256.clone(),
+            relative_path: attachment.relative_path,
+        };
+        match repository.mutate(input.expected_token, mutation) {
+            Ok(mut result) => {
+                if let Err(error) = intent.complete() {
+                    result.notices.push(StoreNotice::CommittedPendingCleanup {
+                        txid: attachment.id,
+                        warning: format!("健康照片已保存，但导入日志清理待恢复：{error}"),
+                    });
+                }
+                Ok(result.into())
+            }
+            Err(error) => {
+                installed.rollback(&attachment.sha256)?;
+                intent.complete()?;
+                Err(error.into())
+            }
+        }
+    })
+}
+
+#[tauri::command]
+pub fn health_photo_preview(app: AppHandle, photo_id: String) -> Result<String, CommandError> {
+    let app_data = app_data_dir(&app)?;
+    let current = RepositoryRouter::new(&app_data).load()?;
+    let photo = current
+        .snapshot
+        .health_photos
+        .iter()
+        .find(|item| item.id == photo_id)
+        .ok_or_else(|| StoreError::Validation("健康照片不存在".into()))?;
+    let attachment = current
+        .snapshot
+        .attachments
+        .iter()
+        .find(|item| item.id == photo.attachment_id)
+        .ok_or_else(|| StoreError::Validation("健康照片附件不存在".into()))?;
+    if attachment.byte_size > 20 * 1024 * 1024 {
+        return Err(
+            StoreError::Validation("照片超过 20 MB，仅支持在 Finder 中查看原图".into()).into(),
+        );
+    }
+    let media_type = attachment
+        .media_type
+        .as_deref()
+        .filter(|value| value.starts_with("image/"))
+        .ok_or_else(|| StoreError::Validation("健康照片格式无效".into()))?;
+    let path = attachment_path(
+        &app_data,
+        &current.connection.connection,
+        &attachment.relative_path,
+    )?;
+    let bytes = fs::read(path)
+        .map_err(|error| StoreError::Io(format!("无法读取健康照片缩略图：{error}")))?;
+    Ok(format!(
+        "data:{media_type};base64,{}",
+        base64_encode(&bytes)
+    ))
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut result = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let a = chunk[0];
+        let b = chunk.get(1).copied().unwrap_or(0);
+        let c = chunk.get(2).copied().unwrap_or(0);
+        result.push(TABLE[(a >> 2) as usize] as char);
+        result.push(TABLE[(((a & 0x03) << 4) | (b >> 4)) as usize] as char);
+        result.push(if chunk.len() > 1 {
+            TABLE[(((b & 0x0f) << 2) | (c >> 6)) as usize] as char
+        } else {
+            '='
+        });
+        result.push(if chunk.len() > 2 {
+            TABLE[(c & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+    }
+    result
+}
+
+#[tauri::command]
 pub fn create_card_candidate(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -2715,5 +3079,13 @@ mod tests {
             .projects
             .iter()
             .any(|project| project.name == "B 的新数据"));
+    }
+
+    #[test]
+    fn health_photo_preview_base64_matches_standard_vectors() {
+        assert_eq!(base64_encode(b""), "");
+        assert_eq!(base64_encode(b"f"), "Zg==");
+        assert_eq!(base64_encode(b"fo"), "Zm8=");
+        assert_eq!(base64_encode(b"foo"), "Zm9v");
     }
 }

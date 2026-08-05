@@ -261,6 +261,20 @@ describe("browser development repository store contract", () => {
     const reloaded=await repository.load();expect(reloaded.token).toEqual(review.token);expect(reloaded.snapshot.examReviews).toHaveLength(1);expect(reloaded.snapshot.examTrainings[0].actionId).toBe(reloaded.snapshot.actions[0].id);
   });
 
+  it("persists a manual beauty loop with weight posture training and review evidence", async () => {
+    const storage=new MemoryStorage();const repository=new BrowserDevelopmentRepository(storage,new TestLockManager());
+    const initial=await repository.load();const project=await repository.createProject(initial.token,"变美训练营","真实健康变化");const projectId=project.snapshot.projects[0].id;
+    const note=await repository.createNote(project.token,{projectId,parentId:null,kind:"document",title:"健康变化记录"});const noteId=note.snapshot.notes[0].id;
+    const profileResult=await repository.saveBeautyProfile(note.token,{profileId:null,projectId,goalId:null,targetWeightKg:45,currentTheme:"增重与体态重建",currentStage:"建立真实基线",status:"active"});const profile=profileResult.snapshot.beautyProfiles[0];
+    const weight=await repository.saveWeightEntry(profileResult.token,{entryId:null,profileId:profile.id,date:"2026-08-05",weightKg:38.5,appetite:4,energy:3,note:"食欲稳定"});
+    const posture=await repository.savePostureItem(weight.token,{itemId:null,profileId:profile.id,name:"头前引",status:"active",currentStage:"建立主观基线",plan:"记录颈肩感受",frequency:"每周 3 次",subjective:"久坐后紧张",professionalNote:null,assessmentDate:null,nextReviewDate:"2026-08-09"});
+    const training=await repository.recordBeautyTraining(posture.token,{profileId:profile.id,date:"2026-08-05",kind:"posture",theme:"颈肩与核心激活",durationMinutes:35,intensity:3,subjective:"训练后更放松",noteId});
+    expect(training.snapshot.actions[0].status).toBe("completed");expect(training.snapshot.timeSessions[0].durationMinutes).toBe(35);
+    const action=await repository.createAction(training.token,{projectId,goalId:null,title:"完成下周三次体态训练",sourceNoteIds:[]});
+    const review=await repository.saveBeautyReview(action.token,{reviewId:null,profileId:profile.id,periodStart:"2026-08-03",periodEnd:"2026-08-09",status:"completed",answers:["建立体重基线","完成一次训练","继续观察久坐紧张","完成三次训练"],sourceWeightEntryIds:[weight.snapshot.weightEntries[0].id],sourceTrainingIds:[training.snapshot.beautyTrainings[0].id],sourcePhotoIds:[],nextActionIds:[action.snapshot.actions.at(-1)!.id]});
+    const reloaded=await repository.load();expect(reloaded.token).toEqual(review.token);expect(reloaded.snapshot.beautyReviews).toHaveLength(1);expect(reloaded.snapshot.postureItems[0].name).toBe("头前引");
+  });
+
   it("validates a candidate completely before writing it", async () => {
     const storage = new MemoryStorage();
     const repository = new BrowserDevelopmentRepository(storage, new TestLockManager());

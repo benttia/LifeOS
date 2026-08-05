@@ -60,6 +60,18 @@ pub struct WorkspaceSnapshot {
     #[serde(default)]
     pub exam_reviews: Vec<ExamReview>,
     #[serde(default)]
+    pub beauty_profiles: Vec<BeautyProfile>,
+    #[serde(default)]
+    pub weight_entries: Vec<WeightEntry>,
+    #[serde(default)]
+    pub posture_items: Vec<PostureItem>,
+    #[serde(default)]
+    pub beauty_trainings: Vec<BeautyTraining>,
+    #[serde(default)]
+    pub health_photos: Vec<HealthPhoto>,
+    #[serde(default)]
+    pub beauty_reviews: Vec<BeautyReview>,
+    #[serde(default)]
     pub card_candidates: Vec<CardCandidate>,
     #[serde(default)]
     pub knowledge_cards: Vec<KnowledgeCard>,
@@ -464,6 +476,106 @@ pub struct ExamReview {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct BeautyProfile {
+    pub id: String,
+    pub project_id: String,
+    pub goal_id: Option<String>,
+    pub target_weight_kg: f64,
+    pub current_theme: String,
+    pub current_stage: String,
+    pub status: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WeightEntry {
+    pub id: String,
+    pub profile_id: String,
+    pub date: String,
+    pub weight_kg: f64,
+    pub appetite: Option<u8>,
+    pub energy: Option<u8>,
+    pub note: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PostureItem {
+    pub id: String,
+    pub profile_id: String,
+    pub name: String,
+    pub status: String,
+    pub current_stage: String,
+    pub plan: String,
+    pub frequency: String,
+    pub subjective: Option<String>,
+    pub professional_note: Option<String>,
+    pub assessment_date: Option<String>,
+    pub next_review_date: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BeautyTraining {
+    pub id: String,
+    pub profile_id: String,
+    pub action_id: String,
+    pub time_session_id: String,
+    pub date: String,
+    pub kind: String,
+    pub theme: String,
+    pub duration_minutes: u32,
+    pub intensity: Option<u8>,
+    pub subjective: Option<String>,
+    pub note_id: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HealthPhoto {
+    pub id: String,
+    pub profile_id: String,
+    pub attachment_id: String,
+    pub date: String,
+    pub stage: String,
+    pub view: String,
+    pub weight_kg: Option<f64>,
+    pub observation: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BeautyReview {
+    pub id: String,
+    pub profile_id: String,
+    pub period_start: String,
+    pub period_end: String,
+    pub status: String,
+    pub answers: Vec<String>,
+    #[serde(default)]
+    pub source_weight_entry_ids: Vec<String>,
+    #[serde(default)]
+    pub source_training_ids: Vec<String>,
+    #[serde(default)]
+    pub source_photo_ids: Vec<String>,
+    #[serde(default)]
+    pub next_action_ids: Vec<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct CardCandidate {
     pub id: String,
     pub source_journal_id: String,
@@ -598,6 +710,12 @@ impl Default for WorkspaceSnapshot {
             exam_mistakes: vec![],
             exam_mock_exams: vec![],
             exam_reviews: vec![],
+            beauty_profiles: vec![],
+            weight_entries: vec![],
+            posture_items: vec![],
+            beauty_trainings: vec![],
+            health_photos: vec![],
+            beauty_reviews: vec![],
             card_candidates: vec![],
             knowledge_cards: vec![],
             attachments: vec![],
@@ -706,6 +824,24 @@ impl WorkspaceSnapshot {
         for review in &self.exam_reviews {
             register_id(&mut ids, &review.id, "备考复盘")?;
         }
+        for profile in &self.beauty_profiles {
+            register_id(&mut ids, &profile.id, "健康档案")?;
+        }
+        for entry in &self.weight_entries {
+            register_id(&mut ids, &entry.id, "体重记录")?;
+        }
+        for item in &self.posture_items {
+            register_id(&mut ids, &item.id, "体态项目")?;
+        }
+        for training in &self.beauty_trainings {
+            register_id(&mut ids, &training.id, "健康训练")?;
+        }
+        for photo in &self.health_photos {
+            register_id(&mut ids, &photo.id, "健康照片")?;
+        }
+        for review in &self.beauty_reviews {
+            register_id(&mut ids, &review.id, "健康复盘")?;
+        }
         for candidate in &self.card_candidates {
             register_id(&mut ids, &candidate.id, "候选卡片")?;
         }
@@ -717,6 +853,7 @@ impl WorkspaceSnapshot {
         self.validate_review_entries()?;
         self.validate_creator_workspace()?;
         self.validate_exam_workspace()?;
+        self.validate_beauty_workspace()?;
         self.validate_cards()?;
         for attachment in &self.attachments {
             register_id(&mut ids, &attachment.id, "附件")?;
@@ -3974,6 +4111,574 @@ impl WorkspaceSnapshot {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_beauty_profile(
+        &mut self,
+        profile_id: Option<String>,
+        project_id: String,
+        goal_id: Option<String>,
+        target_weight_kg: f64,
+        current_theme: String,
+        current_stage: String,
+        status: String,
+    ) -> Result<String, String> {
+        self.require_project(&project_id)?;
+        if !target_weight_kg.is_finite() || !(20.0..=300.0).contains(&target_weight_kg) {
+            return Err("目标体重必须为 20—300 kg".into());
+        }
+        let current_theme = required(current_theme, "当前训练主题", 120)?;
+        let current_stage = required(current_stage, "当前阶段", 80)?;
+        require_enum(&status, &["active", "paused", "completed"], "健康档案状态")?;
+        if let Some(goal_id) = &goal_id {
+            let goal = self
+                .goals
+                .iter()
+                .find(|item| item.id == *goal_id)
+                .ok_or("目标不存在")?;
+            if goal.project_id != project_id {
+                return Err("体重目标必须属于当前健康项目".into());
+            }
+        }
+        if self.beauty_profiles.iter().any(|item| {
+            item.project_id == project_id && profile_id.as_deref() != Some(item.id.as_str())
+        }) {
+            return Err("同一项目只能有一个变美训练营".into());
+        }
+        let stamp = now();
+        if let Some(profile_id) = profile_id {
+            let profile = self
+                .beauty_profiles
+                .iter_mut()
+                .find(|item| item.id == profile_id)
+                .ok_or("健康档案不存在")?;
+            if profile.project_id != project_id {
+                return Err("健康档案创建后不能更换所属项目".into());
+            }
+            profile.goal_id = goal_id;
+            profile.target_weight_kg = target_weight_kg;
+            profile.current_theme = current_theme;
+            profile.current_stage = current_stage;
+            profile.status = status;
+            profile.updated_at = stamp;
+            return Ok(profile.id.clone());
+        }
+        let id = new_id("beauty");
+        self.beauty_profiles.push(BeautyProfile {
+            id: id.clone(),
+            project_id,
+            goal_id,
+            target_weight_kg,
+            current_theme,
+            current_stage,
+            status,
+            created_at: stamp.clone(),
+            updated_at: stamp,
+        });
+        Ok(id)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_weight_entry(
+        &mut self,
+        entry_id: Option<String>,
+        profile_id: String,
+        date: String,
+        weight_kg: f64,
+        appetite: Option<u8>,
+        energy: Option<u8>,
+        note: Option<String>,
+    ) -> Result<String, String> {
+        if !self
+            .beauty_profiles
+            .iter()
+            .any(|item| item.id == profile_id)
+        {
+            return Err("健康档案不存在".into());
+        }
+        validate_deadline(Some(&date))?;
+        if !weight_kg.is_finite() || !(20.0..=300.0).contains(&weight_kg) {
+            return Err("体重必须为 20—300 kg".into());
+        }
+        for (value, label) in [(appetite, "食欲"), (energy, "精力")] {
+            if value.is_some_and(|value| !(1..=5).contains(&value)) {
+                return Err(format!("{label}必须为 1—5"));
+            }
+        }
+        if self.weight_entries.iter().any(|item| {
+            item.profile_id == profile_id
+                && item.date == date
+                && entry_id.as_deref() != Some(item.id.as_str())
+        }) {
+            return Err("同一天只能保留一条体重记录".into());
+        }
+        let note = clean_optional(note, 1_000)?;
+        let stamp = now();
+        if let Some(entry_id) = entry_id {
+            let entry = self
+                .weight_entries
+                .iter_mut()
+                .find(|item| item.id == entry_id)
+                .ok_or("体重记录不存在")?;
+            if entry.profile_id != profile_id {
+                return Err("体重记录创建后不能更换健康档案".into());
+            }
+            entry.date = date;
+            entry.weight_kg = weight_kg;
+            entry.appetite = appetite;
+            entry.energy = energy;
+            entry.note = note;
+            entry.updated_at = stamp;
+            return Ok(entry.id.clone());
+        }
+        let id = new_id("weight");
+        self.weight_entries.push(WeightEntry {
+            id: id.clone(),
+            profile_id,
+            date,
+            weight_kg,
+            appetite,
+            energy,
+            note,
+            created_at: stamp.clone(),
+            updated_at: stamp,
+        });
+        Ok(id)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_posture_item(
+        &mut self,
+        item_id: Option<String>,
+        profile_id: String,
+        name: String,
+        status: String,
+        current_stage: String,
+        plan: String,
+        frequency: String,
+        subjective: Option<String>,
+        professional_note: Option<String>,
+        assessment_date: Option<String>,
+        next_review_date: Option<String>,
+    ) -> Result<String, String> {
+        if !self
+            .beauty_profiles
+            .iter()
+            .any(|item| item.id == profile_id)
+        {
+            return Err("健康档案不存在".into());
+        }
+        require_enum(
+            &status,
+            &["active", "observing", "resolved"],
+            "体态项目状态",
+        )?;
+        validate_date_range(
+            assessment_date.as_deref(),
+            next_review_date.as_deref(),
+            "体态复查",
+        )?;
+        let name = required(name, "体态项目", 80)?;
+        let current_stage = required(current_stage, "当前阶段", 120)?;
+        let plan = required(plan, "调整方案", 4_000)?;
+        let frequency = required(frequency, "训练频率", 120)?;
+        let subjective = clean_optional(subjective, 2_000)?;
+        let professional_note = clean_optional(professional_note, 4_000)?;
+        let stamp = now();
+        if let Some(item_id) = item_id {
+            let item = self
+                .posture_items
+                .iter_mut()
+                .find(|item| item.id == item_id)
+                .ok_or("体态项目不存在")?;
+            if item.profile_id != profile_id {
+                return Err("体态项目创建后不能更换健康档案".into());
+            }
+            item.name = name;
+            item.status = status;
+            item.current_stage = current_stage;
+            item.plan = plan;
+            item.frequency = frequency;
+            item.subjective = subjective;
+            item.professional_note = professional_note;
+            item.assessment_date = assessment_date;
+            item.next_review_date = next_review_date;
+            item.updated_at = stamp;
+            return Ok(item.id.clone());
+        }
+        let id = new_id("posture");
+        self.posture_items.push(PostureItem {
+            id: id.clone(),
+            profile_id,
+            name,
+            status,
+            current_stage,
+            plan,
+            frequency,
+            subjective,
+            professional_note,
+            assessment_date,
+            next_review_date,
+            created_at: stamp.clone(),
+            updated_at: stamp,
+        });
+        Ok(id)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_beauty_training(
+        &mut self,
+        profile_id: String,
+        date: String,
+        kind: String,
+        theme: String,
+        duration_minutes: u32,
+        intensity: Option<u8>,
+        subjective: Option<String>,
+        note_id: Option<String>,
+    ) -> Result<String, String> {
+        validate_deadline(Some(&date))?;
+        require_enum(
+            &kind,
+            &["posture", "fitness", "badminton", "recovery"],
+            "训练类型",
+        )?;
+        if duration_minutes == 0 || duration_minutes > 1440 {
+            return Err("训练时长必须为 1—1440 分钟".into());
+        }
+        if intensity.is_some_and(|value| !(1..=5).contains(&value)) {
+            return Err("训练强度必须为 1—5".into());
+        }
+        let profile = self
+            .beauty_profiles
+            .iter()
+            .find(|item| item.id == profile_id && item.status != "completed")
+            .ok_or("有效健康档案不存在")?
+            .clone();
+        if let Some(note_id) = &note_id {
+            self.require_source_notes(&profile.project_id, std::slice::from_ref(note_id))?;
+        }
+        let theme = required(theme, "训练主题", 160)?;
+        let subjective = clean_optional(subjective, 1_000)?;
+        let title = format!(
+            "{} · {}",
+            match kind.as_str() {
+                "posture" => "体态训练",
+                "fitness" => "健身",
+                "badminton" => "羽毛球",
+                _ => "恢复训练",
+            },
+            theme
+        );
+        let action_id = self.create_action(
+            profile.project_id.clone(),
+            profile.goal_id.clone(),
+            title.clone(),
+            note_id.clone().into_iter().collect(),
+        )?;
+        self.schedule_action(&action_id, Some(date.clone()), None)?;
+        let time_session_id = self.record_time_session(
+            title,
+            Some(action_id.clone()),
+            None,
+            Some(profile.project_id),
+            date.clone(),
+            None,
+            None,
+            Some(duration_minutes),
+            "approximate".into(),
+            "manual".into(),
+            subjective.clone(),
+        )?;
+        self.set_action_status(&action_id, "completed".into())?;
+        let stamp = now();
+        let id = new_id("beautytraining");
+        self.beauty_trainings.push(BeautyTraining {
+            id: id.clone(),
+            profile_id,
+            action_id,
+            time_session_id,
+            date,
+            kind,
+            theme,
+            duration_minutes,
+            intensity,
+            subjective,
+            note_id,
+            created_at: stamp.clone(),
+            updated_at: stamp,
+        });
+        Ok(id)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_health_photo(
+        &mut self,
+        profile_id: String,
+        attachment_id: String,
+        date: String,
+        stage: String,
+        view: String,
+        weight_kg: Option<f64>,
+        observation: Option<String>,
+    ) -> Result<String, String> {
+        let profile = self
+            .beauty_profiles
+            .iter()
+            .find(|item| item.id == profile_id)
+            .ok_or("健康档案不存在")?;
+        let attachment = self
+            .attachments
+            .iter()
+            .find(|item| item.id == attachment_id)
+            .ok_or("照片附件不存在")?;
+        if attachment.project_id != profile.project_id
+            || !attachment
+                .media_type
+                .as_deref()
+                .is_some_and(|value| value.starts_with("image/"))
+        {
+            return Err("健康照片必须是当前项目的图片附件".into());
+        }
+        validate_deadline(Some(&date))?;
+        require_enum(&view, &["front", "side", "back", "detail"], "照片视角")?;
+        if weight_kg.is_some_and(|value| !value.is_finite() || !(20.0..=300.0).contains(&value)) {
+            return Err("照片体重必须为 20—300 kg".into());
+        }
+        let stage = required(stage, "照片阶段", 80)?;
+        let observation = clean_optional(observation, 1_000)?;
+        let stamp = now();
+        let id = new_id("healthphoto");
+        self.health_photos.push(HealthPhoto {
+            id: id.clone(),
+            profile_id,
+            attachment_id,
+            date,
+            stage,
+            view,
+            weight_kg,
+            observation,
+            created_at: stamp.clone(),
+            updated_at: stamp,
+        });
+        Ok(id)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_beauty_review(
+        &mut self,
+        review_id: Option<String>,
+        profile_id: String,
+        period_start: String,
+        period_end: String,
+        status: String,
+        answers: Vec<String>,
+        source_weight_entry_ids: Vec<String>,
+        source_training_ids: Vec<String>,
+        source_photo_ids: Vec<String>,
+        next_action_ids: Vec<String>,
+    ) -> Result<String, String> {
+        let profile = self
+            .beauty_profiles
+            .iter()
+            .find(|item| item.id == profile_id)
+            .ok_or("健康档案不存在")?;
+        validate_creator_week(&period_start, &period_end)?;
+        require_enum(&status, &["draft", "completed"], "健康复盘状态")?;
+        let answers = normalize_review_answers(answers)?;
+        for (ids, label) in [
+            (&source_weight_entry_ids, "体重来源"),
+            (&source_training_ids, "训练来源"),
+            (&source_photo_ids, "照片来源"),
+            (&next_action_ids, "下周行动"),
+        ] {
+            validate_unique_references(ids, label)?;
+        }
+        if source_weight_entry_ids.iter().any(|id| {
+            !self.weight_entries.iter().any(|item| {
+                item.id == *id
+                    && item.profile_id == profile_id
+                    && item.date >= period_start
+                    && item.date <= period_end
+            })
+        }) || source_training_ids.iter().any(|id| {
+            !self.beauty_trainings.iter().any(|item| {
+                item.id == *id
+                    && item.profile_id == profile_id
+                    && item.date >= period_start
+                    && item.date <= period_end
+            })
+        }) || source_photo_ids.iter().any(|id| {
+            !self.health_photos.iter().any(|item| {
+                item.id == *id
+                    && item.profile_id == profile_id
+                    && item.date >= period_start
+                    && item.date <= period_end
+            })
+        }) {
+            return Err("健康复盘证据超出当前项目或自然周".into());
+        }
+        if next_action_ids.iter().any(|id| {
+            !self
+                .actions
+                .iter()
+                .any(|item| item.id == *id && item.project_id == profile.project_id)
+        }) {
+            return Err("健康复盘行动必须属于当前项目".into());
+        }
+        if self.beauty_reviews.iter().any(|item| {
+            item.profile_id == profile_id
+                && item.period_start == period_start
+                && review_id.as_deref() != Some(item.id.as_str())
+        }) {
+            return Err("同一健康项目同一自然周只能保留一篇复盘".into());
+        }
+        let stamp = now();
+        if let Some(review_id) = review_id {
+            let item = self
+                .beauty_reviews
+                .iter_mut()
+                .find(|item| item.id == review_id)
+                .ok_or("健康复盘不存在")?;
+            if item.profile_id != profile_id
+                || item.period_start != period_start
+                || item.period_end != period_end
+            {
+                return Err("健康复盘创建后不能更换周期".into());
+            }
+            item.status = status;
+            item.answers = answers;
+            item.source_weight_entry_ids = source_weight_entry_ids;
+            item.source_training_ids = source_training_ids;
+            item.source_photo_ids = source_photo_ids;
+            item.next_action_ids = next_action_ids;
+            item.updated_at = stamp;
+            return Ok(item.id.clone());
+        }
+        let id = new_id("beautyreview");
+        self.beauty_reviews.push(BeautyReview {
+            id: id.clone(),
+            profile_id,
+            period_start,
+            period_end,
+            status,
+            answers,
+            source_weight_entry_ids,
+            source_training_ids,
+            source_photo_ids,
+            next_action_ids,
+            created_at: stamp.clone(),
+            updated_at: stamp,
+        });
+        Ok(id)
+    }
+
+    fn validate_beauty_workspace(&self) -> Result<(), String> {
+        let mut projects = HashSet::new();
+        for profile in &self.beauty_profiles {
+            self.require_project(&profile.project_id)?;
+            if !projects.insert(profile.project_id.as_str()) {
+                return Err("同一项目只能有一个变美训练营".into());
+            }
+            if !profile.target_weight_kg.is_finite()
+                || !(20.0..=300.0).contains(&profile.target_weight_kg)
+            {
+                return Err("健康目标体重无效".into());
+            }
+            require_enum(
+                &profile.status,
+                &["active", "paused", "completed"],
+                "健康档案状态",
+            )?;
+        }
+        let mut weight_slots = HashSet::new();
+        for entry in &self.weight_entries {
+            if !self
+                .beauty_profiles
+                .iter()
+                .any(|item| item.id == entry.profile_id)
+                || !entry.weight_kg.is_finite()
+                || !(20.0..=300.0).contains(&entry.weight_kg)
+                || !weight_slots.insert((&entry.profile_id, &entry.date))
+            {
+                return Err("体重记录无效或重复".into());
+            }
+            validate_deadline(Some(&entry.date))?;
+        }
+        for item in &self.posture_items {
+            if !self
+                .beauty_profiles
+                .iter()
+                .any(|profile| profile.id == item.profile_id)
+            {
+                return Err("体态项目引用无效".into());
+            }
+            require_enum(
+                &item.status,
+                &["active", "observing", "resolved"],
+                "体态项目状态",
+            )?;
+            validate_date_range(
+                item.assessment_date.as_deref(),
+                item.next_review_date.as_deref(),
+                "体态复查",
+            )?;
+        }
+        for training in &self.beauty_trainings {
+            let profile = self
+                .beauty_profiles
+                .iter()
+                .find(|item| item.id == training.profile_id)
+                .ok_or("健康训练引用无效")?;
+            if !self.actions.iter().any(|item| {
+                item.id == training.action_id
+                    && item.project_id == profile.project_id
+                    && item.status == "completed"
+            }) || !self.time_sessions.iter().any(|item| {
+                item.id == training.time_session_id
+                    && item.action_id.as_deref() == Some(training.action_id.as_str())
+            }) {
+                return Err("健康训练缺少已完成行动或实际时间".into());
+            }
+            require_enum(
+                &training.kind,
+                &["posture", "fitness", "badminton", "recovery"],
+                "训练类型",
+            )?;
+        }
+        for photo in &self.health_photos {
+            let profile = self
+                .beauty_profiles
+                .iter()
+                .find(|item| item.id == photo.profile_id)
+                .ok_or("健康照片引用无效")?;
+            if !self.attachments.iter().any(|item| {
+                item.id == photo.attachment_id
+                    && item.project_id == profile.project_id
+                    && item
+                        .media_type
+                        .as_deref()
+                        .is_some_and(|value| value.starts_with("image/"))
+            }) {
+                return Err("健康照片附件无效".into());
+            }
+            require_enum(
+                &photo.view,
+                &["front", "side", "back", "detail"],
+                "照片视角",
+            )?;
+        }
+        let mut review_slots = HashSet::new();
+        for review in &self.beauty_reviews {
+            if !review_slots.insert((&review.profile_id, &review.period_start)) {
+                return Err("健康复盘周期重复".into());
+            }
+            validate_creator_week(&review.period_start, &review.period_end)?;
+            require_enum(&review.status, &["draft", "completed"], "健康复盘状态")?;
+            normalize_review_answers(review.answers.clone())?;
+        }
+        Ok(())
+    }
+
     pub fn create_card_candidate(
         &mut self,
         source_journal_id: String,
@@ -4656,20 +5361,30 @@ fn validate_source_notes(
 fn validate_attachment_path(attachment: &Attachment) -> Result<(), String> {
     let path = Path::new(&attachment.relative_path);
     let components = path.components().collect::<Vec<_>>();
-    if path.is_absolute()
-        || components
+    let normal = !path.is_absolute()
+        && components
             .iter()
-            .any(|item| !matches!(item, Component::Normal(_)))
-        || components.len() != 5
-        || components[0].as_os_str() != "90-附件"
-        || components[1].as_os_str() != "LifeOS"
-        || components[2].as_os_str() != "项目附件"
-        || components[3].as_os_str() != std::ffi::OsStr::new(&attachment.project_id)
-        || !components[4]
+            .all(|item| matches!(item, Component::Normal(_)));
+    let project_path = components.len() == 5
+        && components[0].as_os_str() == "90-附件"
+        && components[1].as_os_str() == "LifeOS"
+        && components[2].as_os_str() == "项目附件"
+        && components[3].as_os_str() == std::ffi::OsStr::new(&attachment.project_id)
+        && components[4]
             .as_os_str()
             .to_string_lossy()
-            .starts_with(&format!("{}--", attachment.id))
-    {
+            .starts_with(&format!("{}--", attachment.id));
+    let health_path = components.len() == 7
+        && components[0].as_os_str() == "90-附件"
+        && components[1].as_os_str() == "LifeOS"
+        && components[2].as_os_str() == "健康进度照片"
+        && NaiveDate::parse_from_str(&components[3].as_os_str().to_string_lossy(), "%Y-%m-%d")
+            .is_ok()
+        && components[6]
+            .as_os_str()
+            .to_string_lossy()
+            .starts_with(&format!("{}--", attachment.id));
+    if !normal || (!project_path && !health_path) {
         return Err(format!("附件 {} 的逻辑路径无效", attachment.id));
     }
     Ok(())
@@ -5798,6 +6513,126 @@ mod tests {
         )
         .unwrap();
         assert_eq!(ws.exam_reviews.len(), 1);
+        ws.validate().unwrap();
+    }
+
+    #[test]
+    fn beauty_studio_closes_weight_posture_training_photo_and_review_loop() {
+        let mut ws = WorkspaceSnapshot::default();
+        let project = ws
+            .create_project("变美计划".into(), "增重与体态改善".into())
+            .unwrap();
+        let note = ws
+            .create_note(
+                project.clone(),
+                None,
+                "document".into(),
+                "健康变化记录".into(),
+            )
+            .unwrap();
+        let profile = ws
+            .save_beauty_profile(
+                None,
+                project.clone(),
+                None,
+                45.0,
+                "增重与体态重建".into(),
+                "建立真实基线".into(),
+                "active".into(),
+            )
+            .unwrap();
+        let weight = ws
+            .save_weight_entry(
+                None,
+                profile.clone(),
+                "2026-08-05".into(),
+                38.5,
+                Some(4),
+                Some(3),
+                Some("食欲稳定".into()),
+            )
+            .unwrap();
+        ws.save_posture_item(
+            None,
+            profile.clone(),
+            "头前引".into(),
+            "active".into(),
+            "建立主观基线".into(),
+            "每次训练后记录颈肩感受".into(),
+            "每周 3 次".into(),
+            Some("久坐后紧张".into()),
+            None,
+            None,
+            Some("2026-08-09".into()),
+        )
+        .unwrap();
+        let training = ws
+            .record_beauty_training(
+                profile.clone(),
+                "2026-08-05".into(),
+                "posture".into(),
+                "颈肩与核心激活".into(),
+                35,
+                Some(3),
+                Some("训练后肩颈更放松".into()),
+                Some(note.clone()),
+            )
+            .unwrap();
+        let attachment_id = "att_01TESTHEALTHPHOTO0000000000".to_string();
+        ws.add_attachment(
+            attachment_id.clone(),
+            project.clone(),
+            note,
+            "front.jpg".into(),
+            Some("image/jpeg".into()),
+            12,
+            "a".repeat(64),
+            format!(
+                "90-附件/LifeOS/健康进度照片/2026-08-05/建立基线/front/{attachment_id}--front.jpg"
+            ),
+        )
+        .unwrap();
+        let photo = ws
+            .add_health_photo(
+                profile.clone(),
+                attachment_id,
+                "2026-08-05".into(),
+                "建立基线".into(),
+                "front".into(),
+                Some(38.5),
+                Some("仅记录站姿，不作诊断".into()),
+            )
+            .unwrap();
+        let action = ws
+            .create_action(project, None, "完成下周三次体态训练".into(), vec![])
+            .unwrap();
+        ws.save_beauty_review(
+            None,
+            profile,
+            "2026-08-03".into(),
+            "2026-08-09".into(),
+            "completed".into(),
+            vec![
+                "体重建立基线".into(),
+                "完成一次训练".into(),
+                "继续观察久坐紧张".into(),
+                "完成三次体态训练".into(),
+            ],
+            vec![weight],
+            vec![training],
+            vec![photo],
+            vec![action],
+        )
+        .unwrap();
+        assert_eq!(
+            ws.actions
+                .iter()
+                .filter(|item| item.status == "completed")
+                .count(),
+            1
+        );
+        assert_eq!(ws.time_sessions[0].duration_minutes, Some(35));
+        assert_eq!(ws.beauty_reviews.len(), 1);
         ws.validate().unwrap();
     }
 }
