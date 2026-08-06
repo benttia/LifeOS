@@ -134,12 +134,9 @@ LifeOS/
 ├── apps/desktop/             # 正式 Tauri 桌面应用
 │   ├── src/                  # React 界面、前端 Repository 和测试
 │   └── src-tauri/            # Rust 领域、存储、迁移和恢复实现
-├── demo/                     # 已归档的需求确认 Demo，仅作视觉参考
 ├── scripts/                  # 稳定性检查与 macOS 打包脚本
-├── 设计稿/                   # 页面设计稿和延期工作区参考
 ├── 项目文档/                 # PRD、数据契约、架构、路线图和验收记录
-├── .github/workflows/ci.yml  # macOS CI 与无签名交付门禁
-└── 00-交接包说明.md          # 项目资料阅读入口
+└── .github/workflows/ci.yml  # macOS CI 与无签名交付门禁
 ```
 
 ## 快速开始
@@ -273,7 +270,6 @@ pnpm tauri dev
 
 ## 项目文档
 
-- [交接包与建议阅读顺序](./00-交接包说明.md)
 - [项目状态](./项目文档/00-项目管理/项目状态.md)
 - [产品范围与版本计划](./项目文档/01-产品设计/产品范围与版本计划.md)
 - [正式开发 PRD](./项目文档/00-项目管理/PRD-v1.1-正式开发基线.md)

@@ -8,3 +8,8 @@ coverage/
 .env
 .env.*
 !.env.example
+
+# Local product discovery and handoff artifacts
+/demo/
+/设计稿/
+/00-交接包说明.md
