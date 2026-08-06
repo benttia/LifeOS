@@ -13,3 +13,8 @@ coverage/
 /demo/
 /设计稿/
 /00-交接包说明.md
+/项目文档/
+
+# Generated cross-platform icons; the current macOS bundle uses icon.icns only
+/apps/desktop/src-tauri/icons/*
+!/apps/desktop/src-tauri/icons/icon.icns
