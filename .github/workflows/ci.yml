@@ -2,7 +2,7 @@ name: LifeOS quality and unsigned macOS delivery
 
 on:
   push:
-    branches: [main, codex/formal-product-mvp]
+    branches: [main, formal-product-mvp]
   pull_request:
   workflow_dispatch:
 
