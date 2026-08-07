@@ -22,3 +22,4 @@ coverage/
 /apps/desktop/src-tauri/icons/*
 !/apps/desktop/src-tauri/icons/icon.icns
 !/apps/desktop/src-tauri/icons/icon.png
+!/apps/desktop/src-tauri/icons/lifeos-logo.svg
