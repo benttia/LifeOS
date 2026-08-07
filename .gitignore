@@ -18,6 +18,7 @@ coverage/
 # Local-only product planning and session notes
 /本地工作记录.md
 
-# Generated cross-platform icons; the current macOS bundle uses icon.icns only
+# Tauri needs icon.png at compile time; icon.icns is used by the macOS bundle.
 /apps/desktop/src-tauri/icons/*
 !/apps/desktop/src-tauri/icons/icon.icns
+!/apps/desktop/src-tauri/icons/icon.png

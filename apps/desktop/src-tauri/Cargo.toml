@@ -1,6 +1,6 @@
 [package]
 name = "lifeos"
-version = "0.1.0"
+version = "0.1.1"
 description = "LifeOS local-first personal workspace"
 authors = ["LifeOS"]
 edition = "2021"
