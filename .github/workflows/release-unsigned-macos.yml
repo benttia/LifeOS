@@ -1,0 +1,44 @@
+name: Publish unsigned macOS DMG
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing Git tag to publish, for example v0.1.0-rc.1
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    name: Build and publish unsigned macOS DMG
+    runs-on: macos-14
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Enable pinned pnpm
+        run: |
+          corepack enable
+          corepack prepare pnpm@10.33.0 --activate
+      - name: Select stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build unsigned DMG
+        run: pnpm package:macos:unsigned-dmg
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          gh release view "$RELEASE_TAG" || gh release create "$RELEASE_TAG" --title "LifeOS $RELEASE_TAG" --generate-notes
+          gh release upload "$RELEASE_TAG" dist/macos/*_macos-unsigned.dmg dist/macos/*_macos-unsigned.dmg.sha256 --clobber

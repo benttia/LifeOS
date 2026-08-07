@@ -199,7 +199,7 @@ pnpm dev
 pnpm stability:gate
 ```
 
-GitHub Actions 会在 `main`、个人定制分支和 Pull Request 上执行同类门禁，并构建无签名 macOS 验收包。
+GitHub Actions 会在 `main`、个人定制分支和 Pull Request 上执行同类门禁，并构建无签名 ZIP 与 DMG。
 
 ## macOS 构建与交付
 
@@ -209,18 +209,20 @@ GitHub Actions 会在 `main`、个人定制分支和 Pull Request 上执行同�
 pnpm tauri build
 ```
 
-### 生成无签名验收包
+### 生成无签名 DMG
 
 ```bash
-pnpm package:macos:unsigned
+pnpm package:macos:unsigned-dmg
 ```
 
 产物位于 `dist/macos/`，包括：
 
-- `LifeOS_0.1.0_macos-unsigned.zip`；
-- `LifeOS_0.1.0_macos-unsigned.zip.sha256`。
+- `LifeOS_<version>_<architecture>_macos-unsigned.dmg`；
+- 对应的 `.sha256` 校验文件。
 
-无签名 ZIP 只用于本人设备或受控验收。当前计划明确不处理 Developer ID 签名和 Apple 公证，因此该产物不作为公开分发包，也不保证绕过 macOS Gatekeeper；首次启动可能需要在 macOS 系统设置中手动允许。正式安装与升级流程仍在后续路线图中。
+GitHub Actions 的 `Publish unsigned macOS DMG` 工作流可按已有 Git 标签手动发布 DMG 到 GitHub Releases，用户可直接下载。安装时双击 DMG，将 `LifeOS.app` 拖到“Applications”。
+
+该 DMG 不含 Developer ID 签名和 Apple 公证，因此不会绕过 macOS Gatekeeper；首次启动可能需要在系统设置的“隐私与安全性”中手动允许。自动更新也不在当前无签名交付范围内，用户需要下载后续 DMG 手动升级。
 
 ## 隔离验收目录
 

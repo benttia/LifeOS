@@ -39,13 +39,17 @@ jobs:
         run: pnpm check
       - name: Run focused resilience drill
         run: pnpm verify:resilience
-      - name: Build unsigned macOS artifact
-        run: pnpm package:macos:unsigned
+      - name: Build unsigned macOS artifacts
+        run: |
+          pnpm package:macos:unsigned
+          pnpm package:macos:unsigned-dmg
       - uses: actions/upload-artifact@v4
         with:
           name: LifeOS-0.1.0-macos-unsigned
           path: |
             dist/macos/LifeOS_0.1.0_macos-unsigned.zip
             dist/macos/LifeOS_0.1.0_macos-unsigned.zip.sha256
+            dist/macos/*_macos-unsigned.dmg
+            dist/macos/*_macos-unsigned.dmg.sha256
           if-no-files-found: error
           retention-days: 14

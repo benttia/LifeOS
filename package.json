@@ -9,6 +9,7 @@
     "check": "pnpm --filter @lifeos/desktop check",
     "tauri": "pnpm --filter @lifeos/desktop tauri",
     "package:macos": "bash scripts/build-macos-dmg.sh",
+    "package:macos:unsigned-dmg": "bash scripts/build-macos-dmg.sh",
     "package:macos:unsigned": "bash scripts/build-macos-app-unsigned.sh",
     "verify:offline": "node scripts/verify-offline-boundary.mjs",
     "verify:resilience": "bash scripts/run-resilience-suite.sh",
