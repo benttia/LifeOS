@@ -1,6 +1,6 @@
 # LifeOS
 
-[![LifeOS CI](https://github.com/benttia/LifeOS/actions/workflows/ci.yml/badge.svg?branch=formal-product-mvp)](https://github.com/benttia/LifeOS/actions/workflows/ci.yml)
+[![LifeOS CI](https://github.com/benttia/LifeOS/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/benttia/LifeOS/actions/workflows/ci.yml)
 [![Tauri 2](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=111)](https://react.dev/)
 [![Local First](https://img.shields.io/badge/data-local--first-64745F)](#数据与安全边界)
@@ -9,7 +9,7 @@ LifeOS 是一款面向个人长期使用的本地优先桌面工作台。它以�
 
 当前产品采用纯手动首版，不接入 AI，不依赖在线服务完成核心记录。正式数据保存在本机 JSON 工作区或用户主动选择的 Obsidian Vault 中。
 
-> 当前版本：`0.1.0`，正式开发分支为 `formal-product-mvp`。项目仍处于个人使用验证和稳定性加固阶段，不是面向公众发布的成品。
+> 当前版本：`0.1.0`。通用能力在 `main` 迭代，个人定制需求在 `personalized/lee` 迭代。项目仍处于个人使用验证和稳定性加固阶段，不是面向公众发布的成品。
 
 ## 产品定位
 
@@ -155,7 +155,7 @@ LifeOS/
 ```bash
 git clone https://github.com/benttia/LifeOS.git
 cd LifeOS
-git switch formal-product-mvp
+git switch main
 ```
 
 ### 安装依赖
@@ -199,7 +199,7 @@ pnpm dev
 pnpm stability:gate
 ```
 
-GitHub Actions 会在 `main`、`formal-product-mvp` 和 Pull Request 上执行同类门禁，并构建无签名 macOS 验收包。
+GitHub Actions 会在 `main`、个人定制分支和 Pull Request 上执行同类门禁，并构建无签名 macOS 验收包。
 
 ## macOS 构建与交付
 
@@ -220,7 +220,7 @@ pnpm package:macos:unsigned
 - `LifeOS_0.1.0_macos-unsigned.zip`；
 - `LifeOS_0.1.0_macos-unsigned.zip.sha256`。
 
-无签名 ZIP 只用于本人设备或受控验收。当前计划明确不处理 Developer ID 签名及其依赖的公证，因此该产物不作为公开分发包，也不保证绕过 macOS Gatekeeper。正式安装与升级流程仍在后续路线图中。
+无签名 ZIP 只用于本人设备或受控验收。当前计划明确不处理 Developer ID 签名和 Apple 公证，因此该产物不作为公开分发包，也不保证绕过 macOS Gatekeeper；首次启动可能需要在 macOS 系统设置中手动允许。正式安装与升级流程仍在后续路线图中。
 
 ## 隔离验收目录
 
@@ -270,6 +270,10 @@ pnpm tauri dev
 ## 参与开发
 
 当前仓库服务于个人产品的正式开发。提交改动前请遵循以下原则：
+
+- 通用能力、稳定性修复和可复用架构改动提交到 `main`；
+- 仅服务于当前用户的页面、规则和工作流提交到 `personalized/lee`；
+- 已在个人分支验证且确有复用价值的能力，再单独提炼回 `main`。
 
 1. 不使用演示数据伪装功能完成；
 2. 业务功能必须形成界面、领域规则、持久化和重启恢复闭环；
