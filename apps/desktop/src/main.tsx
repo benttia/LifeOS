@@ -6,5 +6,6 @@ import "./enhancements.css";
 import "./storage-settings.css";
 import "./workspace-monitor.css";
 import "./product-utilities.css";
+import "./growth-archive.css";
 
 createRoot(document.getElementById("root")!).render(<StrictMode><App /></StrictMode>);
