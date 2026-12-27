@@ -1,0 +1,212 @@
+.pub-form,
+.pub-post,
+.pub-fields,
+.pub-summary,
+.pub-full,
+.pub-readings {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 11px;
+  overflow-wrap: anywhere;
+  align-content: start;
+}
+.pub-form,
+.pub-board {
+  container-type: inline-size;
+}
+.pub-post,
+.pub-summary {
+  border: 1px solid var(--line);
+  background: var(--paper);
+  border-radius: 14px;
+  padding: 15px;
+  gap: 14px;
+}
+.pub-post .badge[data-status='published'],
+.pub-summary .badge[data-status='published'] {
+  background: var(--soft);
+  color: var(--sage);
+}
+.pub-columns {
+  display: grid;
+  align-items: start;
+  gap: 16px;
+  grid-template-columns: minmax(0, 210px) minmax(0, 1fr);
+}
+.pub-fields-grid {
+  min-width: 0;
+  display: grid;
+  gap: 9px 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+}
+.pub-picker {
+  display: flex;
+  gap: 12px;
+  min-width: 0;
+  align-items: center;
+}
+.pub-picker .pub-fields {
+  flex: 1;
+  gap: 6px;
+}
+.pub-picker .pub-fields h3 {
+  font-size: 17px;
+}
+.pub-picker .pub-fields .link,
+.pub-picker .pub-fields .btn {
+  justify-self: start;
+}
+.pub-picker .pub-fields .btn.pub-upload {
+  display: inline-flex;
+  padding: 6px 9px;
+  align-items: center;
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+  color: var(--ink);
+}
+.pub-upload:focus-within {
+  outline: 2px solid var(--sage);
+}
+.pub-upload input[type='file'] {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  cursor: pointer;
+}
+.pub-cover {
+  width: 98px;
+  max-width: 40%;
+  flex: none;
+  aspect-ratio: 3/4;
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: #e8ebdf;
+  color: #56614e;
+  font-size: 12px;
+}
+.pub-cover img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.pub-cover svg {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  border-radius: 3px;
+  padding: 2px;
+  color: var(--ink);
+  background: var(--paper);
+}
+.pub-empty {
+  text-align: center;
+  padding: 6px;
+  line-height: 1.7;
+}
+.pub-original {
+  display: block;
+  width: 100%;
+  max-height: 65vh;
+  object-fit: contain;
+}
+.pub-summary .pub-full {
+  margin-top: 9px;
+  line-height: 1.8;
+  overflow-y: auto;
+  max-height: 40vh;
+}
+.pub-form .pub-task select {
+  width: min(100%, 260px);
+}
+.pub-board .pub-tools :is(input, select),
+.pub-month {
+  padding: 6px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 13px;
+  background: #faf8f1;
+  line-height: 1.5;
+  max-width: 100%;
+}
+.pub-board .pub-tools :is(input, select) {
+  width: 150px;
+}
+.pub-board .sp-calendar button[aria-pressed='true'] {
+  border-color: var(--sage);
+  background: var(--soft);
+}
+.pub-board .sp-calendar b,
+.pub-excerpt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.pub-excerpt {
+  color: var(--muted);
+  -webkit-line-clamp: 3;
+}
+.sp-detail.pub-detail {
+  margin: 0;
+  gap: 14px;
+  padding: 16px;
+}
+.pub-comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(310px, 100%), 1fr));
+  gap: 12px;
+  align-items: start;
+}
+.pub-summary summary {
+  cursor: pointer;
+  color: var(--sage);
+}
+.pub-readings {
+  gap: 5px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.pub-readings .link {
+  justify-self: start;
+}
+.pub-readings span {
+  color: var(--muted);
+}
+.pub-idea.link {
+  white-space: normal;
+  text-align: left;
+}
+.pub-shortcuts {
+  border-top: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
+  gap: 8px 30px;
+  padding-top: 12px;
+}
+.pub-shortcuts .ellipsis {
+  font-size: 13px;
+}
+@container (max-width:560px) {
+  .pub-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pub-form .pub-task select {
+    width: 100%;
+  }
+  .sp-detail.pub-detail,
+  .pub-summary,
+  .pub-post {
+    padding: 12px;
+  }
+  .pub-cover {
+    width: 82px;
+  }
+}

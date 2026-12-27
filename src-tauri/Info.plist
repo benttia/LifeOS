@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleURLTypes</key>
+  <array><dict>
+    <key>CFBundleURLName</key><string>app.lifeos.journal.widget</string>
+    <key>CFBundleURLSchemes</key><array><string>lifeos-journal</string></array>
+  </dict></array>
+  <key>NSCalendarsFullAccessUsageDescription</key>
+  <string>读取日程需要系统授予完全访问权限。LifeOS 只读取你选中的日历，用于本地展示、关联和统计，不会添加、修改或删除日程。</string>
+  <key>NSCalendarsUsageDescription</key>
+  <string>LifeOS 只读取你选中的日历，用于本地展示、关联和统计，不会添加、修改或删除日程。</string>
+</dict>
+</plist>

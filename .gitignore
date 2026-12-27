@@ -1,25 +1,52 @@
-.DS_Store
+# Track the application and the files required to build and package it.
+/*
+!/.gitignore
+!/app-icon.svg
+!/index.html
+!/package.json
+!/pnpm-lock.yaml
+!/pnpm-workspace.yaml
+!/tsconfig.json
+!/vite.config.ts
+!/src/
+!/src-tauri/
+!/scripts/
+/scripts/*
+!/scripts/widget-macos.sh
+!/scripts/release-macos.sh
+
+# Local workspace, credentials and build output
 node_modules/
+.pnpm-store/
 dist/
-coverage/
-**/src-tauri/target/
-**/src-tauri/gen/schemas/
-*.log
+.build/
+release/
+src-tauri/target/
+src-tauri/gen/
+.DS_Store
 .env
 .env.*
-!.env.example
+*.pem
+*.key
+*.p12
+*.log
 
-# Local product discovery and handoff artifacts
-/demo/
-/设计稿/
-/00-交接包说明.md
-/项目文档/
-
-# Local-only product planning and session notes
-/本地工作记录.md
-
-# Tauri needs icon.png at compile time; icon.icns is used by the macOS bundle.
-/apps/desktop/src-tauri/icons/*
-!/apps/desktop/src-tauri/icons/icon.icns
-!/apps/desktop/src-tauri/icons/icon.png
-!/apps/desktop/src-tauri/icons/lifeos-logo.svg
+# Local documentation, fixtures and verification
+*.md
+*.mdx
+*.zip
+docs/
+outputs/
+tests/
+__tests__/
+fixtures/
+test-results/
+playwright-report/
+coverage/
+*.test.*
+*.spec.*
+tests.rs
+test_*.rs
+/src-tauri/examples/
+/src-tauri/native/*Tests.m
+/src-tauri/native/Widget/Test.swift

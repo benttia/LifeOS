@@ -1,0 +1,207 @@
+.m-audit-progress,
+.m-audit-counts span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.m-audit-progress {
+  color: var(--sage);
+  background: var(--soft);
+  border-radius: 20px;
+  padding: 5px 12px;
+  font-size: 13px;
+  font-weight: 550;
+}
+.m-audit .m-audit-other {
+  width: auto;
+  max-width: 100%;
+  font-size: 13px;
+  padding: 6px 9px;
+  background: #f9f7ef;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  cursor: pointer;
+  color: var(--sage);
+}
+.m-audit-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.07fr) minmax(0, 1fr);
+  gap: 24px;
+  margin-top: 15px;
+}
+.m-audit-calendar {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 3px;
+  text-align: center;
+}
+.m-audit-calendar > span,
+.m-audit-counts {
+  color: var(--muted);
+  font-size: 12px;
+}
+.m-audit-calendar button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-height: 42px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  padding: 5px 0 3px;
+  color: var(--ink);
+}
+.m-audit-calendar b {
+  display: block;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.25;
+}
+.m-audit-mark {
+  color: var(--muted);
+  width: 9px;
+  height: 9px;
+  stroke-width: 2.5;
+}
+.m-audit-mark[data-state='待核对'] {
+  color: #b57849;
+  fill: currentColor;
+}
+.m-audit-mark[data-state='已核对'] {
+  color: var(--sage);
+  width: 13px;
+  height: 13px;
+  stroke-width: 3.5;
+}
+.m-audit-mark[data-state='有变更'] {
+  color: #9b4157;
+  width: 13px;
+  height: 13px;
+  stroke-width: 3;
+}
+.m-audit-calendar button[aria-pressed='true'] {
+  color: var(--sage);
+  border-color: var(--sage);
+  background: var(--soft);
+}
+.m-audit-calendar button:not(:disabled):hover {
+  background: var(--soft);
+}
+.m-audit-counts {
+  display: flex;
+  justify-content: center;
+  gap: 6px 15px;
+  flex-wrap: wrap;
+  margin: 12px 0 4px;
+}
+.m-audit-detail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 8px;
+  padding-left: 20px;
+  border-left: 1px dashed var(--line);
+}
+.m-audit-totals {
+  font-size: 13px;
+  background: #f6f4ec;
+  border-radius: 9px;
+}
+.m-audit-totals summary,
+.m-audit-totals > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 14px;
+  padding: 9px 12px;
+}
+.m-audit-totals summary {
+  cursor: pointer;
+  list-style: none;
+}
+.m-audit-totals summary::-webkit-details-marker {
+  display: none;
+}
+.m-audit-totals summary span:last-child {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+  color: var(--sage);
+}
+.m-audit-totals[open] summary svg {
+  transform: rotate(90deg);
+}
+.m-audit-totals > div {
+  padding-top: 0;
+}
+.m-audit-totals b {
+  color: var(--m-clay);
+}
+.m-audit-items {
+  flex: auto;
+  overflow: auto;
+  max-height: 190px;
+  scroll-snap-type: y proximity;
+}
+.m-audit-items button {
+  scroll-snap-align: start;
+  min-height: 47px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 4px 3px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  text-align: left;
+}
+.m-audit-items button:hover {
+  background: var(--soft);
+}
+.m-audit-items .ellipsis {
+  flex: 1;
+}
+.m-audit-items small {
+  display: block;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@container (max-width:800px) {
+  .m-audit-calendar button {
+    min-height: 36px;
+    padding: 2px 0;
+    gap: 1px;
+  }
+  .m-audit-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .m-audit-detail {
+    border-left: none;
+    padding: 16px 0 0;
+    border-top: 1px dashed var(--line);
+  }
+}
+@container (max-width:410px) {
+  .m-audit-calendar {
+    gap: 2px;
+  }
+}
+.m-audit-next {
+  font-size: 12px;
+}
+.m-audit-actions,
+.m-audit-actions > div {
+  gap: 8px;
+}
+.m-audit-actions .btn {
+  padding-inline: 12px;
+}
+.m-audit-items[data-expanded='true'] {
+  max-height: none;
+}
+.m-audit-year {
+  margin-top: 6px;
+  font-size: 13px;
+}

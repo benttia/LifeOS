@@ -1,0 +1,35 @@
+dialog.modal:has(.studio-ai) {
+  width: min(760px, 94vw);
+}
+.studio-ai {
+  overflow-wrap: anywhere;
+}
+.studio-ai label:not(.checkline) {
+  display: grid;
+  gap: 6px;
+}
+.studio-ai textarea,
+.studio-ai select {
+  width: 100%;
+  line-height: 1.7;
+}
+.studio-ai .ai-source,
+.studio-ai .ai-options {
+  max-height: 24vh;
+  overflow: auto;
+  display: grid;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #f4f3eb;
+  white-space: pre-wrap;
+}
+.studio-ai .ai-options label {
+  justify-content: start;
+}
+.studio-ai .ai-options input {
+  flex: none;
+}
+.studio-ai-trigger {
+  white-space: nowrap;
+}

@@ -1,0 +1,62 @@
+.fb-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(125px, 100%), 1fr));
+  gap: 10px;
+}
+.fb-options label,
+.fb-item details {
+  min-width: 0;
+}
+.fb-form .fb-options select {
+  min-width: 0;
+  padding-inline: 7px;
+}
+.fb-check,
+.fb-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.fb-item {
+  align-items: baseline;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.fb-item details {
+  flex: 1;
+}
+.fb-scroll {
+  max-height: 50vh;
+  overflow: auto;
+}
+.fb-scroll dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 10px;
+  margin: 0;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.fb-scroll dl div:nth-child(n + 5) {
+  grid-column: 1 / -1;
+}
+@media (max-width: 480px) {
+  .fb-scroll dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.fb-scroll dl div {
+  display: grid;
+  grid-template-columns: 5em minmax(0, 1fr);
+  gap: 10px;
+  font-size: 14px;
+  line-height: 1.8;
+}
+.fb-scroll dt {
+  color: var(--muted);
+}
+.fb-scroll dd {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+}

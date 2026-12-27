@@ -1,0 +1,91 @@
+.year-compare {
+  container-type: inline-size;
+}
+.year-compare select {
+  padding: 6px 10px;
+  width: auto;
+}
+.compare-years,
+.compare-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.compare-years > div {
+  border-top: 1px solid var(--line);
+  padding-top: 9px;
+}
+.year-compare table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  margin: 10px 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.year-compare tr + tr {
+  border-top: 1px solid var(--line);
+}
+.year-compare th,
+.year-compare td {
+  text-align: right;
+  padding: 7px 4px;
+  font-weight: 400;
+}
+.year-compare th:first-child {
+  text-align: left;
+  white-space: nowrap;
+}
+.year-compare thead {
+  color: var(--muted);
+  font-size: 12px;
+}
+.year-compare tr[data-selected='true'] {
+  background: var(--soft);
+}
+.year-compare .link {
+  padding: 1px;
+  gap: 2px;
+  font-size: 13px;
+}
+.year-compare td .link {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+.year-compare .link:hover {
+  text-decoration: underline;
+}
+.year-compare tr[data-selected='true'] .link {
+  font-weight: 600;
+}
+@container (max-width:920px) {
+  .compare-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container (max-width:720px) {
+  .compare-years {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container (max-width:470px) {
+  .year-compare td,
+  .year-compare th,
+  .year-compare table .link {
+    font-size: 12px;
+    padding-inline: 1px;
+  }
+  .year-compare table .link svg {
+    display: none;
+  }
+}
+
+.year-compare table[aria-label='逐月对比'] :is(th, td) {
+  padding-block: 3.5px;
+}
+.year-compare .compare-peak {
+  display: flex;
+  margin-bottom: 8px;
+}

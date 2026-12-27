@@ -1,0 +1,412 @@
+.period-overview {
+  container-type: inline-size;
+}
+.period-overview > header {
+  margin-bottom: 15px;
+}
+.period-overview header .link,
+.month-actions .link {
+  gap: 5px;
+}
+.period-overview header .link + .link {
+  margin-left: 8px;
+}
+.month-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(308px, 1fr);
+  gap: clamp(20px, 3cqi, 38px);
+}
+.period-dates {
+  min-width: 0;
+}
+.period-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  text-align: center;
+}
+.period-grid > small {
+  padding: 2px 0 6px;
+}
+.period-day,
+.period-skip {
+  min-height: 34px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+}
+.period-day b {
+  font-weight: 500;
+}
+.period-day[data-future='true'] {
+  color: var(--muted);
+}
+.period-day[data-selected='true'],
+.period-day[data-match='true'] {
+  background: var(--soft);
+  color: var(--sage);
+}
+.period-day[data-match='true'] b {
+  font-weight: 650;
+}
+.period-day[aria-current='date'] {
+  color: white;
+  background: var(--sage);
+}
+.period-day:focus-visible,
+.period-day:hover {
+  background: var(--sage);
+  color: white;
+}
+.period-skip {
+  color: #b8b5aa;
+}
+.sys-page .period-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  text-align: center;
+  gap: 0 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  margin-top: 10px;
+  min-height: 22px;
+  color: var(--muted);
+}
+.period-preview b {
+  color: var(--sage);
+}
+.month-actions {
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--line);
+  padding-left: clamp(20px, 3cqi, 38px);
+}
+.month-actions h3 {
+  font-size: 16px;
+}
+.month-actions [role='group'] {
+  padding-block: 10px;
+}
+.month-actions [role='group'] button {
+  width: 100%;
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 10px 6px;
+  border-radius: 9px;
+}
+.month-actions [role='group'] button span {
+  margin-right: auto;
+}
+.month-actions [role='group'] svg,
+.month-clear svg {
+  color: var(--sage);
+}
+.month-actions [role='group'] button:hover,
+.month-actions [aria-pressed='true'] {
+  background: var(--soft);
+}
+.month-actions [aria-pressed='true'] {
+  font-weight: 600;
+  color: var(--sage);
+}
+.month-actions footer {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.month-clear {
+  color: var(--muted);
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding-block: 20px;
+}
+.week-layout .period-day {
+  align-content: start;
+  padding: 10px 2px;
+  gap: 4px;
+  background: #f8f6ee;
+}
+.week-layout .period-day:is([data-selected='true'], [aria-current='date'], :hover, :focus-visible) {
+  background: var(--soft);
+  color: var(--sage);
+}
+.week-layout .period-day span:not([hidden]) {
+  font-size: 13px;
+}
+.week-layout .period-day small:empty {
+  display: none;
+}
+.sys-page .period-warn,
+.period-line em {
+  color: #a54f45;
+  font-weight: 550;
+}
+.period-list {
+  max-height: min(46vh, 425px);
+  overflow: auto;
+  margin-bottom: 10px;
+}
+.period-line {
+  display: grid;
+  align-items: center;
+  width: 100%;
+  grid-template-columns: 1.35fr 1.35fr 1fr 0.86fr 1fr 0.82fr;
+  text-align: left;
+  gap: 8px;
+  font-size: 13px;
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.period-labels {
+  position: sticky;
+  top: 0;
+  color: var(--muted);
+  background: var(--paper);
+  font-size: 12px;
+}
+.period-line em {
+  display: block;
+  font-size: 12px;
+  font-style: normal;
+}
+.period-list button:hover,
+.period-list button:focus-visible {
+  background: var(--soft);
+}
+.review-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  max-height: 320px;
+  overflow-y: auto;
+}
+.review-list small {
+  flex: none;
+}
+.saved-reports {
+  padding-block: 13px;
+}
+.saved-reports summary svg {
+  margin-inline: 5px;
+}
+@container (max-width: 695px) {
+  .month-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .month-actions {
+    padding: 14px 0 0;
+    border-left: none;
+    border-top: 1px solid var(--line);
+  }
+  .month-actions [role='group'] {
+    padding-block: 5px;
+  }
+  .month-actions [role='group'] button {
+    padding-block: 7px;
+  }
+  .period-day,
+  .period-skip {
+    min-height: 30px;
+  }
+  .week-layout .period-grid {
+    grid-template-columns: 1fr;
+  }
+  .week-layout .period-day {
+    grid-template-columns: 50px 1fr 1.25fr;
+    align-items: center;
+    padding: 7px 9px;
+  }
+  .week-layout .period-day small {
+    justify-self: end;
+  }
+  .period-line {
+    padding: 9px 3px;
+    gap: 4px;
+    font-size: 12px;
+  }
+}
+@container (max-width: 490px) {
+  .period-grid {
+    gap: 2px;
+  }
+  .period-line {
+    grid-template-columns: 1.1fr 1.2fr 1fr 0.85fr 1fr 0.9fr;
+  }
+  .period-line span {
+    overflow-wrap: anywhere;
+  }
+  .month-actions [role='group'] button {
+    gap: 6px;
+    font-size: 13px;
+  }
+}
+.report-breakdown > :last-child:nth-child(odd) {
+  grid-column: 1/-1;
+}
+.period-line {
+  scroll-margin-top: 48px;
+}
+.period-overview select.period-filter {
+  width: auto;
+  font-size: 13px;
+  padding-block: 5px;
+}
+.report-plan > label {
+  display: grid;
+  gap: 8px;
+}
+.report-plan .row input[type='date'] {
+  width: auto;
+}
+.month-review {
+  padding-block: 14px;
+  container-type: inline-size;
+}
+.month-review .link[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.review-follow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 10px;
+}
+.review-follow .link,
+.review-follow span {
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.review-follow small:last-child {
+  margin-left: auto;
+}
+.review-months {
+  margin: 14px 0 8px;
+}
+.review-months > * {
+  display: grid;
+  grid-template-columns: 1fr 1.15fr 1fr 1fr 1.2fr 1.9fr;
+  text-align: left;
+  gap: 10px;
+  width: 100%;
+  padding: 10px;
+  align-items: center;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.review-months button {
+  border-top: 1px solid var(--line);
+}
+.review-months .period-warn > span {
+  display: block;
+}
+.review-months button:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.review-months button b {
+  color: var(--sage);
+}
+.review-months button[aria-current='date'],
+.review-months button:enabled:hover {
+  background: var(--soft);
+}
+.review-filters {
+  margin: 12px 0 6px;
+}
+.review-filters select {
+  width: auto;
+  font-size: 13px;
+  padding-block: 5px;
+}
+.saved-reports button {
+  flex-wrap: wrap;
+}
+@container (max-width:650px) {
+  .review-months > * {
+    gap: 5px;
+    padding-inline: 1px;
+    font-size: 12px;
+    grid-template-columns: 1.14fr 1.03fr 1fr 0.92fr 1.15fr 1.4fr;
+  }
+  .review-months small {
+    font-size: 11px;
+  }
+}
+
+.quarter-review {
+  container-type: inline-size;
+}
+.quarter-review > small {
+  display: block;
+  margin-top: 10px;
+}
+.quarter-table {
+  margin-top: 12px;
+}
+.quarter-table > div {
+  display: grid;
+  grid-template-columns: 0.74fr 1.3fr 1fr 1.2fr 1.1fr 1.8fr;
+  gap: 6px 12px;
+  align-items: center;
+  padding: 11px 6px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.quarter-table > div + div {
+  border-top: 1px solid var(--line);
+}
+.quarter-table .link {
+  justify-self: start;
+  text-align: left;
+  padding: 0;
+  font-size: inherit;
+  white-space: normal;
+}
+.quarter-table button:hover {
+  text-decoration: underline;
+}
+.quarter-table span .link {
+  margin-left: 8px;
+  font-size: 12px;
+}
+.quarter-table .quarter-delta {
+  grid-column: 2/-1;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.quarter-review .review-follow {
+  border-top: 1px solid var(--line);
+}
+.report-plan textarea {
+  min-height: 78px;
+  width: 100%;
+  resize: vertical;
+}
+@container (max-width:700px) {
+  .quarter-table > div {
+    grid-template-columns: 0.75fr 1.2fr 1fr 1fr 1.2fr 1.3fr;
+    gap: 4px;
+    font-size: 12px;
+    padding-inline: 0;
+    overflow-wrap: anywhere;
+  }
+  .quarter-table span .link {
+    display: block;
+    margin-left: 0;
+  }
+}
+
+.year-review .quarter-table > div {
+  grid-template-columns: 1.15fr 1.45fr 1fr 1.2fr 1.35fr 1.8fr;
+}
+.year-month {
+  font-size: 13px;
+  padding: 5px 8px;
+}

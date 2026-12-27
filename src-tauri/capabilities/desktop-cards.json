@@ -1,0 +1,6 @@
+{
+  "identifier": "desktop-cards",
+  "description": "Listen for scoped desktop card updates. Window creation and messages go through Rust.",
+  "windows": ["main", "desk-*"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

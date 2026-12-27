@@ -1,18 +1,29 @@
 {
-  "name": "lifeos-workspace",
+  "name": "lifeos",
   "private": true,
-  "packageManager": "pnpm@10.33.0",
+  "version": "1.9.0",
+  "type": "module",
   "scripts": {
-    "dev": "pnpm --filter @lifeos/desktop dev",
-    "build": "pnpm --filter @lifeos/desktop build",
-    "test": "pnpm --filter @lifeos/desktop test",
-    "check": "pnpm --filter @lifeos/desktop check",
-    "tauri": "pnpm --filter @lifeos/desktop tauri",
-    "package:macos": "bash scripts/build-macos-dmg.sh",
-    "package:macos:unsigned-dmg": "bash scripts/build-macos-dmg.sh",
-    "package:macos:unsigned": "bash scripts/build-macos-app-unsigned.sh",
-    "verify:offline": "node scripts/verify-offline-boundary.mjs",
-    "verify:resilience": "bash scripts/run-resilience-suite.sh",
-    "stability:gate": "pnpm verify:offline && pnpm check && pnpm verify:resilience"
-  }
+    "dev": "vite --host 127.0.0.1 --port 1420 --strictPort",
+    "build": "tsc --noEmit && vite build",
+    "tauri": "tauri",
+    "desktop": "tauri dev",
+    "package": "tauri build --bundles app && sh scripts/widget-macos.sh"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.9.0",
+    "fflate": "^0.8.4",
+    "lucide-react": "^0.577.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.10.0",
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "typescript": "~5.9.3",
+    "vite": "^7.3.1"
+  },
+  "packageManager": "pnpm@10.33.0"
 }
