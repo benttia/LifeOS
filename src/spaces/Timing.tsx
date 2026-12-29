@@ -1,4 +1,5 @@
-import { useMemo, useState, type CSSProperties } from 'react'
+import { PageToolbar } from '../PageLayout'
+import { useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   ArrowLeftRight,
   CalendarDays,
@@ -162,13 +163,14 @@ export function TimerTools() {
 type ScheduleProps = { items: Agenda[]; sessions: Session[]; date: string; setDate: (d: string) => void }
 type Mode = 'day' | 'week' | 'month'
 export function ScheduleBar({
+  calendarStatus,
   mode,
   setMode,
   items,
   date,
   setDate,
   sessions,
-}: ScheduleProps & { mode: Mode; setMode: (m: Mode) => void }) {
+}: ScheduleProps & { calendarStatus?: ReactNode; mode: Mode; setMode: (m: Mode) => void }) {
   const [edit, setEdit] = useState<'template' | 'settings'>()
   const { open, settings } = useLife()
   const range = period(date, mode)
@@ -187,25 +189,30 @@ export function ScheduleBar({
   const shift = (n: number) => setDate(mode === 'week' ? addDays(date, n * 7) : moveMonth(date, n))
   return (
     <>
-      <div className="between wrap">
-        <div className="seg">
-          {(['day', 'week', 'month'] as const).map((key, i) => (
-            <button aria-pressed={key === mode} key={key} onClick={() => setMode(key)}>
-              {['日程', '周排程', '月排程'][i]}
+      <PageToolbar
+        start={
+          <div className="seg">
+            {(['day', 'week', 'month'] as const).map((key, i) => (
+              <button aria-pressed={key === mode} key={key} onClick={() => setMode(key)}>
+                {['日程', '周排程', '月排程'][i]}
+              </button>
+            ))}
+          </div>
+        }
+        end={
+          <div className="row wrap schedule-tools">
+            {calendarStatus}
+            <button className="link" onClick={() => setEdit('template')}>
+              <CalendarDays />
+              计划模板
             </button>
-          ))}
-        </div>
-        <div className="row">
-          <button className="link" onClick={() => setEdit('template')}>
-            <CalendarDays />
-            计划模板
-          </button>
-          <button className="link" onClick={() => setEdit('settings')}>
-            <SlidersHorizontal />
-            排程偏好
-          </button>
-        </div>
-      </div>
+            <button className="link" onClick={() => setEdit('settings')}>
+              <SlidersHorizontal />
+              排程偏好
+            </button>
+          </div>
+        }
+      />
       {selected && (
         <section className="card stack sp-planner">
           <div className="between">

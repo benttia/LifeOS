@@ -146,9 +146,23 @@ export function MonthAudit({
   return (
     <section className="m-audit card" aria-label="月末对账">
       <header className="m-head">
-        <h2>
-          <CalendarCheck /> {monthName(day)}对账 <small title="不受流水筛选影响">全部账户</small>
-        </h2>
+        <div className="row wrap">
+          <h2>
+            <CalendarCheck /> {monthName(day)}对账 <small title="不受流水筛选影响">全部账户</small>
+          </h2>
+          <span className="m-audit-progress" role="status">
+            {tracked > 0 ? (
+              <>
+                <Mark state="已核对" />
+                已核对 {checked} / {tracked} 天
+              </>
+            ) : available.length ? (
+              '本月暂无待核对账目'
+            ) : (
+              '本月尚未到期'
+            )}
+          </span>
+        </div>
         <div className="row wrap">
           {returnDay && (
             <button className="link" disabled={busy} onClick={() => jump(returnDay, day)}>
@@ -156,12 +170,12 @@ export function MonthAudit({
             </button>
           )}
           {((outside > 0 && yearPending > 0) || yearOnly) && (
-            <button className="link" disabled={busy} onClick={() => limitToYear(yearOnly ? '' : year)}>
+            <button className="btn" disabled={busy} onClick={() => limitToYear(yearOnly ? '' : year)}>
               {yearOnly ? '查看全部年份' : '只核对 ' + year + ' 年'}
             </button>
           )}
           {(changesOnly || changedDays > 0) && (
-            <button className="link" disabled={busy} onClick={toggleChanges}>
+            <button className="btn" disabled={busy} onClick={toggleChanges}>
               {changesOnly ? '查看全部待核对日' : '只复核变更'}
             </button>
           )}
@@ -188,18 +202,6 @@ export function MonthAudit({
               ))}
             </select>
           )}
-          <span className="m-audit-progress" role="status">
-            {tracked > 0 ? (
-              <>
-                <Mark state="已核对" />
-                已核对 {checked} / {tracked} 天
-              </>
-            ) : available.length ? (
-              '本月暂无待核对账目'
-            ) : (
-              '本月尚未到期'
-            )}
-          </span>
         </div>
       </header>
       {auditRange && (

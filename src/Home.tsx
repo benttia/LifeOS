@@ -6,6 +6,7 @@ import {
   CalendarArrowUp,
   Check,
   CheckCheck,
+  Pin,
   ChevronRight,
   CircleDashed,
   Clock3,
@@ -20,6 +21,7 @@ import {
 import type { Editor } from './editors'
 import type { Calendar } from './calendar'
 import {
+  active,
   addDays,
   duration,
   hm,
@@ -37,12 +39,12 @@ import {
 } from './model'
 import { FamilyCard, MoneySummary } from './money'
 import { FocusCard, HabitCard, ClosingCard } from './daily'
-import { CardLayout } from './system/home'
+import { CardLayout, hasTaskPriorities } from './system/home'
 import { todayRows } from './desktop/cards'
 import type { MoneyProps } from './money/editor'
 import { allDay, groups, taskTime, timeReport, type Agenda } from './time'
 import { useAction } from './ui'
-import { reviewableAgenda, taskRank } from './daily/rules'
+import { agendaVisible, pinnedTasks, reviewableAgenda, spaceVisible, taskRank } from './daily/rules'
 import {
   taskGroups,
   taskPageSize,
@@ -52,6 +54,7 @@ import {
   type TaskView,
 } from './daily/taskViews'
 import { useLife } from './life'
+import './home.css'
 
 import type { Page } from './life'
 type Props = {
@@ -121,29 +124,93 @@ export function CalendarStatus({
 function Note({
   title,
   icon,
+  progress,
   value,
   sub,
-  tone,
   action,
 }: {
   title: string
   icon: ReactNode
+  progress?: number
   value: ReactNode
   sub: string
-  tone: string
   action: () => void
 }) {
   return (
-    <button className={'paper-note ' + tone} onClick={action}>
-      <span>
+    <button className="paper-note" title={sub} onClick={action}>
+      <span className="note-symbol" aria-hidden="true">
         {icon}
-        {title}
+        {progress != null && (
+          <svg className="note-ring" viewBox="0 0 44 44" fill="none">
+            <circle cx="22" cy="22" r="20" stroke="currentColor" opacity=".16" />
+            <circle
+              cx="22"
+              cy="22"
+              r="20"
+              stroke="currentColor"
+              pathLength="100"
+              strokeDasharray={progress * 100 + ' 100'}
+              transform="rotate(-90 22 22)"
+            />
+          </svg>
+        )}
       </span>
-      <strong>{value}</strong>
-      <small>{sub}</small>
+      <span className="note-label">{title}</span>
+      <span className="note-data">
+        <strong>{value}</strong>
+        {sub && <small>{sub}</small>}
+      </span>
     </button>
   )
 }
+function CarryTask({ task, busy }: { task: Task; busy: boolean }) {
+  const { records, navigate, open } = useLife()
+  const project =
+    task.project_id &&
+    active(records, 'project').find(
+      (p) => p.title === task.project_id && !p.archived && spaceVisible(records, p.space_id, 'projects'),
+    )
+  const goalId = task.goal_id || (project && project.goal_id)
+  const goal =
+    goalId &&
+    active(records, 'goal').find((g) => g.id === goalId && spaceVisible(records, g.space_id, 'goals'))
+  return (
+    <div className="carry-subject">
+      <button
+        className="ellipsis"
+        disabled={busy}
+        title={task.title}
+        onClick={() => open({ mode: 'task', task })}
+      >
+        {!!task.core_rank && <Pin size={13} aria-label="原计划核心任务" />}
+        {task.title}
+      </button>
+      {(project || goal) && (
+        <div className="carry-links">
+          {project && (
+            <button
+              className="ellipsis"
+              title={'打开项目 · ' + project.title}
+              onClick={() => navigate('projects', '', project.id)}
+            >
+              项目 · {project.title}
+            </button>
+          )}
+          {goal && (
+            <button
+              className="ellipsis"
+              title={'打开目标 · ' + goal.title}
+              onClick={() => navigate('goals', '', goal.id)}
+            >
+              目标 · {goal.title}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function Home({
   input,
   setInput,
@@ -160,7 +227,8 @@ export function Home({
   running,
   clock,
 }: Props) {
-  const { records, busy: saving } = useLife()
+  const { records, busy: saving, settings } = useLife()
+  const combined = hasTaskPriorities(settings)
   const [filter, setFilter] = useState<{ date: string; view: TaskView; limit?: number }>()
   const [move, setMove] = useState<{ before: Task; to: string; fromView: string }>()
   const { run, busy: moving, error } = useAction()
@@ -219,6 +287,10 @@ export function Home({
   const completed = planned.filter((t) => t.status === 'completed').length
   const listed = (view ? groupsByDate[view] : planned).slice().sort(homeTaskOrder)
   const shown = view ? listed.slice(0, filter?.limit ?? taskPageSize) : listed
+  const priority = combined && !view ? pinnedTasks(records, date) : []
+  const pinned = new Set(priority.map((t) => t.id))
+  const remaining = shown.filter((t) => !pinned.has(t.id))
+  const suggestions = !view && current && !planned.length ? prior.slice().sort(homeTaskOrder).slice(0, 3) : []
   const deadlineIds = new Set(deadlines.map((t) => t.id))
   const tomorrow = addDays(date, 1)
   const grouped = groups(day.rows, 'area_id')
@@ -232,33 +304,130 @@ export function Home({
   const calendarLinked = !!money.settings.calendarIds.length
   const openTime = (t: Task) => open({ mode: 'time', type: 'approximate', task: t })
   const title = current ? '今日' : '当日'
+  const next = current
+    ? day.within.find(
+        (a) =>
+          !allDay(a) &&
+          Date.parse(a.end_at) > Date.parse(clock) &&
+          (a.kind !== 'plan' || a.status === 'planned') &&
+          agendaVisible(a, records),
+      )
+    : undefined
+
+  function taskRow(t: Task) {
+    const done = t.status === 'completed'
+    const related = items.find((i) => i.task_id === t.id)
+    const spent = taskTime(t, day.rows, items, links)
+    const detail = [
+      t.due_date && deadlineIds.has(t.id)
+        ? t.due_date === date
+          ? '今天截止'
+          : '已逾期 · ' + md(t.due_date) + ' 截止'
+        : null,
+      view && t.planned_date !== date
+        ? !t.planned_date
+          ? '收件箱'
+          : current && t.planned_date === addDays(date, -1)
+            ? '昨天 · ' + t.planned_date
+            : '计划 ' + t.planned_date
+        : null,
+      t.area_id,
+      t.project_id,
+      spent > 0 ? '已记 ' + duration(spent) : null,
+      related ? (related.title === t.title ? '已关联日程' : '关联 · ' + related.title) : null,
+    ]
+      .filter(Boolean)
+      .join(' · ')
+    return (
+      <div key={t.id} className={'task-row ' + (done ? 'done' : '')}>
+        <button
+          className="check"
+          disabled={busy}
+          role="checkbox"
+          aria-checked={done}
+          aria-label={t.title}
+          aria-description={pinned.has(t.id) ? '核心任务' : undefined}
+          onClick={() => run(() => save(toggle(t)))}
+        >
+          {done && <Check />}
+        </button>
+        <button
+          className="task-name"
+          disabled={busy}
+          title={t.title + (t.note ? ' · ' + t.note : '') + ' · 编辑、改期或关联日程'}
+          onClick={() => open({ mode: 'task', task: t })}
+        >
+          <b className="ellipsis">
+            {pinned.has(t.id) && <Pin aria-hidden="true" size={13} />}
+            {t.title}
+          </b>
+          {detail && <small className="ellipsis">{detail}</small>}
+        </button>
+        {history || (view && t.planned_date !== date) ? (
+          <button className="link" disabled={busy} onClick={() => reschedule(t, date)}>
+            移至{current ? '今天' : md(date)}
+          </button>
+        ) : (
+          <>
+            {!done && !related && (!t.repeat || t.repeat === 'none') && (
+              <button
+                className="icon-btn"
+                aria-label={'移至次日 · ' + t.title}
+                title={'移至次日 · ' + tomorrow}
+                onClick={() => reschedule(t, tomorrow)}
+                disabled={busy}
+              >
+                <CalendarArrowUp />
+              </button>
+            )}
+            <button
+              className="icon-btn"
+              aria-label={'补记耗时 · ' + t.title}
+              title="补记耗时"
+              onClick={() => openTime(t)}
+            >
+              <Clock3 />
+            </button>
+            {!running && !done && (
+              <button
+                className="icon-btn"
+                aria-label={'开始计时 · ' + t.title}
+                title="现在开始计时"
+                onClick={() => open({ mode: 'time', type: 'timer', task: t })}
+              >
+                <Timer />
+              </button>
+            )}
+          </>
+        )}
+      </div>
+    )
+  }
   return (
     <div className="home">
       <CardLayout
         parts={{
-          focus: <FocusCard />,
+          focus: <FocusCard goalsOnly={combined} />,
           habits: <HabitCard />,
           closing: <ClosingCard />,
           family: <FamilyCard />,
           overview: (
-            <div className="overview">
+            <div className="overview summary-strip">
               <Note
                 title="事项进度"
-                tone="green"
                 icon={<CheckCheck />}
+                progress={planned.length ? completed / planned.length : 0}
                 value={
-                  <>
-                    {completed}
-                    <em> / {planned.length} 项</em>
-                  </>
+                  !planned.length ? (
+                    <em>暂无安排</em>
+                  ) : (
+                    <>
+                      {completed}
+                      <em> / {planned.length} 项</em>
+                    </>
+                  )
                 }
-                sub={
-                  planned.length
-                    ? planned.length === completed
-                      ? '已全部完成'
-                      : '还剩 ' + (planned.length - completed) + ' 项'
-                    : '点击添加第一件事'
-                }
+                sub={planned.length && completed === planned.length ? '已全部完成' : ''}
                 action={() => {
                   setFilter(undefined)
                   const field = document.querySelector<HTMLInputElement>('#new-task')
@@ -268,7 +437,6 @@ export function Home({
               />
               <Note
                 title="日程安排"
-                tone="clay"
                 icon={<CalendarClock />}
                 value={
                   <>
@@ -276,12 +444,11 @@ export function Home({
                     <em> 项</em>
                   </>
                 }
-                sub={scheduleText || (day.within.length ? '查看日程' : '查看时间轴')}
+                sub={scheduleText}
                 action={time}
               />
               <Note
                 title="实际投入"
-                tone="blush"
                 icon={<TimerReset />}
                 value={
                   day.actual ? (
@@ -297,9 +464,7 @@ export function Home({
                     ? '全部为估算'
                     : day.approx
                       ? '含估算 ' + duration(day.approx)
-                      : day.actual
-                        ? day.rows.length + ' 条时间记录'
-                        : '还没有记录时间'
+                      : ''
                 }
                 action={time}
               />
@@ -351,16 +516,17 @@ export function Home({
                     )}
                   </div>
                 ) : (
-                  <span className="badge">
-                    {completed} / {planned.length}
-                  </span>
+                  <button className="link" onClick={() => navigate('tasks')}>
+                    管理任务
+                    <ChevronRight />
+                  </button>
                 )}
               </header>
               <form
                 className="quick-add"
                 onSubmit={(e) => {
                   e.preventDefault()
-                  if (!input.trim()) return
+                  if (!input.trim() || busy) return
                   void run(async () => {
                     await save(newTask(input, date))
                     setInput('')
@@ -374,7 +540,7 @@ export function Home({
                   aria-label="新事项"
                   placeholder={current ? '今天有什么要做的？' : '添加 ' + md(date) + ' 的事项'}
                   value={input}
-                  disabled={busy}
+                  readOnly={busy}
                   maxLength={120}
                   onChange={(e) => setInput(e.target.value)}
                 />
@@ -399,98 +565,57 @@ export function Home({
                   </button>
                 </div>
               )}
-              {listed.length === 0 && (
+              {suggestions.length > 0 && (
+                <div className="carry-tasks" role="group" aria-label="待安排的事项">
+                  <div className="between">
+                    <span>从未完成事项中安排今天</span>
+                    <button
+                      className="link"
+                      disabled={busy}
+                      onClick={() => navigate('tasks', '', taskViewFocus('prior'))}
+                    >
+                      批量安排
+                      <ChevronRight />
+                    </button>
+                  </div>
+                  {suggestions.map((t) => (
+                    <div className="row" key={t.id}>
+                      <CarryTask task={t} busy={busy} />
+                      <small>
+                        {!t.planned_date
+                          ? '收件箱'
+                          : t.planned_date === addDays(date, -1)
+                            ? '昨天'
+                            : t.planned_date.slice(0, 4) === date.slice(0, 4)
+                              ? md(t.planned_date)
+                              : t.planned_date}
+                      </small>
+                      <button
+                        className="link"
+                        disabled={busy}
+                        aria-label={'移至今天 · ' + t.title}
+                        onClick={() => reschedule(t, date)}
+                      >
+                        移至今天
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {!suggestions.length && listed.length === 0 && (
                 <div className="quiet">
                   <NotebookPen />
                   {history ? '没有遗留事项' : '输入标题，按回车就能记下。'}
                 </div>
               )}
               <div className="task-list" key={date + (view || '')}>
-                {shown.map((t) => {
-                  const done = t.status === 'completed'
-                  const related = items.find((i) => i.task_id === t.id)
-                  const spent = taskTime(t, day.rows, items, links)
-                  const detail = [
-                    t.due_date && deadlineIds.has(t.id)
-                      ? t.due_date === date
-                        ? '今天截止'
-                        : '已逾期 · ' + md(t.due_date) + ' 截止'
-                      : null,
-                    view && t.planned_date !== date
-                      ? !t.planned_date
-                        ? '收件箱'
-                        : current && t.planned_date === addDays(date, -1)
-                          ? '昨天 · ' + t.planned_date
-                          : '计划 ' + t.planned_date
-                      : null,
-                    t.area_id,
-                    t.project_id,
-                    spent > 0 ? '已记 ' + duration(spent) : null,
-                    related ? '关联 · ' + related.title : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')
-                  return (
-                    <div key={t.id} className={'task-row ' + (done ? 'done' : '')}>
-                      <button
-                        className="check"
-                        disabled={busy}
-                        role="checkbox"
-                        aria-checked={done}
-                        aria-label={t.title}
-                        onClick={() => run(() => save(toggle(t)))}
-                      >
-                        {done && <Check />}
-                      </button>
-                      <button
-                        className="task-name"
-                        disabled={busy}
-                        title={t.title + (t.note ? ' · ' + t.note : '') + ' · 编辑、改期或关联日程'}
-                        onClick={() => open({ mode: 'task', task: t })}
-                      >
-                        <b className="ellipsis">{t.title}</b>
-                        {detail && <small className="ellipsis">{detail}</small>}
-                      </button>
-                      {history || (view && t.planned_date !== date) ? (
-                        <button className="link" disabled={busy} onClick={() => reschedule(t, date)}>
-                          移至{current ? '今天' : md(date)}
-                        </button>
-                      ) : (
-                        <>
-                          {!done && !related && (!t.repeat || t.repeat === 'none') && (
-                            <button
-                              className="icon-btn"
-                              aria-label={'移至次日 · ' + t.title}
-                              title={'移至次日 · ' + tomorrow}
-                              onClick={() => reschedule(t, tomorrow)}
-                              disabled={busy}
-                            >
-                              <CalendarArrowUp />
-                            </button>
-                          )}
-                          <button
-                            className="icon-btn"
-                            aria-label={'补记耗时 · ' + t.title}
-                            title="补记耗时"
-                            onClick={() => openTime(t)}
-                          >
-                            <Clock3 />
-                          </button>
-                          {!running && !done && (
-                            <button
-                              className="icon-btn"
-                              aria-label={'开始计时 · ' + t.title}
-                              title="现在开始计时"
-                              onClick={() => open({ mode: 'time', type: 'timer', task: t })}
-                            >
-                              <Timer />
-                            </button>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  )
-                })}
+                {priority.length > 0 && (
+                  <div className="priority-tasks" role="group" aria-label="核心任务">
+                    {priority.map(taskRow)}
+                  </div>
+                )}
+                {remaining.map(taskRow)}
+
                 {view && shown.length < listed.length && (
                   <button
                     className="link"
@@ -515,17 +640,6 @@ export function Home({
                   添加计划
                 </button>
               </header>
-              <div className="agenda-meta">
-                <CalendarStatus
-                  calendar={calendar}
-                  enabled={calendarLinked}
-                  connect={() => navigate('settings')}
-                />
-                <button className="link" onClick={time}>
-                  时间轴
-                  <ChevronRight />
-                </button>
-              </div>
               {day.within.length === 0 ? (
                 <div className="quiet">
                   <CalendarClock />
@@ -555,6 +669,9 @@ export function Home({
                         <div style={{ borderColor: cal?.color }}>
                           <b className="ellipsis">{a.title}</b>
                           <small className="ellipsis">
+                            {a === next && (
+                              <span className="next-up">{clock >= start ? '进行中' : '接下来'} · </span>
+                            )}
                             {pending.has(a) && <span className="agenda-unlogged">待补记 · </span>}
                             {actual && actual.spent > 0 ? '已记 ' + duration(actual.spent) + ' · ' : ''}
                             {cal?.title || '本地计划'} · {a.area_id || '待分类'}
@@ -567,6 +684,17 @@ export function Home({
                   })}
                 </div>
               )}
+              <div className="agenda-meta">
+                <CalendarStatus
+                  calendar={calendar}
+                  enabled={calendarLinked}
+                  connect={() => navigate('settings')}
+                />
+                <button className="link" onClick={time}>
+                  时间轴
+                  <ChevronRight />
+                </button>
+              </div>
             </section>
           ),
           activity: (

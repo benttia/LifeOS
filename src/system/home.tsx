@@ -1,19 +1,19 @@
 import { useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, SlidersHorizontal, Sunrise } from 'lucide-react'
 import { useLife } from '../life'
-import { active, addDays, hm, now, shanghai, today, type Settings } from '../model'
+import { active, addDays, now, today, type Settings } from '../model'
 import { Modal, useAction } from '../ui'
 import { CardMenu, DesktopButton } from '../desktop'
-import { agendaIn, allDay } from '../time'
+import { agendaIn } from '../time'
 import { period } from '../model'
 import { sortedSpaces } from '../spaces/data'
 import { agendaVisible, spaceVisible } from '../daily/rules'
 
 export const homeOptions = {
   overview: '当日摘要',
-  focus: '关键目标与核心任务',
   tasks: '今日事项',
   agenda: '今日日程',
+  focus: '关键目标与核心任务',
   money: '今日收支',
   activity: '时间去向',
   habits: '习惯打卡',
@@ -24,13 +24,21 @@ export const homeOptions = {
 }
 type Slot = keyof typeof homeOptions
 const keys = Object.keys(homeOptions) as Slot[]
+// The sidebar already lists every active workspace. Keep the extra tile opt-in.
+const defaultSlots = keys.filter((slot) => slot !== 'spaces')
 const tiles: Slot[] = ['tasks', 'agenda', 'money', 'activity']
 function order(settings: Settings) {
   // Before 1.4, the four tiles shared one switch. Only expand it where it was enabled.
   const list = settings.homeCards
     ?.flatMap((k) => (k === 'schedule' ? tiles : [k]))
     .filter((k): k is Slot => keys.includes(k as Slot))
-  return list?.length ? [...new Set(list)] : keys
+  return list?.length ? [...new Set(list)] : defaultSlots
+}
+
+// A pinned task always has a single home, even after the user rearranges the tiles.
+export function hasTaskPriorities(settings: Settings) {
+  const slots = order(settings)
+  return slots.includes('tasks') && slots.includes('focus')
 }
 export function CardLayout({ parts }: { parts: Partial<Record<Slot, ReactNode>> }) {
   const { settings, records, navigate, date, setDate, items } = useLife()
@@ -96,7 +104,16 @@ export function CardLayout({ parts }: { parts: Partial<Record<Slot, ReactNode>> 
       </section>
     )
   const rows: Slot[][] = []
-  for (const slot of slots) {
+  // Only the contiguous daily plan is laid out as a two-column spread.
+  const taskIndex = slots.indexOf('tasks')
+  const grouped = slots[taskIndex + 1] === 'agenda' && slots[taskIndex + 2] === 'focus'
+  for (let i = 0; i < slots.length; i++) {
+    const slot = slots[i]
+    if (slot === 'tasks' && grouped) {
+      rows.push(['tasks', 'agenda', 'focus'])
+      i += 2
+      continue
+    }
     const last = rows.at(-1)
     if (last?.length === 1 && tiles.includes(last[0]) && tiles.includes(slot)) last.push(slot)
     else rows.push([slot])
@@ -113,7 +130,7 @@ export function CardLayout({ parts }: { parts: Partial<Record<Slot, ReactNode>> 
         row.length === 1 ? (
           card(row[0])
         ) : (
-          <div key={row.join('-')} className="home-grid">
+          <div key={row.join('-')} className={row.length === 3 ? 'day-plan' : 'home-grid'}>
             {row.map(card)}
           </div>
         ),
@@ -122,7 +139,7 @@ export function CardLayout({ parts }: { parts: Partial<Record<Slot, ReactNode>> 
   )
 }
 export function OverviewTools() {
-  const { settings, save, items, records, date, clock, notify, hide } = useLife()
+  const { settings, save, notify, hide } = useLife()
   const [list, setList] = useState<Slot[]>()
   const { run, busy, error } = useAction()
   const current = order(settings)
@@ -130,39 +147,16 @@ export function OverviewTools() {
   const nowDay = today()
   const lived = birthday ? Math.floor((Date.parse(nowDay) - Date.parse(birthday)) / 86400000) : 0
   const left = (Date.parse(nowDay.slice(0, 4) + '-12-31') - Date.parse(nowDay)) / 86400000
-  const a = agendaIn(items, period(date, 'day')).find(
-    (a) =>
-      !allDay(a) &&
-      Date.parse(a.end_at) > Date.parse(clock) &&
-      (a.kind !== 'plan' || a.status === 'planned') &&
-      agendaVisible(a, records),
-  )
   return (
-    <div className="home-actions row wrap">
-      {date === nowDay && (
-        <span className="muted">
-          {settings.profile?.name && settings.profile.name + ' · '}
-          {birthday && lived >= 0 ? '已生活 ' + lived.toLocaleString('zh-CN') + ' 天　' : ''}今年还剩 {left}{' '}
-          天
-        </span>
-      )}
-      {date === nowDay && a && (
-        <span className="next-up ellipsis" title={a.title}>
-          {Date.parse(a.start_at) <= Date.parse(clock)
-            ? '进行中'
-            : '接下来 ' + hm(shanghai(Date.parse(a.start_at)))}{' '}
-          · {a.title}
-        </span>
-      )}
+    <div className="home-actions row">
       <DesktopButton />
-      <button className="btn" onClick={() => setList(current)}>
+      <button className="icon-btn" title="工作台布局" aria-label="布局" onClick={() => setList(current)}>
         <SlidersHorizontal />
-        布局
       </button>
       {list && (
         <Modal title="工作台布局" onClose={() => setList(undefined)}>
           <div className="stack">
-            <p className="muted">勾选要显示的卡片，用箭头排序。隐藏收支后仍可快速记账。</p>
+            <p className="muted">勾选要显示的内容，用箭头排序。核心任务会置顶在今日事项中。</p>
             <div className="home-layout-items">
               {[...list, ...keys.filter((k) => !list.includes(k))].map((k, i) => (
                 <div key={k} className="between">
@@ -197,9 +191,15 @@ export function OverviewTools() {
                 </div>
               ))}
             </div>
+            <small className="muted">
+              {settings.profile?.name && settings.profile.name + ' · '}
+              {birthday && lived >= 0
+                ? '已生活 ' + lived.toLocaleString('zh-CN') + ' 天 · '
+                : ''}今年还剩 {left} 天
+            </small>
             {error}
             <div className="between">
-              <button className="link" onClick={() => setList(keys)}>
+              <button className="link" onClick={() => setList(defaultSlots)}>
                 恢复默认布局
               </button>
               <button

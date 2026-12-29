@@ -11,7 +11,6 @@ import {
   FolderOpen,
   ListFilter,
   PanelTop,
-  Plus,
   Tags,
   Timer,
   type LucideIcon,
@@ -46,7 +45,7 @@ import {
   type Agenda,
   type Segment,
 } from './time'
-import { hourHeight, positions, slotName, timeLabel, type TimedItem } from './time-layout'
+import { hourHeight, positions, slotName, timeLabel, timelineHours, type TimedItem } from './time-layout'
 import { Modal, useAction } from './ui'
 import type { Editor } from './editors'
 import { useLife } from './life'
@@ -211,7 +210,8 @@ type DayProps = TimeProps & { report: Report }
 function Timeline({ date, clock, report, save, open, running, tasks, links, items }: DayProps) {
   const step = useLife().settings.timeSnap ?? 30
   const [list, setList] = useState(false)
-  const [early, setEarly] = useState(false)
+  const [fullDay, setFullDay] = useState(false)
+  const [hover, setHover] = useState<{ kind: 'plan' | 'exact'; minute: number }>()
   const [target, setTarget] = useState<number>()
   const drag = useRef<{ plan: Plan; dy: number } | null>(null)
   const { error, run, busy } = useAction()
@@ -225,16 +225,14 @@ function Timeline({ date, clock, report, save, open, running, tasks, links, item
     clock >= iso(date, '00:00')
   )
     exact.push(running)
-  const hasEarly = [...plans, ...exact].some(
-    (r) => r.start_at && Date.parse(r.start_at) < Date.parse(iso(date, '05:00')),
-  )
-  const first = early || hasEarly ? 0 : 5
+  const focus = timelineHours([...plans, ...exact], date, clock)
+  const { first, last } = fullDay ? { first: 0, last: 24 } : focus
   const nowMinute = minutes(iso(date, '00:00'), iso(clock.slice(0, 10), hm(clock)))
-  const height = (24 - first) * hourHeight
-  const ticks = Array.from({ length: 25 - first }, (_, i) => first + i)
+  const height = (last - first) * hourHeight
+  const ticks = Array.from({ length: last - first + 1 }, (_, i) => first + i)
   const snap = (node: HTMLElement, clientY: number, dy = 0) => {
     const minute = first * 60 + (60 * (clientY - node.getBoundingClientRect().top - dy)) / hourHeight
-    return Math.max(first * 60, snapOffset(minute, step))
+    return Math.max(first * 60, Math.min(last * 60 - step, snapOffset(minute, step)))
   }
   function column(kind: 'plan' | 'exact', records: TimedItem[]) {
     const left = kind === 'plan'
@@ -262,7 +260,11 @@ function Timeline({ date, clock, report, save, open, running, tasks, links, item
         <button
           className="t-blank"
           aria-label={'在时间轴上' + hint}
-          title={'点击空白处' + hint}
+          onMouseMove={(e) => {
+            const minute = snap(e.currentTarget, e.clientY)
+            if (hover?.kind !== kind || hover.minute !== minute) setHover({ kind, minute })
+          }}
+          onMouseLeave={() => setHover(undefined)}
           onClick={(e) =>
             open({
               mode: 'time',
@@ -271,14 +273,18 @@ function Timeline({ date, clock, report, save, open, running, tasks, links, item
             })
           }
         >
-          {!records.length && (
-            <span>
-              <Plus size={14} />
-              {hint}
+          {hover?.kind === kind && !drag.current && (
+            <span
+              aria-hidden="true"
+              style={{
+                top: Math.max(2, Math.min(height - 30, (hover.minute / 60 - first) * hourHeight - 30)),
+              }}
+            >
+              {timeLabel(hover.minute)} {hint}
             </span>
           )}
         </button>
-        {positions(records, date, first, clock).map(({ item, top, height: h, lane, lanes }) => {
+        {positions(records, date, first, clock, last).map(({ item, top, height: h, lane, lanes }) => {
           const label = slotName(item)
           const warning = problems.has(item.id)
           const draggable = item.kind === 'plan' && !busy && item.start_at.slice(0, 10) === date
@@ -333,7 +339,7 @@ function Timeline({ date, clock, report, save, open, running, tasks, links, item
             {timeLabel(target)}
           </span>
         )}
-        {!left && nowMinute >= first * 60 && nowMinute < 1440 && (
+        {!left && nowMinute >= first * 60 && nowMinute < last * 60 && (
           <span className="t-now" style={{ top: (nowMinute / 60 - first) * hourHeight }}>
             <b>{hm(clock)}</b>
           </span>
@@ -348,10 +354,23 @@ function Timeline({ date, clock, report, save, open, running, tasks, links, item
         title={date === clock.slice(0, 10) ? '今日时间轴' : '当日时间轴'}
         hint={list ? '点击记录查看或修改' : '点击空白处添加，拖动计划按 ' + step + ' 分钟调整'}
       >
-        <button className="btn" onClick={() => setList(!list)}>
-          {list ? <PanelTop size={15} /> : <ListFilter size={15} />}
-          {list ? '时间轴' : '列表'}
-        </button>
+        <div className="row">
+          {!list && (fullDay || focus.first > 0 || focus.last < 24) && (
+            <button
+              className="link"
+              onClick={() => {
+                setFullDay(!fullDay)
+                setHover(undefined)
+              }}
+            >
+              {fullDay ? '聚焦时段' : '显示全天'}
+            </button>
+          )}
+          <button className="btn" onClick={() => setList(!list)}>
+            {list ? <PanelTop size={15} /> : <ListFilter size={15} />}
+            {list ? '时间轴' : '列表'}
+          </button>
+        </div>
       </Heading>
       {error}
       {list ? (
@@ -374,13 +393,7 @@ function Timeline({ date, clock, report, save, open, running, tasks, links, item
             </div>
           )}
           <div className="t-column-title">
-            {!hasEarly ? (
-              <button title={early ? '从早上五点显示' : '展开凌晨时段'} onClick={() => setEarly(!early)}>
-                {early ? '收起' : '凌晨'}
-              </button>
-            ) : (
-              <span />
-            )}
+            <span />
             <b>计划与日历</b>
             <b>实际</b>
           </div>
@@ -406,7 +419,9 @@ function Distribution({
   drill,
   title,
   compact = false,
+  previous,
 }: {
+  previous?: ReactNode
   rows: Segment[]
   drill: Drill
   title: string
@@ -455,7 +470,7 @@ function Distribution({
           </div>
         </>
       ) : (
-        <p className="t-empty">补记实际时间后，可在这里查看投入分布。</p>
+        <div className="t-empty">补记实际时间后，可在这里查看投入分布。{previous}</div>
       )}
     </div>
   )
@@ -704,7 +719,14 @@ function Trends({
   )
 }
 
-export function TimePage(props: TimeProps & { initialMode?: 'day' | 'week' | 'month' }) {
+export function TimePage(
+  props: TimeProps & {
+    initialMode?: 'day' | 'week' | 'month'
+    calendarStatus?: ReactNode
+    browseDate: (day: string) => void
+    returnDate?: string
+  },
+) {
   const { date, clock, sessions, items, tasks, links, open } = props
   const [detail, setDetail] = useState<Details>()
   const [mode, setMode] = useState<'day' | 'week' | 'month'>(props.initialMode ?? 'day')
@@ -714,6 +736,19 @@ export function TimePage(props: TimeProps & { initialMode?: 'day' | 'week' | 'mo
   const missing = usePending(report)
   const day = date === clock.slice(0, 10) ? '今日' : '当日'
   const { actual, approx, planned, calendar } = report
+  const previous = useMemo(() => {
+    if (actual) return ''
+    let prior = ''
+    for (const s of sessions) {
+      if (s.deleted_at || isRunning(s)) continue
+      const end = s.end_at ? Date.parse(s.end_at) : NaN
+      if (s.start_at && !(end > Date.parse(s.start_at))) continue
+      if (!s.start_at && !(s.duration_minutes && s.duration_minutes > 0)) continue
+      const d = Number.isFinite(end) ? shanghai(end - 1).slice(0, 10) : s.date
+      if (d < date && d > prior) prior = d
+    }
+    return prior
+  }, [sessions, date, actual])
   return (
     <div className="time-page">
       <ScheduleBar
@@ -724,7 +759,7 @@ export function TimePage(props: TimeProps & { initialMode?: 'day' | 'week' | 'mo
           if (m !== 'day') setUnit(m)
         }}
       />
-      <div className="t-summary">
+      <div className="t-summary summary-strip">
         <button onClick={() => setDetail({ title: day + '实际投入', rows: report.rows })}>
           <span>
             <Clock3 size={15} />
@@ -755,7 +790,24 @@ export function TimePage(props: TimeProps & { initialMode?: 'day' | 'week' | 'mo
           <Timeline {...props} report={report} />
           <div className="t-side">
             <section className="card">
-              <Distribution title={day + '时间去向'} rows={report.rows} drill={setDetail} />
+              <Distribution
+                title={day + '时间去向'}
+                rows={report.rows}
+                drill={setDetail}
+                previous={
+                  previous && (
+                    <button className="link" onClick={() => props.browseDate(previous)}>
+                      查看上次记录 · {previous}
+                      <ChevronRight />
+                    </button>
+                  )
+                }
+              />
+              {props.returnDate && (
+                <button className="link" onClick={() => props.setDate(props.returnDate!)}>
+                  返回工作日 · {props.returnDate}
+                </button>
+              )}
             </section>
             <Review report={report} missing={missing} open={open} drill={setDetail} alerts={alerts} />
           </div>

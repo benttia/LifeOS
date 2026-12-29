@@ -20,7 +20,6 @@ export type Page =
   | 'reports'
   | 'assistant'
   | 'system'
-  | 'search'
 export type MoneyEdit = { mode: 'money'; record?: Transaction; refund?: boolean }
 export type Context = {
   records: Entry[]

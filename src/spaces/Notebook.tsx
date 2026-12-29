@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { BookMarked, ChevronRight, Plus, Search, Undo2 } from 'lucide-react'
+import { ChevronRight, Plus, Undo2 } from 'lucide-react'
 import { duration, today } from '../model'
 import { useLife } from '../life'
 import { useAction } from '../ui'
@@ -15,6 +15,8 @@ import {
 } from './data'
 import type { Space, SpaceNote } from './types'
 import { NoteEditor } from './NoteEditor'
+import { PageToolbar } from '../PageLayout'
+import { RecordEmpty, RecordSearch, RecordTypes } from './RecordControls'
 
 function Exam({ notes }: { notes: SpaceNote[] }) {
   const rows = answers(notes)
@@ -25,7 +27,7 @@ function Exam({ notes }: { notes: SpaceNote[] }) {
   return (
     <div className="stack">
       <div className="between wrap">
-        <h3>复习表现</h3>
+        <h2>复习表现</h2>
         <small>
           练习与模拟用时 {duration(elapsed)} · 错题 {notes.filter((n) => n.type === '错题').length} 条
         </small>
@@ -65,7 +67,7 @@ function Wellness({ notes }: { notes: SpaceNote[] }) {
   return (
     <div className="stack">
       <div className="between wrap">
-        <h3>身体变化</h3>
+        <h2>身体变化</h2>
         <small>
           运动累计 {duration(notes.reduce((sum, n) => sum + (n.type === '运动' ? (n.minutes ?? 0) : 0), 0))}
         </small>
@@ -256,51 +258,52 @@ export function Notebook({ space }: { space: Space }) {
     })
   return (
     <>
-      {v !== 'archive' && (
-        <section className="card">
+      {v !== 'archive' && notes.length > 0 && (
+        <section className="sp-section card">
           {v === 'exam' ? <Exam notes={notes} /> : <Wellness notes={notes} />}
         </section>
       )}
-      <section className="card stack">
-        <div className="between wrap">
-          <h2>
-            <BookMarked />
-            {
-              {
-                creator: '内容管理',
-                exam: '备考记录',
-                wellness: '训练与养护',
-                archive: '知识卡片',
-                custom: '',
-              }[v]
-            }
-          </h2>
-          <button className="btn primary" onClick={() => edit(newNote(kind || def.types[0], date))}>
-            <Plus />
-            {v === 'archive' ? '新增卡片' : '新增记录'}
-          </button>
-        </div>
-        <div className="between wrap sp-filter">
-          <div className="row wrap">
-            {['', ...def.types].map((k) => (
-              <button className="badge" key={k} aria-pressed={kind === k} onClick={() => setKind(k)}>
-                {k || '全部'}
+      <section className="sp-section card stack">
+        <PageToolbar
+          className="sp-records-toolbar"
+          start={
+            <>
+              <h2>
+                {
+                  {
+                    creator: '内容管理',
+                    exam: '备考记录',
+                    wellness: '训练与养护',
+                    archive: '知识卡片',
+                    custom: '',
+                  }[v]
+                }
+              </h2>
+              <RecordTypes types={['', ...def.types]} value={kind} onChange={setKind} />
+            </>
+          }
+          end={
+            <>
+              <RecordSearch value={search} onChange={setSearch} />
+              <button className="btn primary" onClick={() => edit(newNote(kind || def.types[0], date))}>
+                <Plus />
+                {v === 'archive' ? '新增卡片' : '新增记录'}
               </button>
-            ))}
-          </div>
-          <label className="row">
-            <Search size={15} />
-            <input
-              aria-label="搜索专属记录"
-              type="search"
-              placeholder="标题、正文、标签或出处"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </label>
-        </div>
+            </>
+          }
+        />
         {!filtered.length ? (
-          <p className="sp-empty">{!notes.length ? def.hint : '没有符合条件的记录。'}</p>
+          <RecordEmpty
+            hint={def.hint}
+            clear={
+              search || kind
+                ? () => {
+                    setKind('')
+                    setSearch('')
+                  }
+                : undefined
+            }
+          />
         ) : (
           <div>
             {filtered.map((n) => (

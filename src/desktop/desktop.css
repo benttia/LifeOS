@@ -4,7 +4,7 @@
 .desk-menu.icon-btn {
   position: absolute;
   z-index: 1;
-  top: 5px;
+  top: 1px;
   right: 7px;
   width: 26px;
   height: 16px;
@@ -13,8 +13,7 @@
   pointer-events: auto;
 }
 .home-parts [class^='slot-']:hover > .desk-menu,
-.desk-menu:focus-visible,
-.home-parts .slot-tasks > .desk-menu {
+.desk-menu:focus-visible {
   opacity: 1;
 }
 .desk-menu svg {
@@ -80,7 +79,7 @@
   flex-direction: column;
   padding: 16px;
   gap: 16px;
-  background: linear-gradient(145deg, #d1ddd0, #eee3cc);
+  background: var(--surface);
   border-radius: 15px;
   min-width: 0;
 }

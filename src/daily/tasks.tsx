@@ -14,11 +14,20 @@ import {
 } from 'lucide-react'
 import { isStudio, workEntries } from '../spaces/studio'
 import { useLife } from '../life'
+import { PageToolbar } from '../PageLayout'
 import { active, duration, md, newTask, now, revise, today, toggle, type Entry, type Task } from '../model'
 import { taskFor, timeReport, type Agenda } from '../time'
 import { DateNav, useAction } from '../ui'
-import { moveTask, priorities, priorityRank, repeatNames, spaceVisible, taskRank } from './rules'
-import { Checklist, Deadline, GoalField, SearchBox, useLocate } from './shared'
+import {
+  moveTask,
+  priorities,
+  priorityRank,
+  repeatNames,
+  scopeToSpace,
+  spaceVisible,
+  taskRank,
+} from './rules'
+import { Checklist, DailyEmpty, Deadline, GoalField, SearchBox, useLocate, useRevealCreated } from './shared'
 import type { TaskFields } from './types'
 import {
   completedOrder,
@@ -148,30 +157,33 @@ export function accumulated(records: Entry[], items: Agenda[]) {
   return { byTask, byProject, segments, projectSessions }
 }
 
+// Finished tasks show their completion date, not a superseded deadline.
+function visibleDeadline(task: Task) {
+  return task.status === 'completed' || task.deleted_at ? null : task.due_date
+}
+
 function TaskLine({
   task: t,
+  goalTitle,
   spent,
   selected,
   onSelect,
 }: {
   task: Task
+  goalTitle?: string
   spent: number
   selected: boolean
   onSelect: () => void
 }) {
   const { records, save, open, notify, busy, spaceId, navigate } = useLife()
-  const linked = t.space_id
-    ? active(records, 'space').find((s) => s.id === t.space_id && s.enabled && isStudio(s))
-    : undefined
+  const owner = t.space_id ? active(records, 'space').find((s) => s.id === t.space_id) : undefined
+  const linked = owner?.enabled && isStudio(owner) ? owner : undefined
   const related = linked?.entries?.filter((n) => !n.deleted_at && workEntries(n).includes(t.id))
   const showTime = spaceVisible(records, spaceId, 'time')
   const locate = useLocate(t.id)
   const { run, error } = useAction()
   const done = t.status === 'completed'
   const mark = (v: Partial<Task>) => run(() => save(revise(t, v)))
-  const goal = active(records, 'goal').find(
-    (g) => g.id === t.goal_id && spaceVisible(records, spaceId, 'goals'),
-  )
   const children = t.subtasks || []
   const pin = () => {
     if (!t.planned_date) return notify('请先安排日期。')
@@ -182,30 +194,19 @@ function TaskLine({
     void mark({ core_rank: t.core_rank ? null : rank })
   }
   const detail = [
-    t.planned_date || '收件箱',
-    done && t.completed_at && t.completed_at.slice(0, 10) !== t.planned_date
-      ? t.completed_at.slice(0, 10) + ' 完成'
-      : null,
+    owner && !owner.enabled ? owner.title + '（已停用）' : null,
     t.status === 'in_progress' ? '进行中' : null,
     t.area_id,
     t.project_id,
-    goal?.title,
+    goalTitle,
     t.repeat && t.repeat !== 'none' ? repeatNames[t.repeat] : null,
     showTime && spent ? '累计 ' + duration(spent) : null,
   ]
     .filter(Boolean)
     .join(' · ')
   return (
-    <div {...locate} className={'dy-task' + (done ? ' completed' : '')}>
+    <div {...locate} className={'dy-task' + (done ? ' completed' : '')} data-selected={selected || undefined}>
       <div className="row">
-        {!t.deleted_at && (
-          <input
-            type="checkbox"
-            aria-label={'批量选择 · ' + t.title}
-            checked={selected}
-            onChange={onSelect}
-          />
-        )}
         {!t.deleted_at && (
           <button
             className="check"
@@ -223,14 +224,27 @@ function TaskLine({
           disabled={busy || !!t.deleted_at}
           onClick={() => open({ mode: 'task', task: t })}
         >
-          <b>{t.title}</b>
-          <span className="row wrap dy-task-detail">
-            <small>{detail}</small>
-            {!done && !t.deleted_at && <Deadline value={t.due_date} />}
+          <span className="dy-task-title">
+            <span className="row wrap">
+              <b>{t.title}</b>
+              {!t.deleted_at && !done && t.priority && t.priority !== 'normal' && (
+                <span className={'badge ' + (t.priority === 'high' ? 'danger' : '')}>
+                  {priorities[t.priority]}优先级
+                </span>
+              )}
+            </span>
+            {detail && <small>{detail}</small>}
+          </span>
+          <span className="dy-task-dates">
+            <small>{t.planned_date || '收件箱'}</small>
+            {done && t.completed_at && t.completed_at.slice(0, 10) !== t.planned_date && (
+              <small>{t.completed_at.slice(0, 10)} 完成</small>
+            )}
+            <Deadline value={visibleDeadline(t)} />
           </span>
         </button>
         {!t.deleted_at ? (
-          <div className="row dy-small-gap">
+          <div className="row dy-task-actions">
             <button
               className={'icon-btn ' + (t.core_rank ? 'dy-star' : '')}
               aria-label={(t.core_rank ? '取消置顶 · ' : '置顶 · ') + t.title}
@@ -270,6 +284,15 @@ function TaskLine({
             恢复
           </button>
         )}
+        {!t.deleted_at && (
+          <input
+            type="checkbox"
+            aria-label={'批量选择 · ' + t.title}
+            title="批量选择"
+            checked={selected}
+            onChange={onSelect}
+          />
+        )}
       </div>
       {!t.deleted_at && (
         <div className="dy-task-meta">
@@ -284,11 +307,6 @@ function TaskLine({
                 回到{n.type} · {n.title}
               </button>
             ))}
-          {!done && t.priority && t.priority !== 'normal' && (
-            <span className={'badge ' + (t.priority === 'high' ? 'danger' : '')}>
-              {priorities[t.priority]}优先级
-            </span>
-          )}
           {children.length > 0 && (
             <details>
               <summary>
@@ -316,9 +334,28 @@ function TaskLine({
   )
 }
 
-const taskTabs = ['全部', '当日', '收件箱', '待办', ...Object.values(taskViews), '已完成', '回收站']
-export function TasksPage({ holdDate }: { holdDate: (active: boolean) => void }) {
+const taskTabs = ['全部', '当日', '收件箱', '待办', '已完成', '回收站']
+const emptyTaskViews: Record<string, string> = {
+  当日: '这一天还没有安排任务',
+  收件箱: '收件箱已清空，未安排日期的任务会出现在这里。',
+  待办: '没有待办任务',
+  已完成: '还没有完成的任务，勾选完成后会显示在这里。',
+  回收站: '暂无移除的任务',
+  [taskViews.prior]: '没有遗留事项',
+  [taskViews.due]: '没有今天截止的待办。',
+  [taskViews.late]: '没有已过截止日期的待办。',
+}
+export function TasksPage({
+  holdDate,
+  drafts,
+  updateDraft,
+}: {
+  holdDate: (active: boolean) => void
+  drafts: Record<string, string>
+  updateDraft: (key: string, text: string) => void
+}) {
   const { date, setDate, spaceId, records, items, open, save, notify, focusId, busy } = useLife()
+  const trackCreated = useRevealCreated('tasks')
   const [view, setView] = useState<string>(() => {
     const record = records.find((r) => r.id === focusId)
     if (focusId === '@tasks:today') return '当日'
@@ -328,25 +365,39 @@ export function TasksPage({ holdDate }: { holdDate: (active: boolean) => void })
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(0)
   const [jump, setJump] = useState(focusId)
-  const [text, setText] = useState('')
+  const bucket = view === '收件箱' ? 'inbox' : date
+  const draftKey = spaceId ? JSON.stringify([spaceId, bucket]) : bucket
+  const text = view === '回收站' ? '' : drafts[draftKey] || ''
+  const setText = (value: string) => updateDraft(draftKey, value)
   const [bulk, setBulk] = useState<string[]>([])
   const [reschedule, setReschedule] = useState(date)
   const [perDay, setPerDay] = useState(0)
   const { run, error } = useAction()
   const { byTask } = useMemo(() => accumulated(records, items), [records, items])
-  const projects = new Set(
-    active(records, 'project')
-      .filter((p) => p.space_id === spaceId)
-      .map((p) => p.title),
-  )
-  const all = records.filter(
-    (e): e is Task =>
-      e.kind === 'task' &&
-      (!spaceId || e.space_id === spaceId || (!e.space_id && projects.has(e.project_id || ''))),
+  const all = useMemo(() => {
+    const inScope = scopeToSpace(records, spaceId)
+    return records.filter((e): e is Task => e.kind === 'task' && inScope(e))
+  }, [records, spaceId])
+  const goalTitles = useMemo(
+    () =>
+      new Map(
+        spaceVisible(records, spaceId, 'goals') ? active(records, 'goal').map((g) => [g.id, g.title]) : [],
+      ),
+    [records, spaceId],
   )
   const words = search.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
   const group = Object.entries(taskViews).find(([, label]) => label === view)
-  const subset = group ? taskGroups(records, all, date, today())[group[0] as keyof typeof taskViews] : all
+  const current = today()
+  const groups = useMemo(() => taskGroups(records, all, date, current), [records, all, date, current])
+  const subset = group ? groups[group[0] as keyof typeof taskViews] : all
+  const shortcuts = (Object.keys(taskViews) as (keyof typeof taskViews)[]).filter(
+    (key) => groups[key].length || taskViews[key] === view,
+  )
+  function switchView(next: string) {
+    setBulk([])
+    setPage(0)
+    setView(next)
+  }
   const matching = subset
     .filter((t) => {
       if (!!t.deleted_at !== (view === '回收站')) return false
@@ -357,13 +408,17 @@ export function TasksPage({ holdDate }: { holdDate: (active: boolean) => void })
       if (view === '待办' && t.status === 'completed') return false
       if (view === '已完成' && t.status !== 'completed') return false
       if (!words.length) return true
+      const deadline = visibleDeadline(t)
       const haystack = [
         t.title,
         t.planned_date,
+        deadline,
+        deadline && deadline.slice(0, 4) === current.slice(0, 4) ? md(deadline) : '',
         t.completed_at?.slice(0, 10),
         t.note,
         t.area_id,
         t.project_id,
+        goalTitles.get(t.goal_id || ''),
         ...(t.subtasks || []).map((v) => v.title),
       ]
         .join(' ')
@@ -460,54 +515,43 @@ export function TasksPage({ holdDate }: { holdDate: (active: boolean) => void })
     })
   }
   return (
-    <div className="dy stack">
-      <div className="between wrap">
-        <DateNav date={date} setDate={setDate} />
-        <button
-          className="btn primary"
-          onClick={() => open({ mode: 'task', task: { ...prepare(), title: '' } })}
-        >
-          <ListPlus />
-          新建任务
-        </button>
-      </div>
-      <section className="card stack">
+    <div className="dy stack dy-page-layout">
+      <PageToolbar
+        start={
+          <>
+            <DateNav date={date} setDate={setDate} />
+            <div className="seg wrap">
+              {taskTabs.map((v) => (
+                <button key={v} aria-pressed={view === v} onClick={() => switchView(v)}>
+                  {v}
+                </button>
+              ))}
+            </div>
+          </>
+        }
+        end={
+          <>
+            <SearchBox
+              value={search}
+              change={(value) => {
+                setPage(0)
+                setSearch(value)
+              }}
+              hint="搜索任务、项目或备注，也可输入目标或日期"
+              placeholder="搜任务、日期、项目或目标"
+            />
+            <button
+              className="btn primary"
+              onClick={() => open({ mode: 'task', task: trackCreated({ ...prepare(), title: '' }) })}
+            >
+              <ListPlus />
+              新建任务
+            </button>
+          </>
+        }
+      />
+      <section className="card stack dy-task-panel">
         <div className="between wrap dy-task-filter">
-          <div className="seg wrap">
-            {taskTabs.map((v) => (
-              <button
-                key={v}
-                aria-pressed={view === v}
-                onClick={() => {
-                  setBulk([])
-                  setPage(0)
-                  setView(v)
-                }}
-              >
-                {v}
-              </button>
-            ))}
-          </div>
-          <div className="row wrap">
-            {rows.length > 0 && view !== '回收站' && (
-              <label className="dy-checkbox">
-                <input
-                  type="checkbox"
-                  aria-label="选择当前任务"
-                  checked={selected.length === rows.length}
-                  onChange={(e) => setBulk(e.target.checked ? rows.map((t) => t.id) : [])}
-                />
-                {selected.length
-                  ? '已选 ' + selected.length + ' 件'
-                  : pages > 1
-                    ? '全选本页'
-                    : '共 ' + rows.length + ' 件'}
-              </label>
-            )}
-            {paging()}
-          </div>
-        </div>
-        <div className="dy-task-inputs">
           {view !== '回收站' && (
             <form
               className="quick-add"
@@ -528,7 +572,7 @@ export function TasksPage({ holdDate }: { holdDate: (active: boolean) => void })
               {view === '收件箱' ? <Inbox /> : <CalendarDays />}
               <input
                 aria-label="快速添加任务"
-                disabled={busy}
+                readOnly={busy}
                 maxLength={120}
                 value={text}
                 placeholder={view === '收件箱' ? '记入收件箱，稍后安排' : '记入 ' + md(date) + '，按回车保存'}
@@ -539,18 +583,45 @@ export function TasksPage({ holdDate }: { holdDate: (active: boolean) => void })
               </button>
             </form>
           )}
-          <SearchBox
-            value={search}
-            change={(value) => {
-              setPage(0)
-              setSearch(value)
-            }}
-            hint="搜索任务、项目或备注"
-            placeholder="搜任务、计划日、完成日或项目"
-          />
+          {shortcuts.length > 0 && (
+            <div className="row wrap dy-task-views">
+              {shortcuts.map((key) => (
+                <button
+                  key={key}
+                  className="dy-shortcut"
+                  aria-label={taskViews[key]}
+                  aria-pressed={view === taskViews[key]}
+                  onClick={() => switchView(taskViews[key])}
+                >
+                  {taskViews[key]} <b>{groups[key].length}</b>
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="row wrap dy-task-select">
+            {paging()}
+            {rows.length > 0 && view !== '回收站' && (
+              <label className="dy-checkbox">
+                {selected.length
+                  ? '已选 ' + selected.length + ' 件'
+                  : pages > 1
+                    ? '全选本页'
+                    : '全选 ' + rows.length + ' 件'}
+                <input
+                  type="checkbox"
+                  aria-label="选择当前任务"
+                  checked={selected.length === rows.length}
+                  ref={(node) => {
+                    if (node) node.indeterminate = selected.length > 0 && selected.length < rows.length
+                  }}
+                  onChange={(e) => setBulk(e.target.checked ? rows.map((t) => t.id) : [])}
+                />
+              </label>
+            )}
+          </div>
         </div>
         {selected.length > 0 && (
-          <div className="row wrap">
+          <div className="row wrap dy-bulk-actions">
             <input
               type="date"
               className="dy-input"
@@ -616,26 +687,27 @@ export function TasksPage({ holdDate }: { holdDate: (active: boolean) => void })
         )}
         {error}
         {rows.length === 0 ? (
-          <div className="quiet">
-            <Inbox />
-            {search
-              ? '没有匹配的任务'
-              : view === '回收站'
-                ? '暂无移除的任务'
-                : view === taskViews.prior
-                  ? '没有遗留事项'
-                  : view === taskViews.due
-                    ? '没有今天截止的待办。'
-                    : view === taskViews.late
-                      ? '没有已过截止日期的待办。'
-                      : '这里还没有任务，试着记下一件事。'}
-          </div>
+          <DailyEmpty
+            icon={<Inbox />}
+            inset
+            reset={
+              view !== '全部' || words.length
+                ? () => {
+                    setSearch('')
+                    switchView('全部')
+                  }
+                : undefined
+            }
+          >
+            {words.length ? '没有匹配的任务' : (emptyTaskViews[view] ?? '这里还没有任务，试着记下一件事。')}
+          </DailyEmpty>
         ) : (
           <div>
             {rows.map((task) => (
               <TaskLine
                 key={task.id}
                 task={task}
+                goalTitle={goalTitles.get(task.goal_id || '')}
                 spent={byTask.get(task.id) || 0}
                 selected={selectedIds.has(task.id)}
                 onSelect={() =>

@@ -8,7 +8,6 @@
 .time-page .card {
   min-width: 0;
 }
-.t-summary,
 .t-day,
 .t-side,
 .t-review-stats {
@@ -18,33 +17,15 @@
 }
 .t-summary {
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
 }
 .t-summary button {
-  --t-ink: var(--sage);
-  --t-shade: #f2f4eb;
   display: grid;
-  gap: 5px;
+  align-content: start;
+  gap: var(--space-1);
   text-align: left;
-  border: 0;
-  border-top: 3px solid var(--t-ink);
-  border-top: 3px solid color-mix(in srgb, var(--t-ink) 77%, white);
-  border-radius: 15px;
-  padding: 14px 17px;
-  background: var(--t-shade);
-  box-shadow: 0 5px 15px #84745109;
-  transition: box-shadow 0.15s ease;
 }
-.t-summary button:hover {
-  box-shadow: 0 5px 15px #69563515;
-}
-.t-summary button:nth-child(2) {
-  --t-ink: #a65d40;
-  --t-shade: #fcf5ee;
-}
-.t-summary button:nth-child(3) {
-  --t-ink: var(--rose);
-  --t-shade: #fbf2ef;
+.t-summary button:hover strong {
+  color: var(--sage);
 }
 .t-summary span,
 .t-heading,
@@ -61,14 +42,14 @@
 }
 .t-summary span {
   font-size: 13px;
-  color: var(--ink);
+  color: var(--muted);
 }
 .t-summary span svg {
-  color: var(--t-ink);
+  color: var(--sage);
 }
 .t-summary strong {
-  color: var(--t-ink);
-  font: 500 23px/1.25 var(--serif);
+  color: var(--ink);
+  font-size: 20px;
 }
 .time-page small,
 .t-list small,
@@ -78,7 +59,7 @@
   line-height: 1.55;
 }
 .t-day {
-  grid-template-columns: minmax(0, 1.55fr) minmax(315px, 1fr);
+  grid-template-columns: var(--day-columns);
   align-items: start;
 }
 .t-side {
@@ -96,16 +77,19 @@
   gap: 10px;
   min-width: 0;
 }
+.schedule-tools {
+  gap: var(--space-4);
+}
+.schedule-tools .link:not(:hover, .danger) {
+  color: var(--muted);
+}
 .t-heading > div:first-child > svg {
   color: var(--sage);
-  background: #f1eddf;
-  border-radius: 50%;
-  box-sizing: content-box;
-  padding: 8px;
-  flex: none;
+  width: 18px;
+  height: 18px;
 }
 .t-heading h2 {
-  font: 600 17px/1.45 var(--serif);
+  font-size: var(--section-title);
   margin: 0;
 }
 .t-heading .btn {
@@ -135,16 +119,6 @@
 }
 .t-column-title b {
   font-weight: 500;
-}
-.t-column-title button {
-  color: var(--sage);
-  background: none;
-  border: 0;
-  padding: 0;
-  font-size: 12px;
-}
-.t-column-title button:hover {
-  text-decoration: underline;
 }
 .t-grid > div:first-child {
   position: relative;
@@ -186,18 +160,23 @@
   background: #c5bf9a0f;
 }
 .t-blank span {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 7px 12px;
-  border: 1px dashed var(--line);
-  border-radius: 10px;
+  position: absolute;
+  pointer-events: none;
+  z-index: 1;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--line);
   background: var(--paper);
-  font-size: 13px;
+  color: var(--accent-strong);
+  border-radius: var(--radius-sm);
+  font-size: var(--caption);
+  box-shadow: 0 2px 6px #11292212;
 }
-.t-blank:hover span {
-  background: var(--soft);
-  color: var(--sage);
+.t-empty .link {
+  display: flex;
+  margin: var(--space-2) auto 0;
 }
 .t-event {
   position: absolute;
@@ -340,7 +319,7 @@
 }
 .t-list button {
   padding: 10px;
-  background: #f8f6ef;
+  background: var(--surface);
   border-left: 3px solid var(--t-dye);
   border-top-left-radius: 0;
   border-bottom-left-radius: 0;
@@ -416,7 +395,7 @@
   display: block;
   border-radius: 20px;
   padding: 4px 9px;
-  background: #f1eddf;
+  background: var(--surface);
   color: var(--ink);
   font-size: 12px;
 }
@@ -515,7 +494,7 @@
   background: var(--soft);
 }
 .t-chart button:hover {
-  background: #efebdf;
+  background: var(--hover);
 }
 .t-chart button span {
   position: relative;
@@ -609,7 +588,7 @@
   align-items: start;
 }
 .t-bias {
-  background: #f6f3eb;
+  background: var(--surface);
   border-radius: 12px;
   padding: 14px 16px;
   display: grid;
@@ -648,20 +627,11 @@
   .t-heading > div:first-child > svg {
     display: none;
   }
-  .t-summary button {
-    padding: 13px;
-  }
 }
 @container (max-width:610px) {
   .t-side,
   .t-review-stats {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .t-summary {
-    gap: 6px;
-  }
-  .t-summary button {
-    padding: 10px 7px;
   }
   .t-summary span {
     font-size: 12px;
@@ -730,7 +700,7 @@
   padding: 5px 1px;
   height: 56px;
   gap: 1px;
-  background: #f8f6ef;
+  background: var(--surface);
   border: 1px solid transparent;
   color: var(--ink);
 }
@@ -781,7 +751,7 @@
   padding: 10px;
   border-radius: 7px;
   border-left: 3px solid var(--sage);
-  background: #f8f6ef;
+  background: var(--surface);
 }
 .t-slots .sp-plan + .sp-plan {
   margin-top: 5px;

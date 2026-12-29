@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react'
-import { ArrowRight, Check, Flag, Folder, History, Pencil, Pin, Plus, Target, X } from 'lucide-react'
+import { ArrowRight, Check, Flag, Folder, Pencil, Pin, Plus, Target, X } from 'lucide-react'
 import { Area } from '../editors'
 import { useLife } from '../life'
+import { PageToolbar } from '../PageLayout'
 import { active, addDays, duration, newTask, now, period, toggle } from '../model'
 import { posted, totals, yuan } from '../money/finance'
-import { useAction } from '../ui'
+import { Modal, useAction } from '../ui'
 import {
   availableRank,
   blankGoal,
@@ -20,6 +21,7 @@ import {
 } from './rules'
 import {
   Checklist,
+  DailyEmpty,
   DailyForm,
   Deadline,
   GoalField,
@@ -27,6 +29,7 @@ import {
   SearchBox,
   SpaceField,
   useLocate,
+  useRevealCreated,
 } from './shared'
 import { accumulated } from './tasks'
 import { LinkedRecords } from './LinkedRecords'
@@ -569,133 +572,145 @@ function GoalTile({
     void run(() => save({ ...g, home_rank, updated_at: now() }))
   }
   return (
-    <section {...locate} className="card dy-tile">
-      <header className="between">
-        <span className="badge">
-          {g.area_id || '未分类'} · {goalStatus[g.status]}
-        </span>
-        <div className="row">
-          {g.status === 'active' && (
-            <button
-              className="icon-btn"
-              disabled={busy}
-              title={g.home_rank ? '取消置顶' : '置顶到工作台'}
-              aria-label={(g.home_rank ? '取消置顶 · ' : '置顶 · ') + g.title}
-              onClick={togglePin}
-            >
-              <Pin fill={g.home_rank ? 'currentColor' : 'none'} />
-            </button>
+    <section {...locate} className="dy-tile">
+      <header className="dy-record-row">
+        <div className="dy-name">
+          <h2>{g.title}</h2>
+          <div className="row wrap">
+            <small className="muted">{[g.area_id, goalStatus[g.status]].filter(Boolean).join(' · ')}</small>
+            {g.status === 'active' && <Deadline value={g.deadline} />}
+          </div>
+          {habit && g.habit_link && (
+            <div className="row wrap">
+              {habitEnabled ? (
+                <button
+                  className="link dy-habit-source"
+                  onClick={() => navigate('habits', habit.space_id === spaceId ? spaceId : '', habit.id)}
+                >
+                  <span className="ellipsis" title={habit.title}>
+                    {habit.title}
+                    {habit.archived ? '（已归档）' : ''}
+                  </span>
+                  <ArrowRight />
+                </button>
+              ) : (
+                <small className="muted">关联习惯已停用</small>
+              )}
+              <small className="muted">
+                {g.habit_link.start} 至 {g.deadline}
+              </small>
+              {next && (
+                <button className="link" disabled={busy} onClick={() => renew(true)}>
+                  {next.action}
+                </button>
+              )}
+              {next && renewing && <RenewGoal key={g.id} goal={g} next={next} close={() => renew(false)} />}
+            </div>
           )}
-          <button className="link" onClick={edit}>
-            <Pencil />
-            更新进展
-          </button>
+        </div>
+        <div className="dy-progress">
+          <GoalValue goal={g} />
+          <div className="dy-stats">
+            {tasks.length > 0 && (
+              <span>
+                关联任务 <b>{tasks.length} 件</b>
+              </span>
+            )}
+            {enabled('time') && total > 0 && (
+              <span>
+                投入 <b>{duration(total)}</b>
+              </span>
+            )}
+            {enabled('money') && expenses.length > 0 && (
+              <span>
+                项目净支出 <b>{yuan(totals(expenses).net)}</b>
+              </span>
+            )}
+          </div>
+          {g.type === 'staged' && (
+            <div className="dy-line-list">
+              {g.stages.map((s, i) => (
+                <div className="between" key={i}>
+                  <span>{s.title}</span>
+                  <span>
+                    {s.current} / {s.target ?? '总量未定'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="dy-record-controls">
+          <div className="row">
+            {g.status === 'active' && (
+              <button
+                className="icon-btn"
+                disabled={busy}
+                title={g.home_rank ? '取消置顶' : '置顶到工作台'}
+                aria-label={(g.home_rank ? '取消置顶 · ' : '置顶 · ') + g.title}
+                onClick={togglePin}
+              >
+                <Pin fill={g.home_rank ? 'currentColor' : 'none'} />
+              </button>
+            )}
+            <button className="link" onClick={edit}>
+              <Pencil />
+              更新进展
+            </button>
+          </div>
+          <div className="row wrap dy-actions">
+            {enabled('projects') && (
+              <button className="link" onClick={createProject}>
+                <Plus />
+                关联新项目
+              </button>
+            )}
+            {enabled('tasks') && (
+              <button
+                className="link"
+                onClick={() =>
+                  open({ mode: 'task', task: { ...newTask('', date), goal_id: g.id, space_id: g.space_id } })
+                }
+              >
+                <Plus />
+                拆成任务
+              </button>
+            )}
+          </div>
         </div>
       </header>
-      <h2>{g.title}</h2>
-      {g.status === 'active' && <Deadline value={g.deadline} />}
-      <GoalValue goal={g} />
-      {habit && g.habit_link && (
-        <div className="row wrap">
-          {habitEnabled ? (
-            <button className="link dy-habit-source" onClick={() => navigate('habits', '', habit.id)}>
-              <span className="ellipsis" title={habit.title}>
-                {habit.title}
-                {habit.archived ? '（已归档）' : ''}
-              </span>
-              <ArrowRight />
-            </button>
-          ) : (
-            <small className="muted">关联习惯已停用</small>
-          )}
-          <small className="muted">
-            {g.habit_link.start} 至 {g.deadline}
-          </small>
-          {next && (
-            <button className="link" disabled={busy} onClick={() => renew(true)}>
-              {next.action}
-            </button>
-          )}
-          {next && renewing && <RenewGoal key={g.id} goal={g} next={next} close={() => renew(false)} />}
-        </div>
-      )}
-      {g.type === 'staged' && (
-        <div className="dy-line-list">
-          {g.stages.map((s, i) => (
-            <div className="between" key={i}>
-              <span>{s.title}</span>
-              <span>
-                {s.current} / {s.target ?? '总量未定'}
-              </span>
-            </div>
-          ))}
-        </div>
-      )}
-      {(enabled('tasks') || enabled('time') || enabled('money')) && (
-        <div className="dy-stats">
-          {enabled('tasks') && (
-            <span>
-              关联任务 <b>{tasks.length} 件</b>
-            </span>
-          )}
-          {enabled('time') && (
-            <span>
-              投入 <b>{duration(total)}</b>
-            </span>
-          )}
-          {enabled('money') && (
-            <span>
-              项目净支出 <b>{expenses.length ? yuan(totals(expenses).net) : '未记录'}</b>
-            </span>
-          )}
-        </div>
-      )}
-      {(projects.length > 0 || tasks.length > 0) && <LinkedRecords projects={projects} tasks={tasks} />}
-      {g.events.length > 0 && (
-        <details>
-          <summary>
-            <History size={14} /> 进度历史与复盘 · {g.events.length}
-          </summary>
-          <ol className="dy-history">
-            {[...g.events].reverse().map((e, i) => (
-              <li key={i}>
-                <small>
-                  {e.at.slice(0, 10)} {e.at.slice(11, 16)}
-                </small>{' '}
-                <b>
-                  {e.mode === 'set' ? e.value + g.unit : e.mode === 'increment' ? '+' + e.value + g.unit : ''}
-                </b>{' '}
-                {e.note}
-              </li>
-            ))}
-          </ol>
-        </details>
-      )}
-      {error}
       <div className="dy-bottom row wrap">
-        {enabled('projects') && (
-          <button className="link" onClick={createProject}>
-            <Plus />
-            关联新项目
-          </button>
+        {(projects.length > 0 || tasks.length > 0) && <LinkedRecords projects={projects} tasks={tasks} />}
+        {g.events.length > 0 && (
+          <details>
+            <summary>进度历史与复盘 · {g.events.length}</summary>
+            <ol className="dy-history">
+              {[...g.events].reverse().map((e, i) => (
+                <li key={i}>
+                  <small>
+                    {e.at.slice(0, 10)} {e.at.slice(11, 16)}
+                  </small>{' '}
+                  <b>
+                    {e.mode === 'set'
+                      ? e.value + g.unit
+                      : e.mode === 'increment'
+                        ? '+' + e.value + g.unit
+                        : ''}
+                  </b>{' '}
+                  {e.note}
+                </li>
+              ))}
+            </ol>
+          </details>
         )}
-        {enabled('tasks') && (
-          <button
-            className="link"
-            onClick={() =>
-              open({ mode: 'task', task: { ...newTask('', date), goal_id: g.id, space_id: g.space_id } })
-            }
-          >
-            <Plus />
-            拆成任务
-          </button>
-        )}
+        {error}
       </div>
     </section>
   )
 }
 export function GoalsPage() {
   const { records, spaceId, items, focusId } = useLife()
+  const trackCreated = useRevealCreated('goals')
   const [editing, setEditing] = useState<Goal>()
   const [project, setProject] = useState<Project>()
   const [filter, setFilter] = useState('全部')
@@ -715,25 +730,29 @@ export function GoalsPage() {
         Number(b.status === 'active') - Number(a.status === 'active'),
     )
   return (
-    <div className="dy stack">
-      <div className="between wrap">
-        <div className="seg wrap">
-          {['全部', ...Object.values(goalStatus)].map((s) => (
-            <button key={s} aria-pressed={filter === s} onClick={() => setFilter(s)}>
-              {s}
+    <div className="dy stack dy-page-layout">
+      <PageToolbar
+        start={
+          <div className="seg wrap">
+            {['全部', ...Object.values(goalStatus)].map((s) => (
+              <button key={s} aria-pressed={filter === s} onClick={() => setFilter(s)}>
+                {s}
+              </button>
+            ))}
+          </div>
+        }
+        end={
+          <>
+            <SearchBox hint="搜索目标" value={query} change={setQuery} />
+            <button className="btn primary" onClick={() => setEditing(trackCreated(blankGoal(spaceId)))}>
+              <Plus />
+              新建目标
             </button>
-          ))}
-        </div>
-        <div className="row wrap">
-          <SearchBox hint="搜索目标" value={query} change={setQuery} />
-          <button className="btn primary" onClick={() => setEditing(blankGoal(spaceId))}>
-            <Plus />
-            新建目标
-          </button>
-        </div>
-      </div>
+          </>
+        }
+      />
       {goals.length ? (
-        <div className="dy-grid">
+        <div className="card dy-grid">
           {goals.map((g) => (
             <GoalTile
               g={g}
@@ -747,12 +766,23 @@ export function GoalsPage() {
           ))}
         </div>
       ) : (
-        <section className="card quiet">
-          <Target />
-          {filter !== '全部' || query
+        <DailyEmpty
+          icon={<Target />}
+          reset={
+            filter !== '全部' || query.trim()
+              ? () => {
+                  setQuery('')
+                  setFilter('全部')
+                }
+              : undefined
+          }
+        >
+          {query.trim()
             ? '没有匹配的目标'
-            : '想达成什么结果？从一个数值或一组选定的里程碑开始。'}
-        </section>
+            : filter !== '全部'
+              ? '暂无状态为“' + filter + '”的目标'
+              : '想达成什么结果？从一个数值或一组里程碑开始。'}
+        </DailyEmpty>
       )}
       {editing && <GoalForm goal={editing} close={() => setEditing(undefined)} />}
       {project && <ProjectForm project={project} close={() => setProject(undefined)} />}
@@ -845,113 +875,135 @@ function ProjectTile({
     : []
   const done = tasks.filter((t) => t.status === 'completed').length
   const milestones = p.milestones.filter((m) => m.done).length
+  const percent = p.milestones.length ? Math.floor((100 * milestones) / p.milestones.length) : 0
   const goal = active(records, 'goal').find((g) => g.id === p.goal_id)
   const update = (patch: Partial<Project>) => run(() => save({ ...p, ...patch, updated_at: now() }))
   return (
-    <section {...locate} className="card dy-tile">
-      <header className="between">
-        <span className="badge">{legacy ? '历史项目名' : p.archived ? '已归档' : p.area_id || '进行中'}</span>
-        <button className="link" onClick={edit}>
-          <Pencil />
-          {legacy ? '补全项目信息' : '编辑项目'}
-        </button>
-      </header>
-      <h2>
-        <Folder />
-        {p.title}
-      </h2>
-      {!p.archived && <Deadline value={p.deadline} />}
-      {p.note && <p className="muted">{p.note}</p>}
-      {goal && enabled('goals') && (
-        <button className="link" onClick={() => navigate('goals', '', goal.id)}>
-          <Target />
-          {goal.title}
-        </button>
-      )}
-      {(enabled('tasks') || enabled('time') || enabled('money')) && (
-        <div className="dy-stats">
-          {enabled('tasks') && (
-            <span>
-              任务完成{' '}
-              <b>
-                {done} / {tasks.length}
-              </b>
-            </span>
+    <section {...locate} className="dy-tile">
+      <header className="dy-record-row">
+        <div className="dy-name">
+          <h2>{p.title}</h2>
+          <div className="row wrap">
+            <small className="muted">
+              {legacy ? '历史项目名' : p.archived ? '已归档' : p.area_id || '进行中'}
+            </small>
+            {!p.archived && <Deadline value={p.deadline} />}
+            {goal && enabled('goals') && (
+              <button
+                className="link dy-source"
+                onClick={() => navigate('goals', goal.space_id === spaceId ? spaceId : '', goal.id)}
+              >
+                <Target />
+                {goal.title}
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="dy-progress">
+          {p.milestones.length > 0 && (
+            <div className="dy-goal-value">
+              <div className="between">
+                <span>
+                  里程碑 · {milestones} / {p.milestones.length}
+                </span>
+                <small>{percent}%</small>
+              </div>
+              <Progress percent={percent} />
+            </div>
           )}
-          {enabled('time') && (
-            <span>
-              投入 <b>{duration(minutes.byProject.get(p.title) || 0)}</b>
-            </span>
-          )}
-          {enabled('money') && (
-            <span>
-              净支出 <b>{costs.length ? yuan(totals(costs).net) : '未记录'}</b>
-            </span>
+          <div className="dy-stats">
+            {tasks.length > 0 && (
+              <span>
+                任务完成{' '}
+                <b>
+                  {done} / {tasks.length}
+                </b>
+              </span>
+            )}
+            {sessions.length > 0 && (
+              <span>
+                投入 <b>{duration(minutes.byProject.get(p.title) || 0)}</b>
+              </span>
+            )}
+            {costs.length > 0 && (
+              <span>
+                净支出 <b>{yuan(totals(costs).net)}</b>
+              </span>
+            )}
+          </div>
+
+          {p.milestones.length > 0 && (
+            <div className="dy-checklist">
+              {p.milestones.map((m, i) => (
+                <label key={i} className="dy-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={m.done}
+                    disabled={busy || p.archived}
+                    onChange={() =>
+                      update({
+                        milestones: p.milestones.map((s, j) => (i === j ? { ...s, done: !s.done } : s)),
+                      })
+                    }
+                  />
+                  {m.title}
+                </label>
+              ))}
+            </div>
           )}
         </div>
-      )}
-      {p.milestones.length > 0 && (
-        <>
-          <small>
-            里程碑 · {milestones} / {p.milestones.length}
-          </small>
-          <Progress percent={Math.floor((100 * milestones) / p.milestones.length)} />
-          {p.milestones.map((m, i) => (
-            <label key={i} className="dy-checkbox">
-              <input
-                type="checkbox"
-                checked={m.done}
-                disabled={busy || p.archived}
-                onChange={() =>
-                  update({ milestones: p.milestones.map((s, j) => (i === j ? { ...s, done: !s.done } : s)) })
+        <div className="dy-record-controls">
+          <button className="link" onClick={edit}>
+            <Pencil />
+            {legacy ? '补全项目信息' : '编辑项目'}
+          </button>
+          <div className="row wrap dy-actions">
+            {!p.archived && enabled('tasks') && (
+              <button
+                className="link"
+                onClick={() =>
+                  open({
+                    mode: 'task',
+                    task: {
+                      ...newTask('', date),
+                      project_id: p.title,
+                      goal_id: p.goal_id,
+                      area_id: p.area_id,
+                      space_id: p.space_id,
+                    },
+                  })
                 }
-              />
-              {m.title}
-            </label>
-          ))}
-        </>
-      )}
-      {tasks.length + sessions.length + costs.length > 0 && (
-        <LinkedRecords
-          tasks={tasks}
-          sessions={sessions}
-          costs={costs}
-          spent={enabled('time') ? minutes.byTask : undefined}
-        />
-      )}
-      {error}
-      <div className="dy-bottom between wrap">
-        {!p.archived && enabled('tasks') && (
-          <button
-            className="link"
-            onClick={() =>
-              open({
-                mode: 'task',
-                task: {
-                  ...newTask('', date),
-                  project_id: p.title,
-                  goal_id: p.goal_id,
-                  area_id: p.area_id,
-                  space_id: p.space_id,
-                },
-              })
-            }
-          >
-            <Plus />
-            添加任务
-          </button>
+              >
+                <Plus />
+                添加任务
+              </button>
+            )}
+            {!legacy && (
+              <button className="link" disabled={busy} onClick={() => update({ archived: !p.archived })}>
+                {p.archived ? '恢复项目' : '归档项目'}
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+      {p.note && <p className="muted">{p.note}</p>}
+      <div className="dy-bottom row wrap">
+        {tasks.length + sessions.length + costs.length > 0 && (
+          <LinkedRecords
+            tasks={tasks}
+            sessions={sessions}
+            costs={costs}
+            spent={enabled('time') ? minutes.byTask : undefined}
+          />
         )}
-        {!legacy && (
-          <button className="link" disabled={busy} onClick={() => update({ archived: !p.archived })}>
-            {p.archived ? '恢复项目' : '归档项目'}
-          </button>
-        )}
+        {error}
       </div>
     </section>
   )
 }
 export function ProjectsPage() {
   const { records, items, spaceId, focusId } = useLife()
+  const trackCreated = useRevealCreated('projects')
   const [edit, setEdit] = useState<Project>()
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('全部')
@@ -985,25 +1037,29 @@ export function ProjectsPage() {
         Number(b.id === focusId) - Number(a.id === focusId) || Number(a.archived) - Number(b.archived),
     )
   return (
-    <div className="dy stack">
-      <div className="between wrap">
-        <div className="seg">
-          {['全部', '进行中', '已归档'].map((v) => (
-            <button key={v} aria-pressed={filter === v} onClick={() => setFilter(v)}>
-              {v}
+    <div className="dy stack dy-page-layout">
+      <PageToolbar
+        start={
+          <div className="seg">
+            {['全部', '进行中', '已归档'].map((v) => (
+              <button key={v} aria-pressed={filter === v} onClick={() => setFilter(v)}>
+                {v}
+              </button>
+            ))}
+          </div>
+        }
+        end={
+          <>
+            <SearchBox value={query} change={setQuery} hint="搜索项目或领域" />
+            <button className="btn primary" onClick={() => setEdit(trackCreated(blankProject(spaceId)))}>
+              <Plus />
+              新建项目
             </button>
-          ))}
-        </div>
-        <div className="row wrap">
-          <SearchBox value={query} change={setQuery} hint="搜索项目或领域" />
-          <button className="btn primary" onClick={() => setEdit(blankProject(spaceId))}>
-            <Plus />
-            新建项目
-          </button>
-        </div>
-      </div>
+          </>
+        }
+      />
       {visible.length ? (
-        <div className="dy-grid">
+        <div className="card dy-grid">
           {visible.map((p) => {
             const legacy = prior.has(p.title)
             return (
@@ -1018,25 +1074,113 @@ export function ProjectsPage() {
           })}
         </div>
       ) : (
-        <section className="card quiet">
-          <Folder />
-          {query || filter !== '全部'
+        <DailyEmpty
+          icon={<Folder />}
+          reset={
+            filter !== '全部' || query.trim()
+              ? () => {
+                  setQuery('')
+                  setFilter('全部')
+                }
+              : undefined
+          }
+        >
+          {query.trim()
             ? '没有匹配的项目'
-            : '建立项目后，可以在这里查看任务、里程碑、投入和花费。'}
-        </section>
+            : filter !== '全部'
+              ? '暂无' + filter + '的项目'
+              : '建立项目后，可以在这里查看任务、里程碑、投入和花费。'}
+        </DailyEmpty>
       )}
       {edit && <ProjectForm project={edit} close={() => setEdit(undefined)} />}
     </div>
   )
 }
 
-export function FocusCard() {
-  const { records, date, open, save, busy, navigate } = useLife()
+function ChooseFocusGoal() {
+  const { records, save, busy } = useLife()
+  const { run, error } = useAction()
+  const [choosing, choose] = useState(false)
+  const [creating, create] = useState<Goal>()
+  const choices = active(records, 'goal').filter(
+    (g) => g.status === 'active' && !g.home_rank && spaceVisible(records, g.space_id, 'goals'),
+  )
+  if (creating) return <GoalForm goal={creating} close={() => create(undefined)} />
+  if (choosing)
+    return (
+      <Modal title="选择关键目标" onClose={() => choose(false)}>
+        <div className="stack">
+          {choices.map((g) => (
+            <button
+              key={g.id}
+              className="between focus-choice"
+              disabled={busy}
+              aria-label={'置顶 · ' + g.title}
+              onClick={() =>
+                void run(async () => {
+                  const rank = availableRank(
+                    pinnedGoals(records).map((v) => v.home_rank),
+                    4,
+                  )
+                  if (!rank) throw Error('已经有 4 个置顶目标。')
+                  await save({ ...g, home_rank: rank, updated_at: now() })
+                  choose(false)
+                })
+              }
+            >
+              <span className="ellipsis">{g.title}</span>
+              <span className="row">
+                <small>{goalProgress(g, records).label}</small>
+                <Pin size={15} />
+              </span>
+            </button>
+          ))}
+          {error}
+        </div>
+      </Modal>
+    )
+  return (
+    <button className="dy-empty" onClick={() => (choices.length ? choose(true) : create(blankGoal()))}>
+      <Plus size={15} />
+      {choices.length ? '选择关键目标 · ' + choices.length + ' 个可选' : '新建目标'}
+    </button>
+  )
+}
+
+export function FocusCard({ goalsOnly = false }: { goalsOnly?: boolean }) {
+  const { records, date, clock, open, save, busy, navigate } = useLife()
   const { run, error } = useAction()
   const goals = pinnedGoals(records)
-  const tasks = pinnedTasks(records, date)
+  const tasks = goalsOnly ? [] : pinnedTasks(records, date)
+  const current = date === clock.slice(0, 10)
+  const horizon = addDays(date, 7)
+  // An upcoming deadline can fill an empty card without changing anyone's pins.
+  const upcoming =
+    current && !goals.length
+      ? active(records, 'goal')
+          .filter(
+            (g) =>
+              g.status === 'active' &&
+              g.deadline &&
+              g.deadline >= date &&
+              g.deadline <= horizon &&
+              spaceVisible(records, g.space_id, 'goals'),
+          )
+          .sort(
+            (a, b) => a.deadline!.localeCompare(b.deadline!) || b.updated_at.localeCompare(a.updated_at),
+          )[0]
+      : undefined
+  const shown = upcoming ? [upcoming] : goals
+  const linked =
+    current && shown.length === 1
+      ? active(records, 'project')
+          .filter(
+            (p) => !p.archived && p.goal_id === shown[0].id && spaceVisible(records, p.space_id, 'projects'),
+          )
+          .sort((a, b) => (a.deadline || '9999').localeCompare(b.deadline || '9999'))[0]
+      : undefined
   return (
-    <section className="card dy dy-focus">
+    <section className={goalsOnly ? 'card dy dy-focus dy-goals-only' : 'card dy dy-focus'}>
       <div>
         <div className="between">
           <h2>
@@ -1048,13 +1192,22 @@ export function FocusCard() {
             <ArrowRight />
           </button>
         </div>
-        {goals.length ? (
+        {shown.length > 0 && (
           <div className="dy-pin-grid">
-            {goals.map((g) => (
-              <button key={g.id} className="dy-pinned" onClick={() => navigate('goals', '', g.id)}>
-                <b className="ellipsis" title={g.title}>
-                  {g.title}
-                </b>
+            {shown.map((g) => (
+              <button
+                key={g.id}
+                className={upcoming ? 'focus-upcoming' : 'dy-pinned'}
+                onClick={() => navigate('goals', '', g.id)}
+              >
+                <div className="between focus-title">
+                  <b className="ellipsis" title={g.title}>
+                    {g.title}
+                  </b>
+                  {current && g.deadline && g.deadline <= horizon && !(g.habit_link && date > g.deadline) && (
+                    <Deadline value={g.deadline} />
+                  )}
+                </div>
                 <GoalValue compact goal={g} />
                 {g.habit_link && g.deadline && date > g.deadline && (
                   <small className="muted">统计已结束 · {g.deadline}</small>
@@ -1065,57 +1218,63 @@ export function FocusCard() {
               </button>
             ))}
           </div>
-        ) : (
-          <button className="dy-empty" onClick={() => navigate('goals')}>
-            <Plus size={15} />
-            选择最多 4 个关注的目标
-          </button>
         )}
-      </div>
-      <div>
-        <div className="between">
-          <h2>
-            <Flag />
-            核心任务
-          </h2>
-          <button className="link" onClick={() => navigate('tasks')}>
-            管理任务
-            <ArrowRight />
-          </button>
+        <div className="focus-actions">
+          {linked && (
+            <button className="link" title={linked.title} onClick={() => navigate('projects', '', linked.id)}>
+              <Folder />
+              <span className="ellipsis">关联项目 · {linked.title}</span>
+            </button>
+          )}
+          {!goals.length && <ChooseFocusGoal />}
         </div>
-        {tasks.length ? (
-          <div className="dy-pinned-tasks">
-            {tasks.map((t) => (
-              <div className="row" key={t.id}>
-                <button
-                  className="check"
-                  aria-label={'核心任务 · ' + t.title}
-                  aria-pressed={t.status === 'completed'}
-                  disabled={busy}
-                  onClick={() => run(() => save(toggle(t)))}
-                >
-                  {t.status === 'completed' && <Check />}
-                </button>
-                <button
-                  className={'ellipsis ' + (t.status === 'completed' ? 'dy-done' : '')}
-                  title={t.title}
-                  disabled={busy}
-                  onClick={() => open({ mode: 'task', task: t })}
-                >
-                  {t.title}
-                </button>
-                <Deadline value={t.due_date} />
-              </div>
-            ))}
-          </div>
-        ) : (
-          <button className="dy-empty" onClick={() => navigate('tasks')}>
-            <Plus size={15} />
-            为这一天选出最重要的 3 件事
-          </button>
-        )}
-        {error}
       </div>
+      {!goalsOnly && (
+        <div>
+          <div className="between">
+            <h2>
+              <Flag />
+              核心任务
+            </h2>
+            <button className="link" onClick={() => navigate('tasks')}>
+              管理任务
+              <ArrowRight />
+            </button>
+          </div>
+          {tasks.length ? (
+            <div className="dy-pinned-tasks">
+              {tasks.map((t) => (
+                <div className="row" key={t.id}>
+                  <button
+                    className="check"
+                    aria-label={'核心任务 · ' + t.title}
+                    aria-pressed={t.status === 'completed'}
+                    disabled={busy}
+                    onClick={() => run(() => save(toggle(t)))}
+                  >
+                    {t.status === 'completed' && <Check />}
+                  </button>
+                  <button
+                    className={'ellipsis ' + (t.status === 'completed' ? 'dy-done' : '')}
+                    title={t.title}
+                    disabled={busy}
+                    onClick={() => open({ mode: 'task', task: t })}
+                  >
+                    {t.title}
+                  </button>
+                  <Deadline value={t.due_date} />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <button className="dy-empty" onClick={() => navigate('tasks')}>
+              <Plus size={15} />
+              为这一天选出最重要的 3 件事
+            </button>
+          )}
+          {error}
+        </div>
+      )}
     </section>
   )
 }

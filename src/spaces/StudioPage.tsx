@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowRight, PencilLine, Plus, Search, Undo2 } from 'lucide-react'
+import { ArrowRight, PencilLine, Plus, Undo2 } from 'lucide-react'
 import { useLife } from '../life'
 import { active, today } from '../model'
 import { useAction } from '../ui'
 import { newNote, noteLines, searchNotes, writeSpaceNote } from './data'
 import { NoteDetail } from './Notebook'
+import { PageToolbar } from '../PageLayout'
+import { RecordEmpty, RecordSearch, RecordTypes } from './RecordControls'
 import { ReleaseBoard } from './publishing/Publish'
 import { publicationEdits } from './publishing/rules'
 import { StudioAI } from './StudioAI'
@@ -48,7 +50,8 @@ export function Studio({ space }: { space: Space }) {
   const [limit, more] = useState(30)
   const [trash, toggleTrash] = useState(false)
   const deleted = space.entries?.filter((n) => n.deleted_at) ?? []
-  const chosen = notes.filter((n) => selected.includes(n.id))
+  const selectedIds = new Set(selected)
+  const chosen = notes.filter((n) => selectedIds.has(n.id))
   const editor = (n: SpaceNote, draft?: string) => {
     const recovery = space.recoveries?.find((r) => r.note.id === n.id)
     setEdit({ note: recovery?.note ?? n, draft, recovery })
@@ -137,37 +140,41 @@ export function Studio({ space }: { space: Space }) {
   const pageIsIdeas = page === '灵感库'
   const pageIsPublish = page === '发布与复盘'
   const addType = kind === '观点' ? '观点' : kind.includes('稿件') ? '稿件' : types[page]
+  const hasFilter = Boolean(search || kind !== '全部' || topic)
+  const outsideFilter =
+    chosen.length && hasFilter ? chosen.length - filtered.filter((n) => selectedIds.has(n.id)).length : 0
   return (
-    <section className="card stack studio" aria-label="个人创作">
-      <div className="between wrap">
-        <div className="row wrap">
-          {latest && (
-            <button className="link" onClick={() => editor(latest, latest.active_draft ?? '')}>
-              <PencilLine size={15} />
-              继续写<span className="ellipsis">{latest.title}</span>
+    <section className="stack studio card" aria-label="个人创作">
+      <PageToolbar
+        className="studio-toolbar"
+        start={
+          <div className="studio-pages row wrap" role="group" aria-label="创作视图">
+            {studioPages.map((label) => (
+              <button key={label} aria-pressed={page === label} onClick={() => navigate(label)}>
+                {label}
+              </button>
+            ))}
+          </div>
+        }
+        end={
+          <>
+            {addType !== '稿件' && (
+              <button
+                className="btn"
+                title={'新增' + addType}
+                onClick={() => create(addType, topic && addType === '素材' ? { topic_id: topic } : {})}
+              >
+                <Plus />
+                新增记录
+              </button>
+            )}
+            <button className="btn primary" onClick={() => create('稿件')}>
+              <PencilLine />
+              写稿
             </button>
-          )}
-          {planned.length > 0 && (
-            <button className="link" onClick={() => navigate('发布与复盘')}>
-              今天要发 {planned.length} 篇 <ArrowRight size={15} />
-            </button>
-          )}
-          {!latest && !planned.length && <small>先记一条灵感，或从一篇已有的文稿开始。</small>}
-        </div>
-        <div className="row wrap">
-          <button
-            className="btn"
-            onClick={() => create(addType, topic && addType === '素材' ? { topic_id: topic } : {})}
-          >
-            <Plus />
-            新增记录
-          </button>
-          <button className="btn primary" onClick={() => create('稿件')}>
-            <PencilLine />
-            写稿
-          </button>
-        </div>
-      </div>
+          </>
+        }
+      />
       {space.recoveries
         ?.filter((r) => r.note.id !== editing?.note.id)
         .map((r) => (
@@ -180,255 +187,264 @@ export function Studio({ space }: { space: Space }) {
             </button>
           </div>
         ))}
-      <div className="studio-pages row wrap">
-        {studioPages.map((label) => (
-          <button key={label} aria-pressed={page === label} onClick={() => navigate(label)}>
-            {label}
+      {!pageIsPublish && (
+        <PageToolbar
+          className="studio-filter"
+          start={
+            <RecordTypes
+              types={filters[page]}
+              value={kind}
+              onChange={(type) => {
+                filter(type)
+                more(30)
+              }}
+            />
+          }
+          end={
+            <>
+              {page === '素材库' && (
+                <select aria-label="按选题查看素材" value={topic} onChange={(e) => setTopic(e.target.value)}>
+                  <option value="">所有选题</option>
+                  {notes
+                    .filter((n) => n.type === '选题')
+                    .map((n) => (
+                      <option value={n.id} key={n.id}>
+                        {n.title}
+                      </option>
+                    ))}
+                </select>
+              )}
+              <RecordSearch
+                value={search}
+                onChange={(query) => {
+                  setSearch(query)
+                  more(30)
+                }}
+              />
+            </>
+          }
+        />
+      )}
+      {!chosen.length &&
+        (latest || (planned.length > 0 && !pageIsPublish) || (pageIsIdeas && !!visible.length)) && (
+          <div className="row wrap studio-resume">
+            {pageIsIdeas && !!visible.length && <small>勾选记录，可提炼观点或创建选题。</small>}
+            {latest && (
+              <button className="link" onClick={() => editor(latest, latest.active_draft ?? '')}>
+                <PencilLine size={15} />
+                继续写
+                <span className="ellipsis" title={latest.title}>
+                  {latest.title}
+                </span>
+              </button>
+            )}
+            {planned.length > 0 && !pageIsPublish && (
+              <button className="link" onClick={() => navigate('发布与复盘')}>
+                今天要发 {planned.length} 篇 <ArrowRight size={15} />
+              </button>
+            )}
+          </div>
+        )}
+      {pageIsIdeas && !!chosen.length && (
+        <div className="studio-actions row wrap">
+          <span role="status">
+            已选 {chosen.length} 条{outsideFilter > 0 && `，含筛选外 ${outsideFilter} 条`}
+          </span>
+          <button className="btn" onClick={() => newFrom('观点')}>
+            提炼观点
           </button>
-        ))}
-      </div>
+          <button className="btn" onClick={() => newFrom('选题')}>
+            直接建选题
+          </button>
+          <StudioAI
+            stage="ideas"
+            sources={chosen.map((n) => ({
+              id: n.id,
+              label: n.title,
+              text: [n.title, n.body].join('\n'),
+            }))}
+            onAccept={(text) => newFrom('观点', text)}
+            acceptLabel="用建议新建观点"
+          />
+          <button className="link" onClick={() => choose([])}>
+            清空选择
+          </button>
+        </div>
+      )}
       {pageIsPublish ? (
         <ReleaseBoard space={space} notes={notes} open={select} edit={editor} />
       ) : (
         <>
-          <div className="between wrap sp-filter">
-            <div className="row wrap">
-              {filters[page].map((k) => (
-                <button
-                  key={k}
-                  className="badge"
-                  aria-pressed={kind === k}
-                  onClick={() => {
-                    filter(k)
-                    more(30)
-                  }}
-                >
-                  {k}
-                </button>
-              ))}
-            </div>
-            {page === '素材库' && (
-              <select aria-label="按选题查看素材" value={topic} onChange={(e) => setTopic(e.target.value)}>
-                <option value="">所有选题</option>
-                {notes
-                  .filter((n) => n.type === '选题')
-                  .map((n) => (
-                    <option value={n.id} key={n.id}>
-                      {n.title}
-                    </option>
-                  ))}
-              </select>
-            )}
-            <label className="row">
-              <Search size={15} />
-              <input
-                aria-label="搜索专属记录"
-                type="search"
-                placeholder="标题、正文、标签或出处"
-                value={search}
-                onChange={(e) => {
-                  setSearch(e.target.value)
-                  more(30)
-                }}
-              />
-            </label>
-          </div>
-          {pageIsIdeas && (
-            <div className="studio-actions row wrap">
-              <span>
-                {chosen.length ? '已选 ' + chosen.length + ' 条' : '勾选几条记录，提炼观点或直接建选题'}
-              </span>
-              <button className="btn" disabled={!chosen.length} onClick={() => newFrom('观点')}>
-                提炼观点
-              </button>
-              <button className="btn" disabled={!chosen.length} onClick={() => newFrom('选题')}>
-                直接建选题
-              </button>
-              {!!chosen.length && (
-                <>
-                  <button className="link" onClick={() => choose([])}>
-                    清空选择
-                  </button>
-                  <StudioAI
-                    stage="ideas"
-                    sources={chosen.map((n) => ({
-                      id: n.id,
-                      label: n.title,
-                      text: [n.title, n.body].join('\n'),
-                    }))}
-                    onAccept={(text) => newFrom('观点', text)}
-                    acceptLabel="用建议新建观点"
-                  />
-                </>
-              )}
-            </div>
-          )}
           {!visible.length && (
-            <div className="studio-empty">
-              <p>
-                {search || kind !== '全部'
-                  ? '没有符合条件的记录。'
-                  : pageIsIdeas
-                    ? '还没有灵感。随手记下一个问题，以后再整理。'
-                    : page === '素材库'
-                      ? '保存摘录、链接或文件位置，随时归到选题下。'
-                      : '可以直接写稿，也可以先想清楚读者和问题。'}
-              </p>
-              <button
-                className="link"
-                onClick={() => create(addType, topic && addType === '素材' ? { topic_id: topic } : {})}
-              >
-                <Plus size={14} />
-                新增{addType}
-              </button>
-            </div>
+            <RecordEmpty
+              hint={
+                pageIsIdeas
+                  ? '还没有灵感。随手记下一个问题，以后再整理。'
+                  : page === '素材库'
+                    ? '保存摘录、链接或文件位置，随时归到选题下。'
+                    : '可以直接写稿，也可以先想清楚读者和问题。'
+              }
+              clear={
+                hasFilter
+                  ? () => {
+                      filter('全部')
+                      setTopic('')
+                      setSearch('')
+                      more(30)
+                    }
+                  : undefined
+              }
+            />
           )}
-          <div>
-            {visible.map((n) => {
-              const used = Array.from(links.get(n.id)?.values() ?? [])
-              const parent = notes.find((t) => t.id === n.topic_id)
-              const status =
-                n.type === '素材'
-                  ? (parent?.title ?? '待归类')
-                  : isWork(n)
-                    ? [parent?.title ?? '独立稿件', ...(n.drafts ?? []).map((d) => d.channel)].join(' · ')
-                    : ''
-              return (
-                <article className="sp-note" id={'sp-note-' + n.id} key={n.id}>
-                  <div className="between">
-                    {pageIsIdeas && (
-                      <input
-                        type="checkbox"
-                        aria-label={'选择' + n.title}
-                        checked={selected.includes(n.id)}
-                        onChange={(e) =>
-                          choose(
-                            e.target.checked ? [...selected, n.id] : selected.filter((id) => id !== n.id),
-                          )
-                        }
-                      />
-                    )}
-                    <button
-                      className="studio-title"
-                      aria-expanded={detail === n.id}
-                      onClick={() => open(detail === n.id ? '' : n.id)}
-                    >
-                      <span className="badge">{n.type}</span>
-                      <div>
-                        <b>
-                          {n.favorite ? '★ ' : ''}
-                          {n.title}
-                        </b>
-                        <small>
-                          {[
-                            n.date,
-                            status,
-                            used.length
-                              ? (n.type === '选题' ? '关联 ' : '被引用 ') + used.length + ' 条'
-                              : '',
-                            noteLines(n),
-                          ]
-                            .filter(Boolean)
-                            .join('　')}
-                        </small>
-                      </div>
-                    </button>
-                    {n.type === '选题' && (
+          {!!visible.length && (
+            <div>
+              {visible.map((n) => {
+                const used = Array.from(links.get(n.id)?.values() ?? [])
+                const parent = notes.find((t) => t.id === n.topic_id)
+                const status =
+                  n.type === '素材'
+                    ? (parent?.title ?? '待归类')
+                    : isWork(n)
+                      ? [parent?.title ?? '独立稿件', ...(n.drafts ?? []).map((d) => d.channel)].join(' · ')
+                      : ''
+                return (
+                  <article className="sp-note" id={'sp-note-' + n.id} key={n.id}>
+                    <div className="between">
+                      {pageIsIdeas && (
+                        <input
+                          type="checkbox"
+                          aria-label={'选择' + n.title}
+                          title="勾选后可提炼观点或创建选题"
+                          checked={selectedIds.has(n.id)}
+                          onChange={(e) =>
+                            choose(
+                              e.target.checked ? [...selected, n.id] : selected.filter((id) => id !== n.id),
+                            )
+                          }
+                        />
+                      )}
+                      <button
+                        className="studio-title"
+                        aria-expanded={detail === n.id}
+                        onClick={() => open(detail === n.id ? '' : n.id)}
+                      >
+                        <span className="badge">{n.type}</span>
+                        <div>
+                          <b>
+                            {n.favorite ? '★ ' : ''}
+                            {n.title}
+                          </b>
+                          <small>
+                            {[
+                              n.date,
+                              status,
+                              used.length
+                                ? (n.type === '选题' ? '关联 ' : '被引用 ') + used.length + ' 条'
+                                : '',
+                              noteLines(n),
+                            ]
+                              .filter(Boolean)
+                              .join('　')}
+                          </small>
+                        </div>
+                      </button>
+                      {n.type === '选题' && (
+                        <button
+                          className="link"
+                          onClick={() => create('稿件', { topic_id: n.id, title: n.title })}
+                        >
+                          开始写
+                        </button>
+                      )}
                       <button
                         className="link"
-                        onClick={() => create('稿件', { topic_id: n.id, title: n.title })}
+                        aria-label={'编辑' + n.title}
+                        onClick={() => editor(n, isWork(n) ? (n.active_draft ?? '') : undefined)}
                       >
-                        开始写
+                        编辑
                       </button>
+                    </div>
+                    {detail === n.id && (
+                      <>
+                        <NoteDetail
+                          n={{ ...n, linked_entries: workEntries(n) }}
+                          space={space}
+                          select={select}
+                        />
+                        <div className="studio-detail">
+                          {n.type === '选题' && (
+                            <>
+                              <p>
+                                {[n.audience, n.thesis, n.gaps && '还差 · ' + n.gaps]
+                                  .filter(Boolean)
+                                  .join('　')}
+                              </p>
+                              <div className="row wrap">
+                                <button className="link" onClick={() => create('素材', { topic_id: n.id })}>
+                                  为选题加素材
+                                </button>
+                                {space.modules.includes('tasks') && (
+                                  <button
+                                    className="link"
+                                    onClick={() => editor(n, isWork(n) ? (n.active_draft ?? '') : undefined)}
+                                  >
+                                    编辑选题与任务
+                                  </button>
+                                )}
+                              </div>
+                            </>
+                          )}
+                          {parent && (
+                            <button className="link" onClick={() => select(parent)}>
+                              主选题 · {parent.title}
+                            </button>
+                          )}
+                          {n.source_id &&
+                            notes
+                              .filter((source) => source.id === n.source_id)
+                              .map((source) => (
+                                <button key={source.id} className="link" onClick={() => select(source)}>
+                                  回到来源 · {source.title}
+                                </button>
+                              ))}
+                          {n.refs?.map((r) => {
+                            const source = notes.find((t) => t.id === r.id)
+                            return (
+                              <details key={r.id}>
+                                <summary>
+                                  {r.role || '引用'} · {r.title}
+                                  {source && (source.title !== r.title || source.body !== r.body)
+                                    ? '（有更新）'
+                                    : ''}
+                                </summary>
+                                <p>{r.body}</p>
+                                <p>{r.note}</p>
+                                {source && (
+                                  <button className="link" onClick={() => select(source)}>
+                                    查看原记录
+                                  </button>
+                                )}
+                              </details>
+                            )
+                          })}
+                          {n.drafts?.map((d) => (
+                            <button className="link" key={d.id} onClick={() => editor(n, d.id)}>
+                              {d.channel} · {d.title}　{d.finalized_at ? '已定稿' : '草稿'}
+                            </button>
+                          ))}
+                          {used.map(({ n: other, labels }) => (
+                            <button className="link" key={other.id} onClick={() => select(other)}>
+                              {[...labels].join('、')} · {other.title}
+                            </button>
+                          ))}
+                        </div>
+                      </>
                     )}
-                    <button
-                      className="link"
-                      aria-label={'编辑' + n.title}
-                      onClick={() => editor(n, isWork(n) ? (n.active_draft ?? '') : undefined)}
-                    >
-                      编辑
-                    </button>
-                  </div>
-                  {detail === n.id && (
-                    <>
-                      <NoteDetail
-                        n={{ ...n, linked_entries: workEntries(n) }}
-                        space={space}
-                        select={select}
-                      />
-                      <div className="studio-detail">
-                        {n.type === '选题' && (
-                          <>
-                            <p>
-                              {[n.audience, n.thesis, n.gaps && '还差 · ' + n.gaps]
-                                .filter(Boolean)
-                                .join('　')}
-                            </p>
-                            <div className="row wrap">
-                              <button className="link" onClick={() => create('素材', { topic_id: n.id })}>
-                                为选题加素材
-                              </button>
-                              {space.modules.includes('tasks') && (
-                                <button
-                                  className="link"
-                                  onClick={() => editor(n, isWork(n) ? (n.active_draft ?? '') : undefined)}
-                                >
-                                  编辑选题与任务
-                                </button>
-                              )}
-                            </div>
-                          </>
-                        )}
-                        {parent && (
-                          <button className="link" onClick={() => select(parent)}>
-                            主选题 · {parent.title}
-                          </button>
-                        )}
-                        {n.source_id &&
-                          notes
-                            .filter((source) => source.id === n.source_id)
-                            .map((source) => (
-                              <button key={source.id} className="link" onClick={() => select(source)}>
-                                回到来源 · {source.title}
-                              </button>
-                            ))}
-                        {n.refs?.map((r) => {
-                          const source = notes.find((t) => t.id === r.id)
-                          return (
-                            <details key={r.id}>
-                              <summary>
-                                {r.role || '引用'} · {r.title}
-                                {source && (source.title !== r.title || source.body !== r.body)
-                                  ? '（有更新）'
-                                  : ''}
-                              </summary>
-                              <p>{r.body}</p>
-                              <p>{r.note}</p>
-                              {source && (
-                                <button className="link" onClick={() => select(source)}>
-                                  查看原记录
-                                </button>
-                              )}
-                            </details>
-                          )
-                        })}
-                        {n.drafts?.map((d) => (
-                          <button className="link" key={d.id} onClick={() => editor(n, d.id)}>
-                            {d.channel} · {d.title}　{d.finalized_at ? '已定稿' : '草稿'}
-                          </button>
-                        ))}
-                        {used.map(({ n: other, labels }) => (
-                          <button className="link" key={other.id} onClick={() => select(other)}>
-                            {[...labels].join('、')} · {other.title}
-                          </button>
-                        ))}
-                      </div>
-                    </>
-                  )}
-                </article>
-              )
-            })}
-          </div>
+                  </article>
+                )
+              })}
+            </div>
+          )}
           {visible.length < filtered.length && (
             <button className="link" onClick={() => more(visible.length + 30)}>
               查看更多 · 剩余 {filtered.length - visible.length} 条

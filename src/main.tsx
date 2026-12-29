@@ -1,16 +1,11 @@
 import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
+  ArrowLeft,
   CalendarPlus,
-  ChevronLeft,
-  ChevronRight,
   Clock3,
-  Database,
   FolderOpen,
   HardDrive,
-  Leaf,
-  LayoutDashboard,
-  Settings2,
   ShieldCheck,
   Square,
   Timer,
@@ -19,14 +14,14 @@ import {
   CalendarCheck2,
 } from 'lucide-react'
 import './styles.css'
+import './page-layout.css'
+import { PageHeading } from './PageLayout'
 import {
   active,
-  addDays,
   defaults,
   hm,
   md,
   minutes,
-  moveMonth,
   now,
   period,
   today,
@@ -35,7 +30,7 @@ import {
   type Save,
   type Transaction,
 } from './model'
-import { agenda, days, isRunning, timeReport } from './time'
+import { agenda, isRunning, timeReport } from './time'
 import { useCalendar } from './calendar'
 import { command, desktop, useLibrary, type Library, type Mode } from './library'
 import { MoneyEditor, MoneyPage } from './money'
@@ -45,64 +40,20 @@ import { ConflictDialog, SettingsPage } from './Settings'
 import { CalendarStatus, Home } from './Home'
 import { Life, type Page, type MoneyEdit } from './life'
 import { GoalsPage, ProjectsPage, HabitsPage, JournalPage, TasksPage } from './daily'
-import { expandRepeat, reviewableAgenda } from './daily/rules'
+import { expandRepeat, reviewableAgenda, scopeToSpace } from './daily/rules'
 import { FamilyPage } from './money'
-import { SpacesPage, SpacePage, TimerTools, sortedSpaces, spaceIcons } from './spaces'
+import { SpacesPage, SpacePage, TimerTools, sortedSpaces, SpaceTools } from './spaces'
 import { ReportsPage, type ReportVisit, type ReviewPlan } from './system/Reports'
 import { units } from './system/insights'
 import { AppGate, useAccess } from './system/Access'
 import { Assistant, AssistantProvider } from './system/Assistant'
 import { FeedbackForm, emptyFeedback } from './system/Feedback'
-import { SystemPage, SearchPage, Tools, OverviewTools, type SearchTrail } from './system/Tools'
-import {
-  Target,
-  ListChecks,
-  FolderKanban,
-  Flower2,
-  NotebookPen,
-  Landmark,
-  ChartNoAxesCombined,
-  PanelsTopLeft,
-  Search,
-  Sparkles,
-  HelpCircle,
-  LockKeyhole,
-  ArrowLeft,
-  MessageSquarePlus,
-} from 'lucide-react'
+import { SystemPage, SearchPage, OverviewTools, type SearchTrail } from './system/Tools'
 import './system/system.css'
 import { DesktopHost, DesktopWindow, isDesktopCard } from './desktop'
 import { NativeWidgetBridge } from './NativeWidget'
 import { TimePage } from './TimePage'
-
-const pages = {
-  home: { label: '今日工作台', icon: LayoutDashboard },
-  tasks: { label: '任务管理', icon: ListChecks },
-  goals: { label: '目标管理', icon: Target },
-  projects: { label: '全部项目', icon: FolderKanban },
-  time: { label: '时间管理', icon: Clock3 },
-  money: { label: '金钱管理', icon: Wallet },
-  family: { label: '家庭资产', icon: Landmark },
-  habits: { label: '习惯追踪', icon: Flower2 },
-  journal: { label: '日记与复盘', icon: NotebookPen },
-  reports: { label: '综合报告', icon: ChartNoAxesCombined },
-  spaces: { label: '工作区管理', icon: PanelsTopLeft },
-  space: { label: '我的工作区', icon: PanelsTopLeft },
-  search: { label: '全局搜索', icon: Search },
-  assistant: { label: 'AI 账户与助手', icon: Sparkles },
-  system: { label: '帮助与反馈', icon: HelpCircle },
-  settings: { label: '设置与数据', icon: Settings2 },
-}
-function Brand() {
-  return (
-    <div className="brand">
-      <span>
-        <Leaf />
-      </span>
-      LifeOS
-    </div>
-  )
-}
+import { Brand, pageNames, sectionFor, SectionLinks, Sidebar } from './Navigation'
 
 function Welcome({ lib }: { lib: Library }) {
   const [recover, setRecover] = useState('')
@@ -204,52 +155,7 @@ function Welcome({ lib }: { lib: Library }) {
     </main>
   )
 }
-function MiniMonth({ date, select }: { date: string; select: (d: string) => void }) {
-  const [anchor, setAnchor] = useState(date)
-  useEffect(() => setAnchor(date), [date])
-  const range = period(anchor, 'month')
-  const begin = period(range.start, 'week').start
-  return (
-    <section className="mini-month">
-      <div className="between">
-        <button className="icon-btn" aria-label="日历上个月" onClick={() => setAnchor(moveMonth(anchor, -1))}>
-          <ChevronLeft />
-        </button>
-        <button
-          className="month-name"
-          title="回到今天"
-          onClick={() => {
-            setAnchor(today())
-            select(today())
-          }}
-        >
-          {anchor.slice(0, 4)} 年 {Number(anchor.slice(5, 7))} 月
-        </button>
-        <button className="icon-btn" aria-label="日历下个月" onClick={() => setAnchor(moveMonth(anchor, 1))}>
-          <ChevronRight />
-        </button>
-      </div>
-      <div className="mini-grid">
-        {[...'一二三四五六日'].map((n) => (
-          <span key={n}>{n}</span>
-        ))}
-        {days({ start: begin, end: period(addDays(range.end, -1), 'week').end }).map((d) => (
-          <button
-            key={d}
-            className={(d < range.start || d >= range.end ? 'outside ' : '') + (d === today() ? 'today' : '')}
-            aria-label={d}
-            aria-pressed={d === date}
-            onClick={() => select(d)}
-          >
-            {+d.slice(8)}
-          </button>
-        ))}
-      </div>
-    </section>
-  )
-}
-
-type Destination = [Page, string?, string?, string?]
+type Destination = [Page, string?, string?, string?, SearchTrail?]
 const stopEditor = (session: Session): Editor => ({ mode: 'time', type: 'exact', session })
 function Workspace({ lib }: { lib: Library }) {
   const snapshot = lib.snapshot!
@@ -258,6 +164,7 @@ function Workspace({ lib }: { lib: Library }) {
   const [workingDay, changeDay] = useState(today)
   const followedDay = useRef(workingDay)
   const [trail, setTrail] = useState<SearchTrail>()
+  const [search, setSearch] = useState<{ initial?: SearchTrail }>()
   const [detailDay, showDetailDay] = useState('')
   const [review, setReview] = useState<ReportVisit>()
   const [reviewPlans, setReviewPlans] = useState<Record<string, ReviewPlan>>({})
@@ -267,6 +174,16 @@ function Workspace({ lib }: { lib: Library }) {
   const [quickFeedback, showFeedback] = useState(false)
   const [feedback, setFeedback] = useState(emptyFeedback)
   const [taskDrafts, setTaskDrafts] = useState<Record<string, string>>({})
+  // Both quick-entry fields describe the same day in the main library. A
+  // workspace or an undated inbox gets its own draft, never a copied title.
+  function updateTaskDraft(key: string, text: string) {
+    setTaskDrafts((prev) => {
+      const next = { ...prev }
+      if (text) next[key] = text
+      else delete next[key]
+      return next
+    })
+  }
   const [pendingSwitch, requestSwitch] = useState<Mode>()
   const hasFeedback = !!(feedback.title.trim() || feedback.notes.trim())
   const hasTasks = Object.values(taskDrafts).some((value) => value.trim())
@@ -277,10 +194,12 @@ function Workspace({ lib }: { lib: Library }) {
   const access = useAccess()
   const canLeave = (resume?: () => void) =>
     window.dispatchEvent(new CustomEvent('lifeos:leave', { cancelable: true, detail: resume }))
-  const setDate = (d: string) => {
-    if (d !== date && canLeave(() => setDate(d))) {
+  const setDate = (d: string, preview = false) => {
+    if (d !== date && canLeave(() => setDate(d, preview))) {
       access.hide()
-      if (detailDay || page === 'money' || page === 'journal') showDetailDay(d)
+      // Browsing an old session must not backdate the next entry on the workbench.
+      if (page === 'time' && !review && d === workingDay) showDetailDay('')
+      else if (preview || detailDay || page === 'money' || page === 'journal') showDetailDay(d)
       else changeDay(d)
     }
   }
@@ -293,6 +212,7 @@ function Workspace({ lib }: { lib: Library }) {
     await lib.open(mode)
   }
   const guardedLibrary = { ...lib, open: switchLibrary }
+  const globalSave: Save = (...edits) => lib.save(...expandRepeat(snapshot.records, edits))
   const save: Save = (...edits) => {
     const prior = new Set(snapshot.records.map((r) => r.id))
     const scoped = spaceId
@@ -304,15 +224,9 @@ function Workspace({ lib }: { lib: Library }) {
             : r,
         )
       : edits
-    return lib.save(...expandRepeat(snapshot.records, scoped))
+    return globalSave(...scoped)
   }
-  const scopedProjects = active(snapshot.records, 'project')
-    .filter((p) => p.space_id === spaceId)
-    .map((p) => p.title)
-  const inScope = (r: { space_id?: string | null; project_id?: string | null }) =>
-    !spaceId ||
-    r.space_id === spaceId ||
-    (!r.space_id && !!r.project_id && scopedProjects.includes(r.project_id))
+  const inScope = scopeToSpace(snapshot.records, spaceId)
   const [fallback] = useState(defaults)
   const [draft, setDraft] = useState<Settings>()
   const [notice, setNotice] = useState('')
@@ -346,7 +260,12 @@ function Workspace({ lib }: { lib: Library }) {
       : []
   const savedSettings = JSON.stringify(settings)
   const unsaved = !!draft && JSON.stringify(draft) !== savedSettings
-  const Icon = pages[page].icon
+  const section = sectionFor(page)
+
+  function openSearch(initial?: SearchTrail) {
+    access.hide()
+    setSearch({ initial })
+  }
   function navigate(...dest: Destination) {
     const [p] = dest
     if (!canLeave(() => navigate(...dest))) return
@@ -358,28 +277,26 @@ function Workspace({ lib }: { lib: Library }) {
     go(...dest)
   }
   function selectDay(d: string) {
-    if (!canLeave(() => selectDay(d))) return
     access.hide()
-    if (page === 'time' && detailDay) showDetailDay(d)
-    else {
-      changeDay(d)
-      if (page !== 'time') navigate('home')
-    }
+    if (page !== 'time') return navigate('home', '', '', d)
+    setDate(d)
   }
   const [desktopVisit, markVisit] = useState(0)
-  function go(p: Page, id = '', focus = '', desktopDay?: string) {
+  function go(p: Page, id = '', focus = '', desktopDay?: string, fromSearch?: SearchTrail) {
     if (desktopDay) {
       changeDay(desktopDay)
       markVisit((n) => n + 1)
     }
     if (p !== 'reports' || !detailDay || trail) setReview(undefined)
-    // A workspace link can target an old journal without changing today's workbench.
+    // Widening a workspace view keeps the displayed period, never the workspace filter.
+    const widening = page === p && spaceId && !id && !desktopDay && !fromSearch
     if (p === 'journal' && focus) {
       showDetailDay(active(snapshot.records, 'journal').find((j) => j.id === focus)?.date ?? '')
-    } else if (!(page === 'journal' && p === 'journal' && spaceId && !id)) {
+    } else if (!widening) {
       showDetailDay('')
     }
-    if (p !== 'search') setTrail(undefined)
+    setSearch(undefined)
+    setTrail(fromSearch)
     if (page !== p || spaceId !== id) access.hide()
     setSpace(id)
     setFocus(focus)
@@ -463,11 +380,7 @@ function Workspace({ lib }: { lib: Library }) {
       if (document.querySelector('dialog[open]') || settings.profile?.shortcuts === false) return
       if (key === 'k') {
         e.preventDefault()
-        if (page === 'search') {
-          const input = document.querySelector<HTMLInputElement>('.sys-page .find input')
-          input?.focus()
-          input?.select()
-        } else navigate('search')
+        openSearch()
       }
       if (key === 'j') {
         e.preventDefault()
@@ -507,15 +420,8 @@ function Workspace({ lib }: { lib: Library }) {
     busy: lib.busy,
     ...access,
   }
-  const navButton = (p: Page) => {
-    const { icon: Glyph, label } = pages[p]
-    return (
-      <button key={p} onClick={() => navigate(p)} aria-current={page === p && !spaceId ? 'page' : undefined}>
-        <Glyph />
-        {label}
-      </button>
-    )
-  }
+  // Editing a global result must not assign it to the workspace underneath the dialog.
+  const editorContext = search ? { ...data, spaceId: '', focusId: '', save: globalSave } : data
   return (
     <Life.Provider value={data}>
       <DesktopHost lib={lib} jump={(p, id, focus, d) => navigate(p, id, focus, d)}>
@@ -540,136 +446,31 @@ function Workspace({ lib }: { lib: Library }) {
             inert={lib.opening}
             data-theme={settings.profile?.theme}
           >
-            <aside className="sidebar">
-              <div className="rail-top between">
-                <Brand />
-                {access.state.enabled && (
-                  <button
-                    className="icon-btn"
-                    title="锁定 LifeOS · ⌘L"
-                    aria-label="锁定 LifeOS"
-                    onClick={access.lock}
-                  >
-                    <LockKeyhole />
-                  </button>
-                )}
-              </div>
-              <nav aria-label="主导航">
-                {navButton('home')}
-                {navButton('search')}
-                <button
-                  aria-label="快速反馈"
-                  onClick={() => {
-                    if (page === 'system') {
-                      document.querySelector<HTMLInputElement>('.fb-form input[data-focus]')?.focus()
-                      return
-                    }
-                    if (!hasFeedback) setFeedback(emptyFeedback(pages[page].label))
-                    showFeedback(true)
-                  }}
-                >
-                  <MessageSquarePlus />
-                  快速反馈{hasFeedback && <small className="muted">草稿</small>}
-                </button>
-                <small className="rail-title">日常管理</small>
-                {(
-                  [
-                    'tasks',
-                    'goals',
-                    'projects',
-                    'time',
-                    'money',
-                    'family',
-                    'habits',
-                    'journal',
-                    'reports',
-                  ] as Page[]
-                ).map(navButton)}
-                <small className="rail-title">我的工作区</small>
-                {spaces.map((s) => {
-                  const Glyph = spaceIcons[s.icon || s.variant || 'custom'] || PanelsTopLeft
-                  return (
-                    <button
-                      key={s.id}
-                      title={s.title}
-                      aria-current={spaceId === s.id ? 'page' : undefined}
-                      onClick={() => navigate('space', s.id)}
-                    >
-                      <Glyph />
-                      <span className="ellipsis">{s.title}</span>
-                    </button>
-                  )
-                })}
-                {navButton('spaces')}
-                <small className="rail-title">系统</small>
-                {navButton('assistant')}
-                {navButton('settings')}
-                {navButton('system')}
-              </nav>
-              <details className="rail-month">
-                <summary>日历速览</summary>
-                <MiniMonth date={date} select={selectDay} />
-              </details>
-              <div className="side-foot">
-                <Database />
-                <div>
-                  <b className="ellipsis" title={snapshot.root}>
-                    {snapshot.root.split('/').pop()}
-                  </b>
-                  <small>
-                    <i />
-                    {lib.busy ? '正在保存' : lib.changed ? '外部有更新' : desktop ? '本地资料库' : '临时预览'}
-                  </small>
-                </div>
-              </div>
-            </aside>
+            <Sidebar
+              page={page}
+              lib={lib}
+              spaces={spaces}
+              selectDay={selectDay}
+              hasFeedback={hasFeedback}
+              onSearch={() => openSearch()}
+              onFeedback={() => {
+                if (page === 'system') {
+                  document.querySelector<HTMLInputElement>('.fb-form input[data-focus]')?.focus()
+                  return
+                }
+                if (!hasFeedback)
+                  setFeedback(emptyFeedback(page === 'settings' ? '全局设置' : pageNames[page]))
+                showFeedback(true)
+              }}
+            />
             <main className="workspace">
-              <header className="page-head">
-                <div className="row">
-                  {page === 'home' ? (
-                    <div className="date-block">
-                      <span>
-                        {
-                          [
-                            'JAN',
-                            'FEB',
-                            'MAR',
-                            'APR',
-                            'MAY',
-                            'JUN',
-                            'JUL',
-                            'AUG',
-                            'SEP',
-                            'OCT',
-                            'NOV',
-                            'DEC',
-                          ][+date.slice(5, 7) - 1]
-                        }
-                      </span>
-                      {date.slice(8)}
-                    </div>
-                  ) : (
-                    <div className="title-icon">
-                      <Icon />
-                    </div>
-                  )}
-                  <div>
-                    <h1>{page === 'space' && space ? space.title : pages[page].label}</h1>
-                    {page === 'home' || page === 'time' ? (
-                      <DateNav date={date} setDate={setDate} />
-                    ) : (
-                      <small className="muted">
-                        {page === 'money'
-                          ? '收支记录与信用卡账期'
-                          : page === 'settings'
-                            ? '资料库、苹果日历与记录偏好'
-                            : page === 'space'
-                              ? '我的工作区'
-                              : settings.profile?.name || '我的生活手帐'}
-                      </small>
-                    )}
-                  </div>
-                </div>
+              <PageHeading
+                title={space ? (page === 'space' ? space.title : pageNames[page]) : section.title}
+                navigation={<SectionLinks page={page} />}
+              >
+                {(page === 'home' || page === 'time') && <DateNav date={date} setDate={setDate} />}
+                {page === 'settings' && unsaved && <span className="badge">设置待保存</span>}
+                {page === 'space' && <SpaceTools />}
                 {(page === 'home' || page === 'time') && (
                   <div className="row wrap actions">
                     {page === 'home' && (
@@ -699,14 +500,13 @@ function Workspace({ lib }: { lib: Library }) {
                       {running ? <Square /> : <Timer />}
                       {running ? '结束计时' : '开始计时'}
                     </button>
+                    {page === 'home' && <OverviewTools />}
                   </div>
                 )}
-                {page === 'home' && <OverviewTools />}
-                {page === 'settings' && unsaved && <span className="badge">设置待保存</span>}
-              </header>
-              {trail && page !== 'search' && (
+              </PageHeading>
+              {trail && (
                 <div className="bar">
-                  <button className="link" onClick={() => navigate('search')}>
+                  <button className="link" onClick={() => openSearch(trail)}>
                     <ArrowLeft />
                     返回搜索结果
                   </button>
@@ -809,9 +609,16 @@ function Workspace({ lib }: { lib: Library }) {
                   </div>
                 </div>
               )}
-              <div key={page + spaceId + focusId} className="page-content">
+              <div key={page + spaceId + focusId} className="page-content" data-page={page}>
                 {page === 'family' && <FamilyPage />}
-                {page === 'tasks' && <TasksPage key={desktopVisit} holdDate={holdTaskDate} />}
+                {page === 'tasks' && (
+                  <TasksPage
+                    key={desktopVisit}
+                    holdDate={holdTaskDate}
+                    drafts={taskDrafts}
+                    updateDraft={updateTaskDraft}
+                  />
+                )}
                 {page === 'goals' && <GoalsPage />}
                 {page === 'projects' && <ProjectsPage />}
                 {page === 'habits' && <HabitsPage />}
@@ -841,15 +648,6 @@ function Workspace({ lib }: { lib: Library }) {
                 {page === 'system' && (
                   <SystemPage lib={guardedLibrary} draft={feedback} change={setFeedback} />
                 )}
-                {page === 'search' && (
-                  <SearchPage
-                    initial={trail}
-                    remember={(state, day) => {
-                      setTrail(state)
-                      showDetailDay(day || '')
-                    }}
-                  />
-                )}
                 {page === 'home' && (
                   <Home
                     {...common}
@@ -857,40 +655,33 @@ function Workspace({ lib }: { lib: Library }) {
                     navigate={navigate}
                     money={money}
                     input={taskDrafts[date] || ''}
-                    setInput={(text) =>
-                      setTaskDrafts((prev) => {
-                        const next = { ...prev }
-                        if (text) next[date] = text
-                        else delete next[date]
-                        return next
-                      })
-                    }
+                    setInput={(text) => updateTaskDraft(date, text)}
                   />
                 )}
                 {page === 'time' && (
-                  <>
-                    <div className="time-status">
+                  <TimePage
+                    browseDate={(d) => setDate(d, true)}
+                    returnDate={detailDay && !review && date !== workingDay ? workingDay : undefined}
+                    calendarStatus={
                       <CalendarStatus
                         calendar={calendar}
                         enabled={!!settings.calendarIds.length}
                         connect={() => navigate('settings')}
                       />
-                    </div>
-                    <TimePage
-                      {...common}
-                      initialMode={
-                        review?.source === 'year'
-                          ? 'month'
-                          : review?.source === 'week' || review?.source === 'month'
-                            ? review.source
-                            : 'day'
-                      }
-                      items={spaceId ? items.filter((a) => a.kind === 'plan' && inScope(a)) : items}
-                      sessions={sessions.filter(inScope)}
-                      tasks={tasks.filter(inScope)}
-                      setDate={setDate}
-                    />
-                  </>
+                    }
+                    {...common}
+                    initialMode={
+                      review?.source === 'year'
+                        ? 'month'
+                        : review?.source === 'week' || review?.source === 'month'
+                          ? review.source
+                          : 'day'
+                    }
+                    items={spaceId ? items.filter((a) => a.kind === 'plan' && inScope(a)) : items}
+                    sessions={sessions.filter(inScope)}
+                    tasks={tasks.filter(inScope)}
+                    setDate={setDate}
+                  />
                 )}
                 {page === 'money' && (
                   <MoneyPage
@@ -900,7 +691,6 @@ function Workspace({ lib }: { lib: Library }) {
                     initialAuditRange={review?.auditRange}
                   />
                 )}
-                {page === 'settings' && <Tools lib={lib} unsaved={unsaved} />}
                 {page === 'settings' && (
                   <SettingsPage
                     unsaved={unsaved}
@@ -913,19 +703,43 @@ function Workspace({ lib }: { lib: Library }) {
                 )}
               </div>
             </main>
-            {edit?.mode === 'money' ? (
-              <MoneyEditor
-                key={serial}
-                {...money}
-                record={edit.record}
-                refund={edit.refund}
-                initialDay={page === 'home' || (page === 'money' && !edit.refund) ? date : undefined}
-                onClose={close}
-                onSave={save}
+            {search && (
+              <SearchPage
+                initial={search.initial}
+                onClose={() => setSearch(undefined)}
+                visit={(destination, id, focus, state) => {
+                  setSearch(undefined)
+                  navigate(destination, id, focus, undefined, state)
+                }}
               />
-            ) : (
-              edit && <EditorDialog key={serial} {...common} edit={edit} close={close} settings={settings} />
             )}
+            <Life.Provider value={editorContext}>
+              {edit?.mode === 'money' ? (
+                <MoneyEditor
+                  key={serial}
+                  {...money}
+                  records={search ? transactions : money.records}
+                  record={edit.record}
+                  refund={edit.refund}
+                  initialDay={
+                    !search && (page === 'home' || (page === 'money' && !edit.refund)) ? date : undefined
+                  }
+                  onClose={close}
+                  onSave={editorContext.save}
+                />
+              ) : (
+                edit && (
+                  <EditorDialog
+                    key={serial}
+                    {...common}
+                    save={editorContext.save}
+                    edit={edit}
+                    close={close}
+                    settings={settings}
+                  />
+                )
+              )}
+            </Life.Provider>
             {quickFeedback && (
               <Modal title="快速反馈" onClose={() => showFeedback(false)}>
                 <div className="sys-page">
@@ -936,7 +750,7 @@ function Workspace({ lib }: { lib: Library }) {
             {pendingSwitch && (
               <Modal title="切换资料库前请确认" onClose={() => requestSwitch(undefined)}>
                 <div className="stack">
-                  {hasTasks && <p>工作台还有未提交的事项，切换后会丢失输入的标题。</p>}
+                  {hasTasks && <p>还有未提交的事项，切换后会丢失输入的标题。</p>}
                   {hasPlans && <p>报告里还有未保存的小结或计划，切换后会丢失。</p>}
                   {hasFeedback && <p>有未保存的反馈草稿，切换后会丢失。可先在“帮助与反馈”保存。</p>}
                   {running && <p>当前计时仍在进行。切换后计时不会结束，需返回本库确认。</p>}

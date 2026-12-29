@@ -1,0 +1,302 @@
+.home {
+  container: dashboard / inline-size;
+}
+.home-parts {
+  gap: var(--panel-gap);
+}
+.home-actions.row {
+  gap: var(--space-1);
+  margin-left: var(--space-1);
+}
+.home-actions .icon-btn {
+  height: 36px;
+  width: 32px;
+}
+.home-actions .icon-btn svg {
+  width: 17px;
+  height: 17px;
+}
+.home-parts .overview {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.paper-note {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 0 var(--space-3);
+  align-content: start;
+  text-align: left;
+}
+.note-symbol {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-top: 3px;
+  grid-row: span 2;
+  border-radius: 50%;
+  background: var(--soft);
+  color: var(--sage);
+}
+.note-symbol > svg {
+  width: 20px;
+  height: 20px;
+}
+.note-symbol .note-ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  stroke-width: 2.5;
+}
+.note-label {
+  font-size: 13px;
+  color: var(--muted);
+}
+.paper-note:hover .note-label,
+.paper-note:hover strong {
+  color: var(--sage);
+}
+.note-data {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+}
+.paper-note strong {
+  font-size: 21px;
+  line-height: 1.45;
+  font-weight: 600;
+}
+.paper-note em {
+  font-style: normal;
+  font-size: var(--body);
+  font-weight: 500;
+}
+.paper-note small {
+  color: var(--muted);
+}
+.home-parts .home-grid,
+.day-plan {
+  display: grid;
+  grid-template-columns: var(--day-columns);
+  gap: var(--panel-gap);
+}
+.day-plan {
+  grid-template-areas: 'tasks agenda' 'tasks focus';
+  grid-template-rows: auto 1fr;
+}
+.day-plan > div {
+  min-width: 0;
+}
+.day-plan > .slot-tasks {
+  grid-area: tasks;
+}
+.day-plan > .slot-agenda {
+  grid-area: agenda;
+}
+.day-plan > .slot-focus {
+  grid-area: focus;
+}
+.day-plan .card {
+  height: 100%;
+}
+.day-plan .slot-focus .dy-pinned {
+  min-width: 0;
+}
+.home .link:not(.danger) {
+  color: var(--muted);
+}
+.home .link:hover {
+  color: var(--sage);
+}
+.home .tasks .quick-add {
+  margin: var(--space-4) 0 var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface);
+}
+.home .task-row {
+  min-height: 60px;
+  padding: var(--space-3) var(--space-1);
+}
+.home .task-name b {
+  font-weight: 500;
+  font-size: 15px;
+}
+.home .task-name svg {
+  color: var(--sage);
+  margin: -2px 6px 0 0;
+}
+.home .priority-tasks:not(:last-child) {
+  border-bottom: 1px solid var(--line);
+}
+.home .task-row .icon-btn {
+  width: 28px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .home .task-row:not(:hover, :focus-within) .icon-btn {
+    opacity: 0;
+  }
+}
+.home .agenda-list {
+  max-height: 224px;
+}
+.home .agenda-line {
+  padding-top: var(--space-4);
+}
+.home .agenda-meta {
+  padding: var(--space-3) 0 0;
+  border-bottom: 0;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.home .agenda-meta .link {
+  font-size: var(--caption);
+}
+.home .next-up {
+  color: var(--sage);
+  font-weight: 500;
+}
+.home .quiet {
+  min-height: 90px;
+  flex-direction: row;
+}
+.home .quiet svg {
+  width: 18px;
+  height: 18px;
+}
+.home .quiet.compact {
+  min-height: 64px;
+}
+.home .home-agenda .quiet {
+  min-height: 56px;
+}
+.home-parts .activity {
+  min-height: 0;
+}
+@container dashboard (max-width: 850px) {
+  .paper-note {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .note-symbol {
+    display: none;
+  }
+}
+@container dashboard (max-width: 710px) {
+  .day-plan,
+  .home-parts .home-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .day-plan {
+    grid-template-areas: 'tasks' 'agenda' 'focus';
+  }
+  .home .task-list {
+    max-height: 360px;
+  }
+}
+@container dashboard (max-width: 530px) {
+  .paper-note strong {
+    font-size: 16px;
+  }
+  .paper-note em,
+  .note-label {
+    font-size: var(--caption);
+  }
+}
+.carry-tasks {
+  font-size: 13px;
+  color: var(--muted);
+}
+.carry-tasks > .between {
+  padding-block: var(--space-1);
+}
+.carry-tasks > .row {
+  min-height: 40px;
+  gap: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+.carry-subject {
+  flex: 1;
+  min-width: 0;
+  padding-block: var(--space-1);
+}
+.carry-subject > button {
+  display: block;
+  max-width: 100%;
+  color: var(--ink);
+  font-size: var(--body);
+  text-align: left;
+  line-height: 28px;
+}
+.carry-subject svg {
+  color: var(--sage);
+  margin-right: 5px;
+  vertical-align: middle;
+}
+.carry-links {
+  display: flex;
+  gap: var(--space-3);
+  font-size: var(--caption);
+  line-height: 24px;
+}
+.carry-tasks .ellipsis:hover,
+.home .carry-tasks .row .link {
+  color: var(--sage);
+}
+.focus-choice {
+  gap: var(--space-4);
+  text-align: left;
+  padding: var(--space-3);
+  background: var(--surface);
+  border-radius: var(--radius);
+}
+.focus-choice:hover {
+  background: var(--soft);
+}
+.focus-choice .row {
+  max-width: 50%;
+  color: var(--sage);
+}
+.focus-choice small {
+  overflow-wrap: anywhere;
+}
+.dy-pin-grid > button,
+.focus-title b,
+.focus-actions .link {
+  min-width: 0;
+}
+.focus-upcoming {
+  text-align: left;
+}
+.focus-upcoming:hover,
+.focus-actions button:hover {
+  color: var(--sage);
+}
+.focus-title {
+  flex-wrap: wrap;
+  gap: 2px var(--space-2);
+  margin-bottom: 3px;
+}
+.focus-title b {
+  font-size: 14px;
+}
+.focus-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 var(--space-3);
+}
+.focus-actions:not(:empty) {
+  margin-top: var(--space-2);
+}
+.focus-actions .dy-empty {
+  margin-top: 0;
+}
+.focus-actions .link {
+  max-width: 100%;
+  font-size: 13px;
+}
+.focus-actions svg {
+  flex: none;
+}

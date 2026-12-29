@@ -20,8 +20,8 @@ dialog.modal:has(.studio-ai) {
   display: grid;
   gap: 8px;
   padding: 10px 14px;
-  border-radius: 12px;
-  background: #f4f3eb;
+  border-radius: var(--radius);
+  background: var(--surface);
   white-space: pre-wrap;
 }
 .studio-ai .ai-options label {

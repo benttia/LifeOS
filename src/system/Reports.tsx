@@ -1,3 +1,4 @@
+import { PageToolbar } from '../PageLayout'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   BarChart3,
@@ -6,6 +7,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock3,
+  CircleDashed,
+  Target,
   Download,
   Save,
   PencilLine,
@@ -26,6 +29,7 @@ import {
   rangeName,
   dailyDetails,
   type MonthDay,
+  type Digest,
   type Unit,
 } from './insights'
 import { MonthReview, SavedReports } from './MonthReview'
@@ -43,24 +47,79 @@ import { defaultYears, recordYears, type CompareChoice } from './yearCompare'
 import { PeriodReview } from './PeriodReview'
 import { reviewPeriods, reviewBody } from './reviewPeriods'
 import { PeriodOverview, type OverviewMode } from './PeriodOverview'
+import './habitReport.css'
 
-function Bars({ rows, format }: { rows: [string, number][]; format: (n: number) => string }) {
-  const [expanded, expand] = useState(false)
+function hasReportData(d: Digest) {
+  return !!(
+    d.time.rows.length ||
+    d.time.within.length ||
+    d.task.length ||
+    d.journals.length ||
+    d.ledger.count ||
+    d.habits.length ||
+    d.goals.length
+  )
+}
+type BarLink = { id: string; note: string; latest: string; open: () => void }
+function Bars({
+  rows,
+  format,
+  restore,
+}: {
+  rows: [string, number, BarLink?][]
+  format: (n: number) => string
+  restore?: string
+}) {
+  const [expanded, expand] = useState(
+    () => !!restore && rows.slice(5).some(([, , link]) => link?.id === restore),
+  )
+  const restored = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    restored.current?.focus({ preventScroll: true })
+  }, [restore])
   const max = Math.max(1, ...rows.map(([, v]) => Math.abs(v)))
   if (!rows.length) return null
   return (
     <div className="stack">
-      {(expanded ? rows : rows.slice(0, 5)).map(([k, v]) => (
-        <div className="insight-line" key={k}>
-          <span className="ellipsis" title={k}>
-            {k}
-          </span>
-          <div>
-            <i style={{ width: (Math.abs(v) * 100) / max + '%' }} />
-          </div>
-          <b>{format(v)}</b>
-        </div>
-      ))}
+      {(expanded ? rows : rows.slice(0, 5)).map(([k, v, link]) => {
+        const bar = (
+          <>
+            <span className="insight-track">
+              <i style={{ width: (Math.abs(v) * 100) / max + '%' }} />
+            </span>
+            <b>{format(v)}</b>
+          </>
+        )
+        if (!link)
+          return (
+            <div className="insight-line" key={k}>
+              <span className="ellipsis" title={k}>
+                {k}
+              </span>
+              {bar}
+            </div>
+          )
+        return (
+          <button
+            key={link.id}
+            className="insight-line habit-report"
+            ref={link.id === restore ? restored : undefined}
+            type="button"
+            title={[k, link.note, '查看 ' + link.latest + ' 的达标记录'].filter(Boolean).join(' · ')}
+            aria-label={['查看习惯', k, link.note, format(v)].filter(Boolean).join(' · ')}
+            onClick={link.open}
+          >
+            <span className="habit-label">
+              <span className="ellipsis">
+                {k}
+                {link.note && <small className="ellipsis">{link.note}</small>}
+              </span>
+              <ChevronRight size={14} aria-hidden="true" />
+            </span>
+            {bar}
+          </button>
+        )
+      })}
       {rows.length > 5 && (
         <button className="link" aria-expanded={expanded} onClick={() => expand(!expanded)}>
           {expanded ? '收起' : '再看 ' + (rows.length - 5) + ' 项'}
@@ -76,9 +135,11 @@ type ReportView = {
   fromReport?: ReportView
   comparison?: CompareChoice
   mode?: OverviewMode
+  habitId?: string
   scroll?: { page: number; list: number }
 }
 export type ReportVisit = { origin: ReportView; source: Unit; auditRange?: { start: string; end: string } }
+type ReportDestination = 'journal' | 'money' | 'time' | 'goals' | 'habits'
 export type ReviewPlan = { text: string; asTask: boolean; day: string; reflection?: string }
 
 export function ReportsPage({
@@ -88,12 +149,7 @@ export function ReportsPage({
   onPlanChange,
 }: {
   initial?: ReportView
-  visitDetail: (
-    destination: 'journal' | 'money' | 'time' | 'goals',
-    day: string,
-    visit: ReportVisit,
-    focus?: string,
-  ) => void
+  visitDetail: (destination: ReportDestination, day: string, visit: ReportVisit, focus?: string) => void
   plans: Record<string, ReviewPlan>
   onPlanChange: (month: string, plan?: ReviewPlan) => void
 }) {
@@ -103,8 +159,9 @@ export function ReportsPage({
   const date = reportDate(anchor, unit, offset)
   const listRef = useRef<HTMLDivElement>(null)
   // Store the original period, not the last day inspected in a different page.
-  const remember = (): ReportView => ({
+  const remember = (habitId?: string): ReportView => ({
     ...view,
+    habitId,
     scroll: { page: window.scrollY, list: listRef.current?.scrollTop ?? 0 },
   })
   useLayoutEffect(() => {
@@ -118,8 +175,10 @@ export function ReportsPage({
     if (next === 'day' && unit !== 'day') setParent(remember())
     setView({ unit: next, anchor, offset: 0, fromReport: next === unit ? view.fromReport : undefined })
   }
-  const visit = (page: 'money' | 'journal' | 'time' | 'goals', day = date, focus?: string) =>
-    visitDetail(page, day, { origin: unit === 'day' ? origin : remember(), source: unit }, focus)
+  const visit = (page: ReportDestination, day = date, focus?: string) => {
+    const back = unit === 'day' ? origin : remember(page === 'habits' ? focus : undefined)
+    visitDetail(page, day, { origin: back, source: unit }, focus)
+  }
   const [byProject, group] = useState(false)
   const [selected, select] = useState(focusId)
   const { busy, run, error } = useAction()
@@ -231,132 +290,138 @@ export function ReportsPage({
   }
   return (
     <div className="stack sys-page">
-      <div className="between wrap">
-        <div className="row wrap">
-          {view.fromReport && (
-            <button className="link" onClick={() => setView(view.fromReport!)}>
-              <ChevronLeft />
-              {view.fromReport.comparison ? '返回年度对比' : '返回' + units[view.fromReport.unit] + '报'}
-            </button>
-          )}
-          <div className="seg">
-            {(Object.keys(units) as Unit[]).map((k) => (
-              <button key={k} aria-pressed={unit === k} onClick={() => k !== unit && choose(k)}>
-                {units[k]}报
+      <PageToolbar
+        start={
+          <>
+            {view.fromReport && (
+              <button className="link" onClick={() => setView(view.fromReport!)}>
+                <ChevronLeft />
+                {view.fromReport.comparison ? '返回年度对比' : '返回' + units[view.fromReport.unit] + '报'}
               </button>
-            ))}
-          </div>
-        </div>
-        <div className="row wrap">
-          <button
-            className="icon-btn"
-            aria-label="上一个时段"
-            onClick={() => setView({ unit, anchor, fromReport: view.fromReport, offset: offset - 1 })}
-          >
-            <ChevronLeft />
-          </button>
-          <b>{unit === 'day' ? date + ' · ' + dayName(date) : rangeName(range)}</b>
-          <button
-            className="icon-btn"
-            aria-label="下一个时段"
-            onClick={() => setView({ unit, anchor, fromReport: view.fromReport, offset: offset + 1 })}
-          >
-            <ChevronRight />
-          </button>
-          {(today < range.start || today >= range.end) && (
-            <button className="link" onClick={() => choose(unit, today)}>
-              {unit === 'day' ? '今天' : '本' + units[unit]}
-            </button>
-          )}
-          <button
-            className="btn"
-            disabled={busy}
-            onClick={() =>
-              run(async () => {
-                await exportText('LifeOS-' + units[unit] + '报-' + range.start + '.md', body())
-              })
-            }
-          >
-            <Download />
-            导出
-          </button>
-          {editable && (
+            )}
+            <div className="seg">
+              {(Object.keys(units) as Unit[]).map((k) => (
+                <button key={k} aria-pressed={unit === k} onClick={() => k !== unit && choose(k)}>
+                  {units[k]}报
+                </button>
+              ))}
+            </div>
+            <div className="period-picker">
+              <button
+                className="icon-btn"
+                aria-label="上一个时段"
+                onClick={() => setView({ unit, anchor, fromReport: view.fromReport, offset: offset - 1 })}
+              >
+                <ChevronLeft />
+              </button>
+              <b>{unit === 'day' ? date + ' · ' + dayName(date) : rangeName(range)}</b>
+              <button
+                className="icon-btn"
+                aria-label="下一个时段"
+                onClick={() => setView({ unit, anchor, fromReport: view.fromReport, offset: offset + 1 })}
+              >
+                <ChevronRight />
+              </button>
+              {(today < range.start || today >= range.end) && (
+                <button className="link" onClick={() => choose(unit, today)}>
+                  {unit === 'day' ? '今天' : '本' + units[unit]}
+                </button>
+              )}
+            </div>
+          </>
+        }
+        end={
+          <>
             <button
-              className="link"
+              className="btn"
               disabled={busy}
-              aria-expanded={planVisible}
-              onClick={() => setPlanPanel({ key: planKey, open: !planVisible })}
+              onClick={() =>
+                run(async () => {
+                  await exportText('LifeOS-' + units[unit] + '报-' + range.start + '.md', body())
+                })
+              }
             >
-              <PencilLine size={15} />
-              {longPeriod
-                ? planVisible
-                  ? '收起复盘'
-                  : saved || reflection
-                    ? '查看小结与计划'
-                    : '小结与计划'
-                : planVisible
-                  ? '收起计划'
-                  : draft?.text
-                    ? '已填下月计划'
-                    : saved
-                      ? '查看下月计划'
-                      : '下月计划'}
+              <Download />
+              导出
             </button>
-          )}
-          <button
-            className="btn primary"
-            disabled={busy}
-            onClick={() =>
-              run(async () => {
-                if (createTask && (!plan.day || plan.day < firstDay || plan.day > lastDay)) {
-                  setPlanPanel({ key: planKey, open: true })
-                  throw Error(
-                    annual
-                      ? '请在明年选择任务日期。'
-                      : longPeriod
-                        ? '请在下个季度选择任务日期。'
-                        : '请在下个月选择任务日期。',
-                  )
-                }
-                const task = createTask ? newTask(note, plan.day) : undefined
-                const followUp = task ? { text: note, day: plan.day, task_id: task.id } : carried
-                const summary = editable
-                  ? {
-                      version: nextVersion(rows, range.start, reviewUnit),
-                      net: current.ledger.net,
-                      income: current.ledger.income,
-                      count: current.ledger.count,
-                      plan: followUp,
-                    }
-                  : undefined
-                const r = {
-                  ...base('report'),
-                  title,
-                  date,
-                  body: body(followUp),
-                  ...(summary
-                    ? annual
-                      ? { annual: { ...summary, reflection } }
-                      : longPeriod
-                        ? { quarterly: { ...summary, reflection } }
-                        : { monthly: summary }
-                    : {}),
-                }
-                await save(r, ...(task ? [task] : []))
-                if (summary) {
-                  onPlanChange(planKey)
-                  setPlanPanel(undefined)
-                }
-                notify(task ? '报告已保存，任务已安排到 ' + plan.day : '已保存至本地报告')
-                select(r.id)
-              })
-            }
-          >
-            <Save />
-            {createTask ? '保存报告及任务' : '保存报告'}
-          </button>
-        </div>
-      </div>
+            {editable && (
+              <button
+                className="link"
+                disabled={busy}
+                aria-expanded={planVisible}
+                onClick={() => setPlanPanel({ key: planKey, open: !planVisible })}
+              >
+                <PencilLine size={15} />
+                {longPeriod
+                  ? planVisible
+                    ? '收起复盘'
+                    : saved || reflection
+                      ? '查看小结与计划'
+                      : '小结与计划'
+                  : planVisible
+                    ? '收起计划'
+                    : draft?.text
+                      ? '已填下月计划'
+                      : saved
+                        ? '查看下月计划'
+                        : '下月计划'}
+              </button>
+            )}
+            <button
+              className="btn primary"
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  if (createTask && (!plan.day || plan.day < firstDay || plan.day > lastDay)) {
+                    setPlanPanel({ key: planKey, open: true })
+                    throw Error(
+                      annual
+                        ? '请在明年选择任务日期。'
+                        : longPeriod
+                          ? '请在下个季度选择任务日期。'
+                          : '请在下个月选择任务日期。',
+                    )
+                  }
+                  const task = createTask ? newTask(note, plan.day) : undefined
+                  const followUp = task ? { text: note, day: plan.day, task_id: task.id } : carried
+                  const summary = editable
+                    ? {
+                        version: nextVersion(rows, range.start, reviewUnit),
+                        net: current.ledger.net,
+                        income: current.ledger.income,
+                        count: current.ledger.count,
+                        plan: followUp,
+                      }
+                    : undefined
+                  const r = {
+                    ...base('report'),
+                    title,
+                    date,
+                    body: body(followUp),
+                    ...(summary
+                      ? annual
+                        ? { annual: { ...summary, reflection } }
+                        : longPeriod
+                          ? { quarterly: { ...summary, reflection } }
+                          : { monthly: summary }
+                      : {}),
+                  }
+                  await save(r, ...(task ? [task] : []))
+                  if (summary) {
+                    onPlanChange(planKey)
+                    setPlanPanel(undefined)
+                  }
+                  notify(task ? '报告已保存，任务已安排到 ' + plan.day : '已保存至本地报告')
+                  select(r.id)
+                })
+              }
+            >
+              <Save />
+              {createTask ? '保存报告及任务' : '保存报告'}
+            </button>
+          </>
+        }
+      />
       {editable && planVisible && (
         <section
           className="card report-plan stack"
@@ -433,7 +498,7 @@ export function ReportsPage({
         </section>
       )}
       {error}
-      <div className="sys-grid metrics">
+      <div className="summary-strip metrics">
         <div>
           <Clock3 />
           <span>实际投入</span>
@@ -445,9 +510,7 @@ export function ReportsPage({
         <div>
           <CalendarCheck />
           <span>完成事项</span>
-          <strong>
-            {current.done} / {current.task.length}
-          </strong>
+          <strong>{hasReportData(current) ? current.done + ' / ' + current.task.length : '未安排'}</strong>
           {prev.task.length > 0 && current.task.length > 0 && diff(current.done, prev.done, (n) => n + ' 件')}
         </div>
         <div>
@@ -529,6 +592,18 @@ export function ReportsPage({
         <PeriodOverview
           key={unit + range.start}
           days={overview}
+          previousWeek={
+            unit === 'week' &&
+            today >= range.start &&
+            today < range.end &&
+            !hasReportData(current) &&
+            hasReportData(prev)
+              ? {
+                  label: rangeName(prev.range),
+                  open: () => setView({ unit, anchor, offset: offset - 1, fromReport: view.fromReport }),
+                }
+              : undefined
+          }
           selected={date}
           mode={view.mode}
           onMode={(mode) => setView({ ...view, mode, scroll: undefined })}
@@ -571,7 +646,7 @@ export function ReportsPage({
         </div>
       )}
       <div className="sys-grid report-breakdown">
-        <section className={'card ' + (!hasTime && !current.time.planned ? 'between wrap' : 'stack')}>
+        <section className="card stack">
           <div className="between">
             <h2>
               <BarChart3 />
@@ -588,6 +663,7 @@ export function ReportsPage({
               本地计划 {duration(current.time.planned)} · 计划外 {duration(current.time.unplanned)}
             </small>
           )}
+          {!hasTime && !current.time.planned && <small>这段时间还没有计划或用时记录</small>}
           <Bars rows={byProject ? current.projects : current.areas} format={duration} />
           {unit === 'day' &&
             current.time.missing
@@ -621,6 +697,7 @@ export function ReportsPage({
                 收入 {yuan(current.ledger.income)} · 结余 {yuan(current.ledger.balance)}
               </small>
             )}
+            {!hasMoney && <small>这段时间还没有收支记录</small>}
             <Bars rows={current.categories.map((c) => [c.name, c.amount])} format={yuan} />
             {unit === 'day' ? (
               <button className="link" onClick={() => visit('money')}>
@@ -638,7 +715,10 @@ export function ReportsPage({
         )}
         {(current.habits.length > 0 || current.goals.length > 0) && (
           <section className="card stack">
-            <h2>目标与习惯</h2>
+            <h2>
+              <Target />
+              目标与习惯
+            </h2>
             {current.goals.map((g) => (
               <button className="between" key={g.id} onClick={() => visit('goals', date, g.id)}>
                 {g.title}
@@ -646,13 +726,30 @@ export function ReportsPage({
               </button>
             ))}
             {!!current.habits.length && (
-              <Bars rows={current.habits.map((h) => [h.title, h.count])} format={(v) => v + ' 天'} />
+              <Bars
+                key={unit + range.start}
+                restore={view.habitId}
+                rows={current.habits.map((h) => [
+                  h.title,
+                  h.count,
+                  {
+                    id: h.id,
+                    latest: h.latest,
+                    note: [h.group, h.archived && '已归档'].filter(Boolean).join(' · '),
+                    open: () => visit('habits', h.latest, h.id),
+                  },
+                ])}
+                format={(v) => v + ' 天'}
+              />
             )}
           </section>
         )}
         {current.pending.length > 0 && (
           <section className="card stack">
-            <h2>未完成事项 · {current.pending.length}</h2>
+            <h2>
+              <CircleDashed />
+              未完成事项 · {current.pending.length}
+            </h2>
             <div className="review-list" key={range.start + unit}>
               {current.pending.map((t) => (
                 <button
@@ -668,9 +765,10 @@ export function ReportsPage({
           </section>
         )}
       </div>
-      <small className="muted">
-        数据截止 {stamp.slice(0, 16).replace('T', ' ')}　
-        {!incomplete && '对比 ' + rangeName(prev.range) + '　'}记录按上海时间统计。
+      <small className="muted row wrap report-stamp">
+        <span>数据截止 {stamp.slice(0, 16).replace('T', ' ')}</span>
+        {!incomplete && <span>对比 {rangeName(prev.range)}</span>}
+        <span>记录按上海时间统计。</span>
       </small>
       {!!rows.length && <SavedReports rows={rows} select={select} />}
       {pick && (

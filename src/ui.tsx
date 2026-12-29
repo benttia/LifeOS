@@ -7,11 +7,13 @@ export function Modal({
   onClose,
   children,
   closeLabel = '关闭',
+  dismissOnBackdrop = false,
 }: {
   title: string
   onClose: () => void
   children: ReactNode
   closeLabel?: string
+  dismissOnBackdrop?: boolean
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -25,6 +27,11 @@ export function Modal({
       className="modal"
       ref={ref}
       aria-label={title}
+      onClick={(e) => {
+        if (!dismissOnBackdrop || e.target !== e.currentTarget) return
+        const { left, right, top, bottom } = e.currentTarget.getBoundingClientRect()
+        if (e.clientX < left || e.clientX > right || e.clientY < top || e.clientY > bottom) onClose()
+      }}
       onCancel={(e) => {
         e.preventDefault()
         onClose()

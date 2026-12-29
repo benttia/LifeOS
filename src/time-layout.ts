@@ -18,6 +18,30 @@ export function timeLabel(minute: number) {
   return [Math.floor(minute / 60), minute % 60].map((v) => String(v).padStart(2, '0')).join(':')
 }
 
+// Use whole hours around all timed entries. All-day events and estimates
+// have no position on the axis. The full day remains available for planning.
+export function timelineHours(records: TimedItem[], date: string, clock: string) {
+  const start = iso(date, '00:00')
+  let first = 24,
+    last = 0
+  for (const item of records) {
+    if (!item.start_at || (item.kind !== 'session' && allDay(item))) continue
+    const from = minutes(start, item.start_at)
+    const to = minutes(start, item.end_at || clock)
+    if (!Number.isFinite(from) || from >= 1440 || to < 0) continue
+    first = Math.min(first, Math.max(0, Math.floor(from / 60)))
+    last = Math.max(last, Math.min(24, Math.ceil(Math.max(from + 1, Number.isFinite(to) ? to : from) / 60)))
+  }
+  if (first === 24) {
+    const center = date === clock.slice(0, 10) ? Number(clock.slice(11, 13)) : 13
+    first = center
+    last = center
+  }
+  const count = Math.min(24, Math.max(10, last - first + 4))
+  const startHour = Math.min(24 - count, Math.max(0, Math.floor((first + last - count) / 2)))
+  return { first: startHour, last: startHour + count }
+}
+
 export const hourHeight = 26
 const minBlock = 20
 
@@ -32,16 +56,22 @@ type Position = {
 // Keep the start position precise. Very short records get a readable target.
 // Partition connected clusters independently, so one overlap does not narrow
 // the entire column. Intervals are clipped for display, never split in storage.
-export function positions(records: TimedItem[], date: string, firstHour: number, clock: string) {
+export function positions(
+  records: TimedItem[],
+  date: string,
+  firstHour: number,
+  clock: string,
+  lastHour = 24,
+) {
   const start = iso(date, '00:00'),
     pixelsPerMinute = hourHeight / 60
-  const height = (24 - firstHour) * hourHeight
+  const height = (lastHour - firstHour) * hourHeight
   const placed: Position[] = []
   for (const item of records) {
     if (!item.start_at || (item.kind !== 'session' && allDay(item))) continue
     const from = minutes(start, item.start_at),
       to = minutes(start, item.end_at || clock)
-    if (from >= 1440 || to < firstHour * 60 || (to === firstHour * 60 && from < to)) continue
+    if (from >= lastHour * 60 || to < firstHour * 60 || (to === firstHour * 60 && from < to)) continue
     const top = Math.min(height - minBlock, Math.max(0, from - firstHour * 60) * pixelsPerMinute)
     const bottom = Math.min(height, (to - firstHour * 60) * pixelsPerMinute)
     placed.push({ item, top, height: Math.max(minBlock, bottom - top), lane: 0, lanes: 1 })

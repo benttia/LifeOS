@@ -1,5 +1,6 @@
 import { active, shanghai, type Entry, type Kind } from '../model'
 import { occurredDay, toMinor, types } from '../money/finance'
+import { ledgerTerm, matchesLedgerAmount } from '../money/ledgerSearch'
 import { sortedSpaces } from '../spaces/data'
 
 export const kindName: Record<Kind, string> = {
@@ -30,28 +31,38 @@ export type Hit = {
   entry: Entry
 }
 const normalized = (s: string) => s.normalize('NFKC').toLowerCase()
+const keywords = (query: string) => normalized(query).trim().split(/\s+/).filter(Boolean)
+
+function subitems(entry: Entry) {
+  if (entry.kind === 'task') return entry.subtasks
+  if (entry.kind === 'project') return entry.milestones
+}
+
+// Keep one result per parent record, with a preview of matching child titles.
+export function matchingSubitems(entry: Entry, query: string) {
+  const children = subitems(entry)
+  if (!children?.length || !query.trim()) return ''
+  const words = keywords(query)
+  const titles = children.filter(({ title }) => {
+    const text = normalized(title)
+    return words.some((word) => text.includes(word))
+  })
+  if (!titles.length) return ''
+  return (entry.kind === 'task' ? '子任务' : '里程碑') + ' · ' + titles.map((item) => item.title).join('、')
+}
 
 // A currency amount with cents is exact. In particular, 16.30 must not
 // accidentally match 116.30. Plain words can match separate fields.
 export function matchQuery(input: string) {
-  const parts = normalized(input)
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((word) => {
-      const price = word.replace(/^¥/, '')
-      const minor = /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(price)
-        ? toMinor(price.replaceAll(',', ''))
-        : null
-      return { word, minor }
-    })
+  const parts = keywords(input).map((word) => ({ ...ledgerTerm(word), minor: toMinor(word) }))
   return (h: Hit) =>
-    parts.every(({ word, minor }) => {
-      if (minor && h.entry.kind === 'transaction') {
-        if (h.entry.amount_minor === minor) return true
-        if (word.includes('.') || word.startsWith('¥')) return false
+    parts.every(({ term, amount, sign, minor }) => {
+      if (h.entry.kind === 'transaction') {
+        if (amount != null) return matchesLedgerAmount(h.entry, amount, sign)
+        if (minor && h.entry.amount_minor === minor) return true
+        if (minor && term.includes('.')) return false
       }
-      return h.text.includes(word) || h.day.includes(word)
+      return h.text.includes(term) || h.day.includes(term)
     })
 }
 export function indexEntries(records: Entry[]): Hit[] {
@@ -108,6 +119,7 @@ export function indexEntries(records: Entry[]): Hit[] {
         area,
         'body' in entry ? entry.body : '',
         'note' in entry ? entry.note : '',
+        ...(subitems(entry)?.map((item) => item.title) ?? []),
         ...extra,
       ]
         .filter(Boolean)

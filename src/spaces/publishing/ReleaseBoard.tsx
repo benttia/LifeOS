@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { CalendarClock, ChevronLeft, ChevronRight, NotebookPen, X } from 'lucide-react'
 import { useLife } from '../../life'
+import { PageToolbar } from '../../PageLayout'
+import { RecordSearch, RecordTypes } from '../RecordControls'
 import { duration, moveMonth, now, today } from '../../model'
 import { Modal, useAction } from '../../ui'
 import { associatedEntries, newNote, writeSpaceNote } from '../data'
@@ -408,21 +410,34 @@ function match(row: Row, filter: Filter) {
   }
 }
 
+type BoardView = {
+  month: string
+  period: '月' | '年' | '全部'
+  filter: Filter
+  platform: string
+  query: string
+}
+
 export function ReleaseBoard({ space, notes, edit, open }: Props) {
   const { date, focusId } = useLife()
-  const [month, setMonth] = useState(date.slice(0, 7))
-  const [period, choose] = useState<'月' | '年' | '全部'>('月')
-  const [filter, setFilter] = useState<Filter>('全部')
-  const [platform, setPlatform] = useState('')
-  const [query, search] = useState('')
+  const [view, setView] = useState<BoardView>({
+    month: date.slice(0, 7),
+    period: '月',
+    filter: '全部',
+    platform: '',
+    query: '',
+  })
+  const { month, period, filter, platform, query } = view
   const [limit, more] = useState(16)
   const [detail, show] = useState(focusId)
   useEffect(() => {
     if (focusId) show(focusId)
   }, [focusId])
-  useEffect(() => {
+  function changeView(changes: Partial<BoardView>) {
+    setView({ ...view, ...changes })
     more(16)
-  }, [filter, platform, query, month, period])
+    show('')
+  }
   const prefix = period === '月' ? month : period === '年' ? month.slice(0, 4) : ''
   const all = useMemo(() => releases(notes), [notes])
   const platforms = [...new Set(all.map((r) => channel(r.p)))]
@@ -443,68 +458,72 @@ export function ReleaseBoard({ space, notes, edit, open }: Props) {
   const total = useMemo(() => reportFor(notes), [notes])
   const current = useMemo(() => (prefix ? reportFor(notes, prefix) : total), [notes, prefix, total])
   const visible = rows.slice(0, limit)
-  const works = [...new Map(visible.map((r) => [r.n.id, r.n])).values()]
+  const shownWorks = new Set<string>()
   const go = (offset: number) =>
-    setMonth(moveMonth(month + '-01', offset * (period === '月' ? 1 : 12)).slice(0, 7))
+    changeView({ month: moveMonth(month + '-01', offset * (period === '月' ? 1 : 12)).slice(0, 7) })
   return (
     <div className="stack pub-board">
-      <div className="between wrap">
-        <h3>
-          <CalendarClock size={16} /> 发布日历
-        </h3>
-        <div className="row wrap">
-          <div className="seg">
-            {(['月', '年', '全部'] as const).map((k) => (
-              <button key={k} aria-pressed={period === k} onClick={() => choose(k)}>
-                {k === '全部' ? '全部时间' : '按' + k}
-              </button>
-            ))}
-          </div>
-          {period !== '全部' && (
-            <div className="row">
-              <button className="icon-btn" aria-label={'上个发布' + period} onClick={() => go(-1)}>
-                <ChevronLeft />
-              </button>
-              {period === '年' ? (
-                <select
-                  aria-label="查看发布年份"
-                  className="pub-month"
-                  value={month.slice(0, 4)}
-                  onChange={(e) => setMonth(e.target.value + month.slice(4))}
-                >
-                  {[
-                    ...new Set([
-                      month.slice(0, 4),
-                      today().slice(0, 4),
-                      ...all.filter((r) => validDay(r.p.date)).map((r) => r.p.date.slice(0, 4)),
-                    ]),
-                  ]
-                    .sort()
-                    .reverse()
-                    .map((year) => (
-                      <option value={year} key={year}>
-                        {year} 年
-                      </option>
-                    ))}
-                </select>
-              ) : (
-                <input
-                  className="pub-month"
-                  type="month"
-                  aria-label="查看发布月份"
-                  value={month}
-                  onChange={(e) => {
-                    if (validDay(e.target.value + '-01')) setMonth(e.target.value)
-                  }}
-                />
-              )}
-              <button className="icon-btn" aria-label={'下个发布' + period} onClick={() => go(1)}>
-                <ChevronRight />
-              </button>
+      <PageToolbar
+        start={
+          <h3>
+            <CalendarClock size={16} /> 发布日历
+          </h3>
+        }
+        end={
+          <>
+            <div className="seg">
+              {(['月', '年', '全部'] as const).map((k) => (
+                <button key={k} aria-pressed={period === k} onClick={() => changeView({ period: k })}>
+                  {k === '全部' ? '全部时间' : '按' + k}
+                </button>
+              ))}
             </div>
-          )}
-        </div>
-      </div>
+            {period !== '全部' && (
+              <div className="row">
+                <button className="icon-btn" aria-label={'上个发布' + period} onClick={() => go(-1)}>
+                  <ChevronLeft />
+                </button>
+                {period === '年' ? (
+                  <select
+                    aria-label="查看发布年份"
+                    className="pub-month"
+                    value={month.slice(0, 4)}
+                    onChange={(e) => changeView({ month: e.target.value + month.slice(4) })}
+                  >
+                    {[
+                      ...new Set([
+                        month.slice(0, 4),
+                        today().slice(0, 4),
+                        ...all.filter((r) => validDay(r.p.date)).map((r) => r.p.date.slice(0, 4)),
+                      ]),
+                    ]
+                      .sort()
+                      .reverse()
+                      .map((year) => (
+                        <option value={year} key={year}>
+                          {year} 年
+                        </option>
+                      ))}
+                  </select>
+                ) : (
+                  <input
+                    className="pub-month"
+                    type="month"
+                    aria-label="查看发布月份"
+                    value={month}
+                    onChange={(e) => {
+                      if (validDay(e.target.value + '-01')) changeView({ month: e.target.value })
+                    }}
+                  />
+                )}
+                <button className="icon-btn" aria-label={'下个发布' + period} onClick={() => go(1)}>
+                  <ChevronRight />
+                </button>
+              </div>
+            )}
+          </>
+        }
+      />
       <div className="row wrap sp-tags">
         <span>累计 {total.works} 篇作品</span>
         <span>共 {total.posts} 次发布</span>
@@ -532,41 +551,36 @@ export function ReleaseBoard({ space, notes, edit, open }: Props) {
           )
         })}
       </div>
-      <div className="between wrap">
-        <div className="row wrap sp-filter">
-          {filters
-            .filter((f) => f !== '日期未知' || all.some((r) => match(r, f)))
-            .map((f) => (
-              <button
-                className="badge"
-                key={f}
-                aria-pressed={filter === f}
-                onClick={() => {
-                  setFilter(f)
-                  if (f !== '全部') choose('全部')
-                  show('')
-                }}
-              >
-                {f}
-              </button>
-            ))}
-        </div>
-        <div className="row wrap pub-tools">
-          <select aria-label="筛选发布平台" value={platform} onChange={(e) => setPlatform(e.target.value)}>
-            <option value="">所有平台</option>
-            {platforms.map((name) => (
-              <option key={name}>{name}</option>
-            ))}
-          </select>
-          <input
-            type="search"
-            aria-label="搜索发布与反馈"
-            placeholder="标题、平台或反馈"
-            value={query}
-            onChange={(e) => search(e.target.value)}
+      <PageToolbar
+        className="pub-tools"
+        start={
+          <RecordTypes
+            types={filters.filter((f) => f !== '日期未知' || all.some((r) => match(r, f)))}
+            value={filter}
+            onChange={(f) => changeView({ filter: f, period: f === '全部' ? period : '全部' })}
           />
-        </div>
-      </div>
+        }
+        end={
+          <>
+            <select
+              aria-label="筛选发布平台"
+              value={platform}
+              onChange={(e) => changeView({ platform: e.target.value })}
+            >
+              <option value="">所有平台</option>
+              {platforms.map((name) => (
+                <option key={name}>{name}</option>
+              ))}
+            </select>
+            <RecordSearch
+              label="搜索发布与反馈"
+              placeholder="标题、平台或反馈"
+              value={query}
+              onChange={(query) => changeView({ query })}
+            />
+          </>
+        }
+      />
       {selected && (
         <WorkReview
           key={selected.id}
@@ -578,58 +592,65 @@ export function ReleaseBoard({ space, notes, edit, open }: Props) {
           close={() => show('')}
         />
       )}
-      <div className="sp-calendar">
-        {visible.map((row) => (
-          <button key={row.key} aria-pressed={detail === row.n.id} onClick={() => show(row.n.id)}>
-            <span>
-              {row.p.date || '日期未知'} {row.p.time}
-            </span>
-            <b>{postTitle(row)}</b>
-            <small>
-              {channel(row.p)} · {labels[row.status]}
-              {needsCover(row.n, row.p) ? ' · 待补封面' : ''}
-            </small>
-          </button>
-        ))}
+      <div className="pub-list">
+        {visible.map((row) => {
+          const title = postTitle(row)
+          const first = !shownWorks.has(row.n.id)
+          shownWorks.add(row.n.id)
+          return (
+            <div className="pub-row" key={row.key}>
+              <div className="sp-calendar">
+                <button aria-pressed={detail === row.n.id} onClick={() => show(row.n.id)}>
+                  <span>
+                    {row.p.date || '日期未知'} {row.p.time}
+                  </span>
+                  <span>
+                    <b>{title}</b>
+                    {title !== row.n.title && <small>母稿 · {row.n.title}</small>}
+                  </span>
+                  <small>
+                    {channel(row.p)} · {labels[row.status]}
+                    {needsCover(row.n, row.p) ? ' · 待补封面' : ''}
+                  </small>
+                </button>
+              </div>
+              <button
+                className="link"
+                aria-label={
+                  first
+                    ? '编辑' + row.n.title
+                    : '编辑' + row.n.title + ' · ' + channel(row.p) + ' · ' + row.p.date
+                }
+                onClick={() => edit(row.n)}
+              >
+                编辑发布
+              </button>
+            </div>
+          )
+        })}
         {!rows.length && (
-          <p className="muted">
-            {all.length
-              ? '当前条件下没有记录。'
-              : '还没有发布计划。在稿件中选择发布管理，为不同平台分别安排日期。'}
+          <div className="sp-empty">
+            <CalendarClock size={24} aria-hidden="true" />
+            <p>
+              {all.length
+                ? '当前条件下没有记录。'
+                : '还没有发布计划。在稿件中选择发布管理，为不同平台分别安排日期。'}
+            </p>
             {!!all.length && (
               <button
                 className="link"
-                onClick={() => {
-                  setFilter('全部')
-                  choose('全部')
-                  search('')
-                  setPlatform('')
-                }}
+                onClick={() => changeView({ filter: '全部', period: '全部', query: '', platform: '' })}
               >
                 查看全部时间
               </button>
             )}
-          </p>
+          </div>
         )}
       </div>
       {rows.length > limit && (
         <button className="link" onClick={() => more(limit + 16)}>
           再看 {Math.min(rows.length - limit, 16)} 条 · 共 {rows.length} 条
         </button>
-      )}
-      {!!works.length && (
-        <div className="pub-shortcuts">
-          {works.map((n) => (
-            <div className="between" key={n.id}>
-              <button className="ellipsis" onClick={() => show(n.id)}>
-                {n.title}
-              </button>
-              <button aria-label={'编辑' + n.title} className="link" onClick={() => edit(n)}>
-                编辑发布
-              </button>
-            </div>
-          ))}
-        </div>
       )}
     </div>
   )

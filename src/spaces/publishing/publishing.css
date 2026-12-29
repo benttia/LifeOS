@@ -19,7 +19,7 @@
 .pub-summary {
   border: 1px solid var(--line);
   background: var(--paper);
-  border-radius: 14px;
+  border-radius: var(--radius);
   padding: 15px;
   gap: 14px;
 }
@@ -81,12 +81,12 @@
   flex: none;
   aspect-ratio: 3/4;
   position: relative;
-  border-radius: 10px;
+  border-radius: var(--radius);
   overflow: hidden;
   display: grid;
   place-items: center;
-  background: #e8ebdf;
-  color: #56614e;
+  background: var(--surface);
+  color: var(--muted);
   font-size: 12px;
 }
 .pub-cover img {
@@ -125,25 +125,58 @@
 .pub-form .pub-task select {
   width: min(100%, 260px);
 }
-.pub-board .pub-tools :is(input, select),
+.pub-board .pub-tools select,
 .pub-month {
+  min-height: var(--control-height);
   padding: 6px 9px;
-  border-radius: 9px;
+  border-radius: var(--radius);
   border: 1px solid var(--line);
   color: var(--ink);
   font-size: 13px;
-  background: #faf8f1;
+  background: var(--paper);
   line-height: 1.5;
   max-width: 100%;
 }
-.pub-board .pub-tools :is(input, select) {
+.pub-board .pub-tools select {
   width: 150px;
 }
-.pub-board .sp-calendar button[aria-pressed='true'] {
-  border-color: var(--sage);
-  background: var(--soft);
+.pub-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  border-top: 1px solid var(--line);
 }
-.pub-board .sp-calendar b,
+.sp-calendar button {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(130px, auto) minmax(0, 1fr) minmax(120px, 26%);
+  text-align: left;
+  gap: var(--space-3);
+  align-items: center;
+  padding: var(--space-3) var(--space-2);
+  overflow-wrap: anywhere;
+}
+.sp-calendar button > span:first-child {
+  font-size: 13px;
+  color: var(--muted);
+}
+.sp-calendar button > span > small {
+  display: block;
+}
+.sp-calendar button:hover {
+  background: var(--hover);
+}
+.sp-calendar button[aria-pressed='true'] {
+  background: var(--soft);
+  color: var(--accent-strong);
+}
+@container (max-width: 620px) {
+  .sp-calendar button {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+  }
+}
 .pub-excerpt {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -183,16 +216,6 @@
 .pub-idea.link {
   white-space: normal;
   text-align: left;
-}
-.pub-shortcuts {
-  border-top: 1px solid var(--line);
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
-  gap: 8px 30px;
-  padding-top: 12px;
-}
-.pub-shortcuts .ellipsis {
-  font-size: 13px;
 }
 @container (max-width:560px) {
   .pub-columns {

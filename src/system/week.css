@@ -129,7 +129,7 @@
   align-content: start;
   padding: 10px 2px;
   gap: 4px;
-  background: #f8f6ee;
+  background: var(--surface);
 }
 .week-layout .period-day:is([data-selected='true'], [aria-current='date'], :hover, :focus-visible) {
   background: var(--soft);
@@ -143,7 +143,7 @@
 }
 .sys-page .period-warn,
 .period-line em {
-  color: #a54f45;
+  color: var(--rose);
   font-weight: 550;
 }
 .period-list {
@@ -244,6 +244,13 @@
     gap: 6px;
     font-size: 13px;
   }
+}
+.sys-grid.report-breakdown {
+  align-items: stretch;
+}
+.report-breakdown > section > .link:last-child {
+  margin-top: auto;
+  align-self: flex-start;
 }
 .report-breakdown > :last-child:nth-child(odd) {
   grid-column: 1/-1;
@@ -409,4 +416,7 @@
 .year-month {
   font-size: 13px;
   padding: 5px 8px;
+}
+.sys-page .report-stamp {
+  column-gap: var(--space-4);
 }

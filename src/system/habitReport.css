@@ -1,0 +1,21 @@
+.habit-report {
+  min-height: 32px;
+  text-align: left;
+}
+.habit-label {
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+  color: var(--sage);
+  min-width: 0;
+}
+.habit-label svg {
+  flex: none;
+}
+.habit-label small {
+  display: block;
+}
+.habit-report:hover .habit-label {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { CalendarClock, Check, Plus, Search, X } from 'lucide-react'
 import { useLife } from '../life'
 import { active, addDays, md, today } from '../model'
@@ -88,6 +88,51 @@ export function SearchBox({
     </label>
   )
 }
+
+export function DailyEmpty({
+  icon,
+  children,
+  reset,
+  inset = false,
+}: {
+  icon: ReactNode
+  children: ReactNode
+  reset?: () => void
+  inset?: boolean
+}) {
+  return (
+    <div className={inset ? 'quiet' : 'card quiet'}>
+      {icon}
+      <span>{children}</span>
+      {reset && (
+        <button type="button" className="link" onClick={reset}>
+          清除筛选
+        </button>
+      )}
+    </div>
+  )
+}
+
+// Only a successful create should change the list. Existing matches keep their filters.
+export function useRevealCreated(page: 'tasks' | 'projects' | 'goals' | 'habits') {
+  const { records, spaceId, navigate } = useLife()
+  const pending = useRef('')
+  useEffect(() => {
+    const id = pending.current
+    if (!id) return
+    const item = records.find((r) => r.id === id && !r.deleted_at)
+    if (!item) return
+    pending.current = ''
+    const row = document.getElementById('daily-' + id)
+    if (row) row.scrollIntoView({ block: 'nearest' })
+    else navigate(page, 'space_id' in item && item.space_id === spaceId ? spaceId : '', id)
+  }, [records, page, spaceId, navigate])
+  return function track<T extends { id: string }>(draft: T) {
+    pending.current = draft.id
+    return draft
+  }
+}
+
 export function SpaceField({
   module,
   value,

@@ -25,6 +25,7 @@ interface EditorProps extends MoneyProps {
   onSave: Save
 }
 type Kind = Transaction['type']
+type PaymentChoice = { account: string; target: string; category: string; channel: string }
 type Confirmation = 'duplicate' | 'void' | null
 const options = (list: string[], fallback?: string | null) =>
   Array.from(new Set(fallback ? [...list, fallback] : list)).filter(Boolean)
@@ -69,6 +70,7 @@ export function MoneyEditor({
   )
   const [channel, setChannel] = useState(preset ? preset.channel_id || '' : prefs?.defaultChannel || '')
   const [category, setCategory] = useState(preset?.category_id || defaultCategory)
+  const choices = useRef<Partial<Record<Kind, PaymentChoice>>>({})
   const [source, setSource] = useState((refund ? record?.id : current?.linked_transaction_id) || '')
   const [merchant, setMerchant] = useState(preset?.merchant || '')
   const [note, setNote] = useState(preset?.note || '')
@@ -159,17 +161,30 @@ export function MoneyEditor({
   function chooseType(next: Kind) {
     if (type === next) return
     reset()
+    // Amount and description follow the entry. A transfer's accounts must not
+    // silently replace the account selected for an expense or income.
+    choices.current[type] = { account, target, category, channel }
     setType(next)
-    const cats = next === 'income' ? settings.incomeCategories : settings.expenseCategories
-    setCategory(
-      (current?.type === next && current.category_id) ||
-        (next === 'expense' ? defaultCategory : cats[0]) ||
-        '',
-    )
-    if (next === 'transfer') {
+    const previous = choices.current[next]
+    if (previous) {
+      setAccount(previous.account)
+      setTarget(previous.target)
+      setCategory(previous.category)
+      setChannel(previous.channel)
+    } else if (next === 'transfer') {
       const from = accounts.includes('bank') ? 'bank' : accounts[0] || ''
       setAccount(from)
-      setTarget(accounts.includes('credit') ? 'credit' : accounts.find((id) => id !== from) || '')
+      setTarget(
+        from !== 'credit' && accounts.includes('credit')
+          ? 'credit'
+          : accounts.find((id) => id !== from) || '',
+      )
+    } else if (next !== 'refund') {
+      setCategory(next === 'expense' ? defaultCategory : settings.incomeCategories[0] || '')
+      if (type === 'transfer' || type === 'refund') {
+        setAccount(defaultAccount)
+        setChannel(prefs?.defaultChannel || '')
+      }
     }
   }
 

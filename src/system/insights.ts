@@ -1,5 +1,5 @@
 import { active, addDays, duration, moveMonth, now, period, type Entry, type Transaction } from '../model'
-import { goalProgress, habitCount } from '../daily/rules'
+import { goalProgress } from '../daily/rules'
 import { agendaIn, days, timeReport, groups, type Range } from '../time'
 import { inRange, totals, categories, yuan, occurredDay, posted } from '../money/finance'
 import type { reviewState } from '../money/audit'
@@ -37,9 +37,16 @@ export function digest(records: Entry[], range: Range) {
   )
   const bills = inRange(active(records, 'transaction'), { start, end: addDays(end, -1) })
   const ledger = totals(bills)
-  const habits = active(records, 'habit')
-    .map((h) => ({ title: h.title, count: habitCount(h, start, end) }))
-    .filter((h) => h.count)
+  const habits = active(records, 'habit').flatMap(({ id, title, group, archived, logs }) => {
+    let count = 0
+    let latest = ''
+    for (const [day, log] of Object.entries(logs)) {
+      if (log.result !== 'completed' || !contains(day)) continue
+      count++
+      if (day > latest) latest = day
+    }
+    return count ? [{ id, title, group, archived, count, latest }] : []
+  })
   const goals = active(records, 'goal')
     .map((g) => ({ ...g, events: g.events.filter((e) => e.at.slice(0, 10) < end) }))
     .filter((g) =>

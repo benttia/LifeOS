@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, BookOpen, Check, ChevronLeft, ChevronRight, Moon, PenLine } from 'lucide-react'
 import { useLife } from '../life'
+import { PageToolbar } from '../PageLayout'
 import { active, duration, hm, md, now, period, today, type Transaction } from '../model'
 import { occurredDay, posted, totals, yuan } from '../money/finance'
 import { timeReport } from '../time'
@@ -47,9 +48,7 @@ function useSummary() {
     (t) => visible(t) && posted(t) && occurredDay(t) === date,
   )
   const money = totals(spending)
-  const habits = active(records, 'habit').filter(
-    (h) => visible(h) && !h.archived && habitState(h, date) === 'completed',
-  )
+  const habits = active(records, 'habit').filter((h) => visible(h) && habitState(h, date) === 'completed')
   return { time, spending, money, habits, includes }
 }
 function DaySummary() {
@@ -241,10 +240,41 @@ function JournalEditor({
                 : '每天一篇 · 自动保存'}
         </small>
       </div>
-      <DaySummary />
+      <div className="between wrap dy-journal-summary">
+        <DaySummary />
+        {editing && (
+          <details className="dy-prompts">
+            <summary>添加写作提示</summary>
+            {prompts.map((text) => (
+              <button key={text} className="link" onClick={() => insert(text)}>
+                <PenLine />
+                {text}
+              </button>
+            ))}
+          </details>
+        )}
+      </div>
       {editing ? (
         <div className="fields dy-fields">
-          <div className="dy-triple">
+          <textarea
+            ref={body}
+            rows={8}
+            aria-label="日记正文"
+            value={draft.body}
+            className="dy-page"
+            placeholder="今天想留下什么？"
+            onCompositionStart={() => {
+              afterSave.current = undefined
+              ime.current = true
+            }}
+            onCompositionEnd={(e) => {
+              ime.current = false
+              change({ body: e.currentTarget.value })
+            }}
+            onChange={(e) => change({ body: e.target.value })}
+          />
+          <small className="muted">{draft.body.trim().length} 字 · 支持 Markdown</small>
+          <div className="dy-journal-tools">
             {(['mood', 'energy'] as const).map((k) => (
               <label key={k}>
                 {k === 'mood' ? '心情' : '精力'}
@@ -274,35 +304,13 @@ function JournalEditor({
                 }}
               />
             </label>
+            <SpaceField
+              module="journal"
+              value={draft.space_id}
+              onChange={(space_id) => change({ space_id })}
+            />
           </div>
-          <SpaceField module="journal" value={draft.space_id} onChange={(space_id) => change({ space_id })} />
-          <details className="dy-prompts">
-            <summary>添加写作提示</summary>
-            {prompts.map((text) => (
-              <button key={text} className="link" onClick={() => insert(text)}>
-                <PenLine />
-                {text}
-              </button>
-            ))}
-          </details>
-          <textarea
-            ref={body}
-            rows={10}
-            aria-label="日记正文"
-            value={draft.body}
-            className="dy-page"
-            placeholder="今天想留下什么？"
-            onCompositionStart={() => {
-              afterSave.current = undefined
-              ime.current = true
-            }}
-            onCompositionEnd={(e) => {
-              ime.current = false
-              change({ body: e.currentTarget.value })
-            }}
-            onChange={(e) => change({ body: e.target.value })}
-          />
-          <small className="muted">{draft.body.trim().length} 字 · 支持 Markdown · 摘要不计入正文</small>
+
           {error && (
             <div role="alert" className="warning">
               {error}
@@ -311,7 +319,7 @@ function JournalEditor({
           {changedOutside && (
             <div className="warning">正文已从资料库更新，请先保留正在编辑的内容，再重新读取。</div>
           )}
-          <div className="between wrap">
+          <div className="row wrap dy-journal-actions">
             {changedOutside ? (
               <button className="link" onClick={revert}>
                 使用资料库版本
@@ -430,9 +438,19 @@ export function JournalPage() {
     if (dy < 0 || dy + current.offsetHeight > list.clientHeight) list.scrollTop += dy
   }, [date, month, status, query, page, selected])
   return (
-    <div className="dy stack">
-      <DateNav date={date} setDate={setDate} />
-      <div className="dy-book">
+    <div className="dy stack dy-page-layout">
+      <PageToolbar
+        start={<DateNav date={date} setDate={setDate} />}
+        end={
+          <SearchBox
+            hint="搜索日期、正文或标签"
+            placeholder="搜索日期、正文或标签"
+            value={query}
+            change={setQuery}
+          />
+        }
+      />
+      <div className="dy-book" data-searching={query.trim() ? true : undefined}>
         {!record && removed ? (
           <section className="card stack">
             <h2>这一天的日记在回收站</h2>
@@ -491,12 +509,6 @@ export function JournalPage() {
               </select>
             )}
           </div>
-          <SearchBox
-            hint="搜索日期、正文或标签"
-            placeholder="日期、正文、标签，空格组合"
-            value={query}
-            change={setQuery}
-          />
           <div className="seg wrap dy-journal-filters">
             {Object.entries(counts).map(([v, count]) => (
               <button key={v} aria-label={v} aria-pressed={status === v} onClick={() => setStatus(v)}>

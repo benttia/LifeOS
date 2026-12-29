@@ -381,6 +381,20 @@ export function tagList(s: string) {
 export function spaceVisible(records: Entry[], id: string | null | undefined, module: string) {
   return !id || active(records, 'space').some((s) => s.id === id && s.enabled && s.modules.includes(module))
 }
+// Only records without an explicit workspace inherit their project's workspace.
+export function scopeToSpace(records: Entry[], spaceId?: string | null) {
+  const projects = new Set(
+    spaceId
+      ? active(records, 'project')
+          .filter((p) => p.space_id === spaceId)
+          .map((p) => p.title)
+      : [],
+  )
+  return (row: { space_id?: string | null; project_id?: string | null }) =>
+    !spaceId ||
+    row.space_id === spaceId ||
+    (!row.space_id && !!row.project_id && projects.has(row.project_id))
+}
 export function reviewableAgenda(a: Agenda, records: Entry[], clock: string) {
   return Date.parse(a.end_at) <= Date.parse(clock) && agendaVisible(a, records)
 }

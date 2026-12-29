@@ -157,7 +157,7 @@ function RecordList({ tasks, sessions, costs, spent }: Source) {
 }
 
 export function LinkedRecords({ projects, ...source }: Source) {
-  const { navigate } = useLife()
+  const { navigate, spaceId } = useLife()
   const [expanded, setExpanded] = useState(false)
   return (
     <details onToggle={(e) => setExpanded(e.currentTarget.open)}>
@@ -165,7 +165,11 @@ export function LinkedRecords({ projects, ...source }: Source) {
       {expanded && (
         <>
           {projects?.map((p) => (
-            <button className="link" key={p.id} onClick={() => navigate('projects', '', p.id)}>
+            <button
+              className="link"
+              key={p.id}
+              onClick={() => navigate('projects', p.space_id === spaceId ? spaceId : '', p.id)}
+            >
               <Folder />
               {p.title}
             </button>

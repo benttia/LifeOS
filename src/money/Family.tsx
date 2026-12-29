@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
-import { Eye, EyeOff, Landmark, LockKeyhole, Plus, Settings2, TrendingUp } from 'lucide-react'
+import { Eye, EyeOff, Landmark, LockKeyhole, Plus, Settings2 } from 'lucide-react'
 import { useLife } from '../life'
+import { PageToolbar } from '../PageLayout'
 import { active, addDays, moveMonth, today } from '../model'
 import { Modal, useAction } from '../ui'
 import { accountName, occurredDay, posted, types, yuan } from './finance'
@@ -48,12 +49,12 @@ export function FamilyPage() {
           <LockKeyhole size={28} />
         </span>
         <h2>家庭资产负债表已隐藏</h2>
-        <p>解锁后可维护家庭账户、校正余额，查看资产与负债的变化。</p>
+        <p>使用应用密码查看账户余额与净资产变化。</p>
         <button className="btn primary" onClick={reveal}>
           <Eye />
           查看家庭资产
         </button>
-        <small className="muted">只使用应用密码。资料库中的 Markdown 和备份仍为明文。</small>
+        <small className="muted">资料库中的 Markdown 和备份仍为明文。</small>
       </section>
     )
   return <StatementPage />
@@ -103,44 +104,54 @@ function StatementPage() {
   }
   return (
     <div className="money-page">
-      <div className="m-toolbar">
-        <h2>资产负债表</h2>
-        <div className="m-inline row wrap">
-          <select aria-label="报表范围" value={owner} onChange={(e) => setOwner(e.target.value)}>
-            <option value="">家庭合计</option>
-            {owners.map((o) => (
-              <option value={o} key={o}>
-                {o}
-              </option>
-            ))}
-          </select>
-          <label>
-            截至{' '}
-            <input
-              type="date"
-              value={cutoff}
-              max="9998-12-31"
-              min="1001-01-01"
-              onChange={(e) => {
-                if (e.target.value && e.target.validity.valid) setCutoff(e.target.value)
-              }}
-            />
-          </label>
-          <button className="link" onClick={() => setCutoff(lastClose)}>
-            最近月末
-          </button>
-          <button className="link" onClick={() => setCutoff(today())}>
-            今天
-          </button>
+      <PageToolbar
+        className="m-toolbar m-inline m-family-scope"
+        start={
+          <>
+            <h2>资产负债表</h2>
+            <select aria-label="报表范围" value={owner} onChange={(e) => setOwner(e.target.value)}>
+              <option value="">家庭合计</option>
+              {owners.map((o) => (
+                <option value={o} key={o}>
+                  {o}
+                </option>
+              ))}
+            </select>
+            <label>
+              截至{' '}
+              <input
+                type="date"
+                value={cutoff}
+                max="9998-12-31"
+                min="1001-01-01"
+                onChange={(e) => {
+                  if (e.target.value && e.target.validity.valid) setCutoff(e.target.value)
+                }}
+              />
+            </label>
+            <div className="seg">
+              <button
+                aria-pressed={cutoff === lastClose && cutoff !== today()}
+                onClick={() => setCutoff(lastClose)}
+              >
+                最近月末
+              </button>
+              <button aria-pressed={cutoff === today()} onClick={() => setCutoff(today())}>
+                今天
+              </button>
+            </div>
+          </>
+        }
+        end={
           <button className="btn" onClick={hide} aria-label="隐藏家庭金额">
             <EyeOff />
             隐藏
           </button>
-        </div>
-      </div>
-      <div className="m-stats">
+        }
+      />
+      <div className="summary-strip m-stats">
         {fields.map((f, i) => (
-          <div key={f.key} className={'m-stat m-readonly ' + ['', 'm-apricot', 'm-blue', 'm-rose'][i]}>
+          <div key={f.key} className="m-stat">
             <span>{f.key}</span>
             <strong className={i === 2 ? 'm-net-worth' : ''}>
               {sheet.net === null && i !== 2 ? '—' : f.value}
@@ -159,7 +170,7 @@ function StatementPage() {
             { title: '资产', previous: currentSnap.assets, delta: deltaAssets },
             { title: '负债', previous: currentSnap.liabilities, delta: deltaDebt },
           ].map(({ title, previous, delta }) => (
-            <div key={title} className="m-line between wrap">
+            <div key={title} className="m-line">
               <b>{title}</b>
               <span>快照 {yuan(previous)}</span>
               <span>当前 {yuan(previous + delta)}</span>
@@ -177,121 +188,126 @@ function StatementPage() {
             : '该范围没有纳入报表的账户。'}
         </p>
       )}
-      <section className="card stack">
-        <header className="m-head">
-          <h2>
-            <Landmark />
-            账户与余额
-          </h2>
-          <div className="row">
-            <button className="link" onClick={() => navigate('money')}>
-              收支账本
-            </button>
-            <button
-              className="btn primary"
-              onClick={() =>
-                setEdit({
-                  id: '',
-                  label: '',
-                  owner: owner || '本人',
-                  included: true,
-                  disabled: false,
-                  liability: false,
-                  openings: [],
-                })
-              }
-            >
-              <Plus />
-              新增家庭账户
-            </button>
-          </div>
-        </header>
-        <div>
-          {accounts
-            .filter((a) => !owner || owner === a.owner)
-            .map((a) => {
-              const row = sheet.rows.find((r) => r.id === a.id)
-              const value = row?.balance
-              const liability = value == null || value === 0 ? a.liability : value < 0
-              return (
-                <div key={a.id} className="m-account">
-                  <span className={'badge ' + (liability ? 'danger' : '')}>
-                    {liability ? '负债' : '资产'}
-                  </span>
-                  <div>
-                    <b>{a.label}</b>
-                    <small>
-                      {a.owner}
-                      {a.disabled || !settings.accounts.includes(a.id) ? ' · 已停用' : ''}
-                      {a.included ? '' : ' · 不纳入家庭'}
-                    </small>
-                  </div>
-                  <strong>{!row ? '未纳入' : value == null ? '缺少余额' : yuan(Math.abs(value))}</strong>
-                  <div className="row">
-                    <button className="link" onClick={() => setHistory(a)}>
-                      历史
-                    </button>
-                    <button className="btn" aria-label={'设置' + a.label} onClick={() => setEdit(a)}>
-                      <Settings2 />
-                      设置
-                    </button>
-                  </div>
-                </div>
-              )
-            })}
-        </div>
-        <small className="muted">
-          账户按归属人查看时包含其未纳入家庭合计的账户。负债按欠款列示，透支计入负债，信用卡溢缴款计入资产。停用仅影响新记账。
-        </small>
-      </section>
-      <section className="card stack">
-        <header className="m-head">
-          <h2>
-            <TrendingUp />
-            净资产变化
-          </h2>
-          <button
-            className="btn"
-            onClick={() => action.run(snapshot)}
-            disabled={sheet.net === null || !!currentSnap || action.busy}
-          >
-            {currentSnap ? '当日已存快照' : '保存报表快照'}
-          </button>
-        </header>
-        <div className="m-trend">
-          {trend.map((t) => (
-            <div key={t.date}>
-              <small>{t.date}</small>
-              <div className="m-track">
-                <i
-                  style={{
-                    width: (Math.abs(t.net || 0) * 100) / max + '%',
-                    background: (t.net ?? 0) < 0 ? 'var(--rose)' : 'var(--sage)',
-                  }}
-                />
-              </div>
-              <b>{t.net === null ? '—' : yuan(t.net)}</b>
+      <div className="m-columns">
+        <section className="card stack m-accounts">
+          <header className="m-head">
+            <h2>账户与余额</h2>
+            <div className="row wrap">
+              <button className="btn" onClick={() => navigate('money')}>
+                收支账本
+              </button>
+              <button
+                className="btn primary"
+                onClick={() =>
+                  setEdit({
+                    id: '',
+                    label: '',
+                    owner: owner || '本人',
+                    included: true,
+                    disabled: false,
+                    liability: false,
+                    openings: [],
+                  })
+                }
+              >
+                <Plus />
+                新增家庭账户
+              </button>
             </div>
-          ))}
-        </div>
-        <small className="muted">
-          最近五个月末与所选截止日按当前账户和有效流水计算。已保存的快照保留当时金额。
-        </small>
-        {action.error}
-        {historyRows.length > 0 && (
+          </header>
+          <div>
+            {accounts
+              .filter((a) => !owner || owner === a.owner)
+              .map((a) => {
+                const row = sheet.rows.find((r) => r.id === a.id)
+                const value = row?.balance
+                const liability = value == null || value === 0 ? a.liability : value < 0
+                return (
+                  <div key={a.id} className="m-account">
+                    <span className={liability ? 'danger' : 'muted'}>{liability ? '负债' : '资产'}</span>
+                    <div>
+                      <b>{a.label}</b>
+                      <small>
+                        {a.owner}
+                        {a.disabled || !settings.accounts.includes(a.id) ? ' · 已停用' : ''}
+                        {a.included ? '' : ' · 不纳入家庭'}
+                      </small>
+                    </div>
+                    <strong>{!row ? '未纳入' : value == null ? '缺少余额' : yuan(Math.abs(value))}</strong>
+                    <div className="row">
+                      <button className="link" onClick={() => setHistory(a)}>
+                        历史
+                      </button>
+                      <button
+                        className="icon-btn"
+                        title={'设置' + a.label}
+                        aria-label={'设置' + a.label}
+                        onClick={() => setEdit(a)}
+                      >
+                        <Settings2 size={16} />
+                      </button>
+                    </div>
+                  </div>
+                )
+              })}
+          </div>
           <details className="m-details">
-            <summary>已存快照 · {historyRows.length} 份</summary>
-            {historyRows.map((s) => (
-              <div key={s.date} className="m-line between wrap">
-                <b>{s.date}</b>
-                <span>资产 {yuan(s.assets)}</span>
-                <span>负债 {yuan(s.liabilities)}</span>
-                <b>净资产 {yuan(s.assets - s.liabilities)}</b>
-              </div>
-            ))}
+            <summary>哪些余额计入报表？</summary>
+            <small className="muted">
+              按归属人查看时，也包含未纳入家庭合计的账户。透支计入负债，信用卡溢缴款计入资产。停用账户只影响后续记账。
+            </small>
           </details>
-        )}
-      </section>
+        </section>
+        <section className="card stack m-trend-panel">
+          <header className="m-head">
+            <h2>净资产变化</h2>
+            <button
+              className="btn"
+              onClick={() => action.run(snapshot)}
+              disabled={sheet.net === null || !!currentSnap || action.busy}
+            >
+              {currentSnap ? '当日已存快照' : '保存报表快照'}
+            </button>
+          </header>
+          {trend.some((t) => t.net !== null) ? (
+            <>
+              <div className="m-trend">
+                {trend.map((t) => (
+                  <div key={t.date}>
+                    <small>{t.date}</small>
+                    <div className="m-track">
+                      <i
+                        style={{
+                          width: (Math.abs(t.net || 0) * 100) / max + '%',
+                          background: (t.net ?? 0) < 0 ? 'var(--rose)' : 'var(--sage)',
+                        }}
+                      />
+                    </div>
+                    <b>{t.net === null ? '—' : yuan(t.net)}</b>
+                  </div>
+                ))}
+              </div>
+              <small className="muted">最近五个月末与截止日按有效流水计算。快照保留当时金额。</small>
+            </>
+          ) : (
+            <p className="muted">补齐账户余额后可查看趋势并保存快照。</p>
+          )}
+          {action.error}
+          {historyRows.length > 0 && (
+            <details className="m-details">
+              <summary>已存快照 · {historyRows.length} 份</summary>
+              {historyRows.map((s) => (
+                <div key={s.date} className="m-line m-snapshot">
+                  <b>{s.date}</b>
+                  <span>资产 {yuan(s.assets)}</span>
+                  <span>负债 {yuan(s.liabilities)}</span>
+                  <b>净资产 {yuan(s.assets - s.liabilities)}</b>
+                </div>
+              ))}
+            </details>
+          )}
+        </section>
+      </div>
       {edit && <AccountEditor account={edit} date={cutoff} close={() => setEdit(undefined)} />}
       {history && (
         <Modal title={history.label + ' · 账户历史'} onClose={() => setHistory(undefined)}>

@@ -21,6 +21,7 @@ type OverviewProps = {
   mode?: OverviewMode
   onMode: (mode: OverviewMode) => void
   listRef: RefObject<HTMLDivElement | null>
+  previousWeek?: { label: string; open: () => void }
   days: MonthDay[]
   selected: string
   show: (day: string) => void
@@ -68,7 +69,16 @@ function describe(d: MonthDay, today: string, missing: number) {
   }
 }
 
-export function PeriodOverview({ days, selected, show, audit, mode, onMode, listRef }: OverviewProps) {
+export function PeriodOverview({
+  days,
+  selected,
+  show,
+  audit,
+  mode,
+  onMode,
+  listRef,
+  previousWeek,
+}: OverviewProps) {
   const { clock, records } = useLife()
   const today = clock.slice(0, 10)
   const { filter, details } = mode ?? { filter: '', details: false }
@@ -110,6 +120,11 @@ export function PeriodOverview({ days, selected, show, audit, mode, onMode, list
           {label}
         </h2>
         <div className="row wrap">
+          {previousWeek && !details && (
+            <button className="link" onClick={previousWeek.open} title={previousWeek.label}>
+              查看上周记录 <ChevronRight size={14} />
+            </button>
+          )}
           {details && (
             <select
               className="period-filter"

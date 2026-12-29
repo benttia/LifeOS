@@ -27,11 +27,13 @@ import {
 import { active, duration, now, type Entry } from '../model'
 import { goalProgress, habitCount, resumePins } from '../daily/rules'
 import { useLife } from '../life'
+import { PageToolbar } from '../PageLayout'
 import { Modal, useAction } from '../ui'
 import type { Space, ModuleKey, Variant } from './types'
 import { allSpaces, createSpace, modules, spaceTotals, variants } from './data'
 import { isStudio } from './studio'
 import { Notebook } from './Notebook'
+import { RecordEmpty } from './RecordControls'
 import './spaces.css'
 
 const Studio = lazy(async () => ({ default: (await import('./StudioPage')).Studio }))
@@ -78,8 +80,8 @@ const displayMoney = (value: number) =>
 function SpaceMark({ space }: { space: Space }) {
   const Glyph = spaceIcons[space.icon ?? space.variant ?? 'custom'] ?? Puzzle
   return (
-    <span className="sp-mark" data-kind={space.variant}>
-      <Glyph size={23} />
+    <span className="sp-mark">
+      <Glyph size={18} />
     </span>
   )
 }
@@ -228,103 +230,101 @@ export function SpacesPage() {
     void run(() => save(...reordered.map((s, i) => ({ ...s, order: i, updated_at: now() }))))
   }
   return (
-    <div className="sp-root stack">
-      <div className="between wrap sp-top">
-        <div>
-          <h2>我的工作区</h2>
-          <p>停用后保留历史和关联。重新启用时，若工作台置顶已满，原置顶项会在有空位时恢复。</p>
-        </div>
-        <button
-          className="btn primary"
-          onClick={() => setEdit({ ...createSpace('custom'), order: spaces.length })}
-        >
-          <Plus />
-          新建工作区
-        </button>
-      </div>
+    <div className="sp-root stack card">
+      <PageToolbar
+        start={
+          <h2>
+            已启用 {spaces.filter((s) => s.enabled).length} / {spaces.length} 个工作区
+          </h2>
+        }
+        end={
+          <button
+            className="btn primary"
+            onClick={() => setEdit({ ...createSpace('custom'), order: spaces.length })}
+          >
+            <Plus />
+            新建工作区
+          </button>
+        }
+      />
       {error}
       <div className="sp-shelves">
+        <div className="sp-heading" aria-hidden="true">
+          <span>工作区</span>
+          <span>关联功能</span>
+          <span>排序与设置</span>
+          <span>启用</span>
+        </div>
         {spaces.map((s, i) => {
           const d = variants[s.variant ?? 'custom'] ?? variants.custom
+          const count = s.entries?.filter((entry) => !entry.deleted_at).length ?? 0
           return (
-            <article key={s.id} className="card sp-space" aria-label={s.title} data-enabled={s.enabled}>
-              <div className="between">
-                <div className="row">
-                  <SpaceMark space={s} />
-                  <div className="ellipsis">
-                    <h2 className="ellipsis" title={s.title}>
-                      {s.title}
-                    </h2>
-                    <small>
-                      {s.variant === 'custom'
-                        ? '自定义工作区'
-                        : s.id === 'space_' + s.variant
-                          ? '内置工作区'
-                          : d.title + ' · 自定义'}
-                    </small>
-                  </div>
+            <article key={s.id} className="sp-space" aria-label={s.title} data-enabled={s.enabled}>
+              <SpaceMark space={s} />
+              <div className="sp-caption">
+                <div className="row wrap">
+                  {s.enabled ? (
+                    <button
+                      className="sp-enter"
+                      aria-label={'进入' + s.title}
+                      onClick={() => navigate('space', s.id)}
+                    >
+                      {s.title} <ChevronRight size={14} />
+                    </button>
+                  ) : (
+                    <b>{s.title}</b>
+                  )}
+                  {s.id !== 'space_' + s.variant && (
+                    <small>{s.variant === 'custom' ? '自定义' : d.title + ' · 自定义'}</small>
+                  )}
+                  {count > 0 && <small>{count} 条专属记录</small>}
                 </div>
+                {!s.enabled && s.variant !== 'custom' && <p>{d.hint}</p>}
+              </div>
+              <p className="sp-summary">
+                {s.modules
+                  .map((mod) => (mod === 'studio' ? '个人创作室' : modules[mod as ModuleKey]))
+                  .join(' · ') || '仅专属记录'}
+              </p>
+              <div className="row sp-order">
                 <button
-                  role="switch"
-                  aria-label={(s.enabled ? '停用' : '启用') + s.title}
-                  title={s.enabled ? '停用并保留记录' : '启用'}
-                  className="sp-switch"
-                  aria-checked={s.enabled}
-                  disabled={busy}
-                  onClick={() => void toggle(s)}
+                  className="icon-btn"
+                  aria-label={'上移' + s.title}
+                  title="上移"
+                  disabled={!i || busy}
+                  onClick={() => move(i, -1)}
                 >
-                  <i />
+                  <ArrowUp />
+                </button>
+                <button
+                  className="icon-btn"
+                  aria-label={'下移' + s.title}
+                  title="下移"
+                  disabled={i === spaces.length - 1 || busy}
+                  onClick={() => move(i, 1)}
+                >
+                  <ArrowDown />
+                </button>
+                <button className="link" aria-label={'设置' + s.title} onClick={() => setEdit(s)}>
+                  设置
                 </button>
               </div>
-              <p>{d.hint}</p>
-              <div className="row wrap sp-tags">
-                {s.modules.map((mod) => (
-                  <span key={mod}>{mod === 'studio' ? '个人创作室' : modules[mod as ModuleKey]}</span>
-                ))}
-                {!s.modules.length && <small>只显示专属记录</small>}
-              </div>
-              <div className="between wrap">
-                <div className="row">
-                  <button
-                    className="icon-btn"
-                    aria-label={'上移' + s.title}
-                    title="上移"
-                    disabled={!i || busy}
-                    onClick={() => move(i, -1)}
-                  >
-                    <ArrowUp />
-                  </button>
-                  <button
-                    className="icon-btn"
-                    aria-label={'下移' + s.title}
-                    title="下移"
-                    disabled={i === spaces.length - 1 || busy}
-                    onClick={() => move(i, 1)}
-                  >
-                    <ArrowDown />
-                  </button>
-                  <button className="link" aria-label={'设置' + s.title} onClick={() => setEdit(s)}>
-                    <Settings2 />
-                    设置
-                  </button>
-                </div>
-                {s.enabled ? (
-                  <button
-                    className="link"
-                    aria-label={'进入' + s.title}
-                    onClick={() => navigate('space', s.id)}
-                  >
-                    进入
-                    <ChevronRight />
-                  </button>
-                ) : (
-                  <small>未启用</small>
-                )}
-              </div>
+              <button
+                role="switch"
+                aria-label={(s.enabled ? '停用' : '启用') + s.title}
+                title={s.enabled ? '停用并保留记录' : '启用'}
+                className="sp-switch"
+                aria-checked={s.enabled}
+                disabled={busy}
+                onClick={() => void toggle(s)}
+              >
+                <i />
+              </button>
             </article>
           )
         })}
       </div>
+      <small>启用后显示在侧栏，停用会保留记录和关联。重新启用时，原置顶项会在工作台有空位后恢复。</small>
       {edit && (
         <EditSpace
           initial={edit}
@@ -408,17 +408,19 @@ function WorkspaceActivity({ space }: { space: Space }) {
   }, [space, records, navigate, open])
   const visible = recent.filter((r) => !filter || r.module === filter).slice(0, 12)
   return (
-    <section className="card stack">
-      <div className="between wrap">
-        <h2>最近更新</h2>
-        <div className="row wrap sp-filter">
-          {['', ...keys.filter((k) => space.modules.includes(k))].map((k) => (
-            <button key={k} className="badge" aria-pressed={filter === k} onClick={() => change(k)}>
-              {modules[k as ModuleKey] || '全部'}
-            </button>
-          ))}
-        </div>
-      </div>
+    <section className="sp-section card stack">
+      <PageToolbar
+        start={<h2>最近更新</h2>}
+        end={
+          <div className="row wrap sp-filter">
+            {['', ...keys.filter((k) => space.modules.includes(k))].map((k) => (
+              <button key={k} className="badge" aria-pressed={filter === k} onClick={() => change(k)}>
+                {modules[k as ModuleKey] || '全部'}
+              </button>
+            ))}
+          </div>
+        }
+      />
       {visible.length ? (
         <div>
           {visible.map((r) => {
@@ -440,17 +442,42 @@ function WorkspaceActivity({ space }: { space: Space }) {
           })}
         </div>
       ) : (
-        <p className="sp-empty">暂时没有关联记录。打开上方功能即可新增，或在原记录中选择此工作区。</p>
+        <RecordEmpty
+          hint={filter ? '该功能还没有关联记录。' : '可从上方功能新增记录，或在已有记录中选择此工作区。'}
+        />
       )}
     </section>
   )
 }
 
-export function SpacePage() {
-  const { records, spaceId, navigate } = useLife()
+function useSpace() {
+  const { records, spaceId } = useLife()
   const spaces = useMemo(() => allSpaces(records), [records])
-  const space = spaces.find((s) => s.id === spaceId && s.enabled)
+  return { spaces, space: spaces.find((s) => s.id === spaceId && s.enabled) }
+}
+
+export function SpaceTools() {
+  const { navigate } = useLife()
+  const { space, spaces } = useSpace()
   const [editing, setEditing] = useState(false)
+  if (!space) return null
+  return (
+    <div className="row sp-tools">
+      <button className="link" onClick={() => navigate('spaces')}>
+        全部工作区
+      </button>
+      <button className="btn" onClick={() => setEditing(true)}>
+        <Settings2 />
+        调整功能
+      </button>
+      {editing && <EditSpace initial={space} spaces={spaces} close={() => setEditing(false)} />}
+    </div>
+  )
+}
+
+export function SpacePage() {
+  const { records, navigate } = useLife()
+  const { space } = useSpace()
   const data = useMemo(() => space && moduleData(records, space), [space, records])
   if (!space || !data)
     return (
@@ -461,72 +488,47 @@ export function SpacePage() {
         </button>
       </section>
     )
+  const linkedModules = keys.filter((k) => space.modules.includes(k))
   return (
     <div className="sp-root stack" key={space.id}>
-      <section className="between wrap sp-top">
-        <div className="row">
-          <SpaceMark space={space} />
-          <div>
-            <h2>{isStudio(space) ? '创作台' : '工作区概览'}</h2>
-            <p>
-              {isStudio(space)
-                ? '随手记录，串起灵感，也可以直接写稿。'
-                : '汇总全部关联记录，点开功能查看明细或新增。'}
-            </p>
-          </div>
-        </div>
-        <div className="row">
-          <button className="btn" onClick={() => setEditing(true)}>
-            <Settings2 />
-            调整功能
-          </button>
-          <button className="link" onClick={() => navigate('spaces')}>
-            全部工作区
-            <ChevronRight />
-          </button>
-        </div>
-      </section>
       {isStudio(space) && (
         <Suspense fallback={<p role="status">正在打开创作室…</p>}>
           <Studio key={space.id} space={space} />
         </Suspense>
       )}
-      {!!space.modules.some((k) => k !== 'studio') && (
-        <div className="sp-modules">
-          {keys
-            .filter((k) => space.modules.includes(k))
-            .map((k) => {
-              const Icon = moduleIcons[k]
-              const m = data[k]
-              return (
-                <button
-                  key={k}
-                  className="card"
-                  aria-label={'进入' + modules[k]}
-                  onClick={() => navigate(k, space.id)}
-                >
-                  <span className="between">
-                    <span>
-                      <Icon size={16} /> {modules[k]}
-                    </span>
-                    <ChevronRight size={14} />
-                  </span>
-                  <b>{m.value}</b>
+      {linkedModules.length > 0 && (
+        <div
+          className="sp-modules summary-strip"
+          role="group"
+          aria-label="关联功能"
+          data-count={linkedModules.length}
+        >
+          {linkedModules.map((k) => {
+            const Icon = moduleIcons[k]
+            const m = data[k]
+            return (
+              <button key={k} aria-label={'进入' + modules[k]} onClick={() => navigate(k, space.id)}>
+                <span className="row">
+                  <Icon size={16} /> {modules[k]}
+                  <ChevronRight size={14} />
+                </span>
+                <b>{m.value}</b>
+                {!!m.names.length && (
                   <small className="ellipsis" title={m.names.slice(0, 4).join(' · ')}>
-                    {m.names.slice(0, 2).join(' · ') || '打开并记录'}
+                    {m.names.slice(0, 2).join(' · ')}
                   </small>
-                </button>
-              )
-            })}
+                )}
+              </button>
+            )
+          })}
         </div>
       )}
       {!isStudio(space) && space.variant && space.variant !== 'custom' && variants[space.variant] && (
         <Notebook key={space.id} space={space} />
       )}
-      {(!space.variant || space.variant === 'custom') && space.modules.some((k) => k !== 'studio') && (
+      {(!space.variant || space.variant === 'custom') && linkedModules.length > 0 && (
         <WorkspaceActivity key={space.modules.join('/')} space={space} />
       )}
-      {editing && <EditSpace initial={space} spaces={spaces} close={() => setEditing(false)} />}
     </div>
   )
 }

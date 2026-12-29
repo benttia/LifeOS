@@ -1,13 +1,22 @@
-import { useState, useMemo, useEffect, useRef } from 'react'
-import { ArrowRight, BookOpen, ChevronRight, History, Search, ShieldCheck, Trash2 } from 'lucide-react'
+import { useState, useMemo, useEffect, useLayoutEffect, useRef, type PointerEvent } from 'react'
+import { ArrowRight, BookOpen, ChevronRight, History, Search, ShieldCheck, Trash2, X } from 'lucide-react'
 import { command, desktop, type Library } from '../library'
 import { useLife, type Page } from '../life'
 import { active, now, type Entry } from '../model'
 import { Modal, useAction } from '../ui'
 import { types, yuan } from '../money/finance'
-import { kindName, matchQuery, indexEntries, softRemoved, compareVersion, type Hit } from './discovery'
+import {
+  kindName,
+  matchQuery,
+  matchingSubitems,
+  indexEntries,
+  softRemoved,
+  compareVersion,
+  type Hit,
+} from './discovery'
 import { LockControls } from './Access'
 import { VERSION, FeedbackForm, SavedFeedback, type FeedbackDraft } from './Feedback'
+import './search.css'
 
 export { OverviewTools } from './home'
 const pageSize = 40
@@ -21,14 +30,47 @@ export type SearchTrail = {
   page: number
   hit: string
 }
+
+function onBackdrop(event: PointerEvent<HTMLDialogElement>) {
+  if (event.target !== event.currentTarget || event.button !== 0) return false
+  const { top, bottom, left, right } = event.currentTarget.getBoundingClientRect()
+  return event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom
+}
+
+// Editing the last record under a filter can remove the selected option.
+// Keep the active constraint visible until the user changes or clears it.
+function searchOptions(values: string[], selected: string, label = (value: string) => value) {
+  return (
+    <>
+      {selected && !values.includes(selected) && <option value={selected}>{label(selected)} · 无记录</option>}
+      {values.map((value) => (
+        <option key={value} value={value}>
+          {label(value)}
+        </option>
+      ))}
+    </>
+  )
+}
+
+function SubitemPreview({ entry, query }: { entry: Entry; query: string }) {
+  const preview = matchingSubitems(entry, query)
+  return preview ? (
+    <small className="muted ellipsis" title={preview}>
+      {preview}
+    </small>
+  ) : null
+}
+
 export function SearchPage({
   initial,
-  remember,
+  onClose,
+  visit,
 }: {
   initial?: SearchTrail
-  remember: (s: SearchTrail, day?: string) => void
+  onClose: () => void
+  visit: (page: Page, spaceId: string, focusId: string, trail: SearchTrail) => void
 }) {
-  const { records, navigate, open, items } = useLife()
+  const { records, open, items, settings } = useLife()
   const [q, query] = useState(initial?.q || '')
   const [date, set] = useState(initial?.date || '')
   const [area, group] = useState(initial?.area || '')
@@ -38,7 +80,21 @@ export function SearchPage({
   const [page, setPage] = useState(initial?.page || 1)
   const focus = useRef(initial?.hit || '')
   const input = useRef<HTMLInputElement>(null)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const results = useRef<HTMLElement>(null)
+  const backdropDown = useRef(false)
+  const composing = useRef(false)
+  useLayoutEffect(() => {
+    const node = dialog.current!
+    node.showModal()
+    input.current?.focus()
+    return () => node.close()
+  }, [])
   const filtered = !!(q || date || month || area || project || kind)
+  function firstPage() {
+    setPage(1)
+    if (results.current) results.current.scrollTop = 0
+  }
   function clear() {
     query('')
     set('')
@@ -47,7 +103,7 @@ export function SearchPage({
     filter('')
     setMonth('')
     openFilters(false)
-    setPage(1)
+    firstPage()
     input.current?.focus()
   }
   const all = useMemo(() => indexEntries(records), [records])
@@ -67,12 +123,14 @@ export function SearchPage({
   const months = useMemo(() => [...new Set(all.map((r) => r.day.slice(0, 7)).filter(Boolean))], [all])
   const areas = list('area')
   const projects = list('project')
+  const hasAreas = areas.length > 0 || !!area
+  const hasProjects = projects.length > 0 || !!project
   const [advanced, openFilters] = useState(!!(initial?.area || initial?.project))
   const pages = Math.max(1, Math.ceil(hits.length / pageSize))
   const current = Math.min(page, pages)
   const first = (current - 1) * pageSize
   const shown = hits.slice(first, first + pageSize)
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!focus.current) return
     document.getElementById('result-' + focus.current)?.focus()
     focus.current = ''
@@ -140,49 +198,88 @@ export function SearchPage({
       feedback: 'system',
       report: 'reports',
     }
-    if (r.kind === 'space') navigate('space', r.id, r.id === hit.id ? '' : hit.id)
-    else navigate(route[r.kind] || 'home', '', hit.id)
-    remember(
-      { q, date, area, project, kind, month, page: current, hit: hit.id },
-      r.kind === 'journal' ? r.date : undefined,
-    )
+    const trail = { q, date, area, project, kind, month, page: current, hit: hit.id }
+    if (r.kind === 'space') visit('space', r.id, r.id === hit.id ? '' : hit.id, trail)
+    else visit(route[r.kind] || 'home', '', hit.id, trail)
   }
   return (
-    <div className="stack sys-page">
-      <section className="card fields" onChange={() => setPage(1)}>
-        <label className="find">
-          <Search size={18} />
-          <input
-            aria-label="全局关键词"
-            ref={input}
-            autoFocus
-            type="search"
-            value={q}
-            placeholder="空格组合关键词，例如「咖啡 16.30」"
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing) return
-              if (e.key === 'Enter' && hits.length === 1) {
-                e.preventDefault()
-                enter(hits[0])
-              }
-              if (e.key === 'ArrowDown' && hits.length) {
-                e.preventDefault()
-                document.getElementById('result-' + shown[0].id)?.focus()
-              }
-            }}
-            onChange={(e) => {
-              query(e.target.value)
-            }}
-          />
-        </label>
-        <div className="row wrap">
+    <dialog
+      ref={dialog}
+      className="global-search sys-page"
+      aria-label="全局搜索"
+      onCancel={(e) => {
+        e.preventDefault()
+        if (!composing.current) onClose()
+      }}
+      onPointerDown={(e) => {
+        backdropDown.current = onBackdrop(e)
+      }}
+      onPointerUp={(e) => {
+        const close = backdropDown.current && onBackdrop(e)
+        backdropDown.current = false
+        if (close) onClose()
+      }}
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
+        if (
+          (e.metaKey || e.ctrlKey) &&
+          e.key.toLowerCase() === 'k' &&
+          settings.profile?.shortcuts !== false
+        ) {
+          e.preventDefault()
+          e.stopPropagation()
+          input.current?.focus()
+          input.current?.select()
+        }
+      }}
+    >
+      <section className="search-query" onChange={firstPage}>
+        <div className="row search-bar">
+          <label className="find">
+            <Search size={21} />
+            <input
+              aria-label="全局关键词"
+              ref={input}
+              type="search"
+              value={q}
+              placeholder="搜索全部记录，多个关键词用空格分隔"
+              onCompositionStart={() => {
+                composing.current = true
+              }}
+              onCompositionEnd={() => {
+                composing.current = false
+              }}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || composing.current) return
+                if (e.key === 'Escape') {
+                  e.preventDefault()
+                  onClose()
+                }
+                if (e.key === 'Enter' && hits.length === 1) {
+                  e.preventDefault()
+                  enter(hits[0])
+                }
+                if (e.key === 'ArrowDown' && hits.length) {
+                  e.preventDefault()
+                  document.getElementById('result-' + shown[0].id)?.focus()
+                }
+              }}
+              onChange={(e) => query(e.target.value)}
+            />
+          </label>
+          {filtered && (
+            <button className="link" aria-label="清空搜索条件" onClick={clear}>
+              清空
+            </button>
+          )}
+          <button className="icon-btn" aria-label="关闭搜索" title="关闭搜索 · Esc" onClick={onClose}>
+            <X />
+          </button>
+        </div>
+        <div className="search-options">
           <select aria-label="记录类型" value={kind} onChange={(e) => filter(e.target.value)}>
             <option value="">全部记录</option>
-            {list('kind').map((k) => (
-              <option key={k} value={k}>
-                {kindName[k as Entry['kind']]}
-              </option>
-            ))}
+            {searchOptions(list('kind'), kind, (k) => kindName[k as Entry['kind']])}
           </select>
           <select
             aria-label="查找月份"
@@ -193,11 +290,7 @@ export function SearchPage({
             }}
           >
             <option value="">全部月份</option>
-            {months.map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
+            {searchOptions(months, month)}
           </select>
           <input
             aria-label="查找日期"
@@ -208,7 +301,7 @@ export function SearchPage({
               setMonth('')
             }}
           />
-          {(areas.length > 0 || projects.length > 0) && (
+          {(hasAreas || hasProjects) && (
             <button className="link" aria-expanded={advanced} onClick={() => openFilters(!advanced)}>
               {advanced ? '收起筛选' : '更多筛选'}
               {!advanced && (area || project)
@@ -216,39 +309,30 @@ export function SearchPage({
                 : ''}
             </button>
           )}
-          {filtered && (
-            <button className="link" onClick={clear}>
-              清空搜索条件
-            </button>
-          )}
         </div>
         {advanced && (
-          <div className="row wrap" role="group" aria-label="更多筛选">
-            {areas.length > 0 && (
+          <div className="search-options search-advanced" role="group" aria-label="更多筛选">
+            {hasAreas && (
               <select aria-label="查找领域" value={area} onChange={(e) => group(e.target.value)}>
                 <option value="">全部领域</option>
-                {areas.map((k) => (
-                  <option key={k}>{k}</option>
-                ))}
+                {searchOptions(areas, area)}
               </select>
             )}
-            {projects.length > 0 && (
+            {hasProjects && (
               <select aria-label="查找项目" value={project} onChange={(e) => choose(e.target.value)}>
                 <option value="">全部项目</option>
-                {projects.map((k) => (
-                  <option key={k}>{k}</option>
-                ))}
+                {searchOptions(projects, project)}
               </select>
             )}
           </div>
         )}
       </section>
-      <section className="card">
-        <header className="between wrap">
-          <h2 aria-live="polite">找到 {hits.length} 条记录</h2>
-          <small className="muted">按日期倒序 · 家庭余额不参与搜索</small>
-          {controls(true)}
-        </header>
+      <header className="search-summary">
+        <h2 aria-live="polite">找到 {hits.length} 条记录</h2>
+        <small className="muted">按日期倒序 · 家庭余额不参与搜索</small>
+        {controls(true)}
+      </header>
+      <section className="search-items" ref={results} aria-label="搜索结果">
         {shown.map((h, idx) => (
           <button
             key={h.id}
@@ -269,6 +353,7 @@ export function SearchPage({
             <span className="badge">{kindName[h.kind]}</span>
             <span className="search-copy">
               <b className="ellipsis">{h.title}</b>
+              <SubitemPreview entry={h.entry} query={q} />
               {h.entry.kind === 'transaction' && (
                 <small className="muted ellipsis">
                   {[
@@ -306,7 +391,7 @@ export function SearchPage({
         )}
         {controls(false)}
       </section>
-    </div>
+    </dialog>
   )
 }
 
@@ -579,7 +664,6 @@ function Trash() {
 }
 export function Tools({ lib, unsaved }: { lib: Library; unsaved: boolean }) {
   const [tab, change] = useState('')
-  const { navigate } = useLife()
   return (
     <div className="row wrap sys-tools">
       {['应用锁与隐私', '备份与迁移', '回收站'].map((t) => (
@@ -587,9 +671,6 @@ export function Tools({ lib, unsaved }: { lib: Library; unsaved: boolean }) {
           {t}
         </button>
       ))}
-      <button className="btn" onClick={() => navigate('assistant')}>
-        管理 AI 账户
-      </button>
       {tab && (
         <Modal title={tab} onClose={() => change('')}>
           <div className="sys-page">
@@ -627,7 +708,7 @@ export function SystemPage({
             第一次使用
           </h2>
           <p>
-            先在工作台记一件今天要做的事，再到时间管理安排它。完成后补记实际投入，晚上从“每日收尾”检查遗漏并写日记。
+            从工作台记录今天要做的事，到「任务与项目」整理任务，再到「时间管理」安排时间。日记、习惯和报告都在「成长与复盘」。
           </p>
           <div className="row wrap">
             <button className="btn" onClick={() => navigate('home')}>
@@ -642,13 +723,16 @@ export function SystemPage({
           </div>
           <details>
             <summary>怎样添加自己的工作区？</summary>
-            <p>在“工作区管理”启用需要的内置模板，或新建工作区，勾选要用的功能。停用后历史仍可保留。</p>
+            <p>
+              在「全局设置 →
+              工作区管理」启用需要的内置模板，或新建工作区，勾选要用的功能。停用后历史仍可保留。
+            </p>
           </details>
           <details>
             <summary>怎么让今天的事留在桌面？</summary>
             <p>
-              在工作台点「桌面」或卡片旁的「···」，选择尺寸和显示范围。默认隐藏标题，勾选允许显示明细后可直接操作。到「设置与数据
-              → 桌面小组件」管理已添加的浮窗，或查看 Mac 系统小组件说明。
+              在工作台点「桌面」或卡片旁的「···」，选择尺寸和显示范围。默认隐藏标题，勾选允许显示明细后可直接操作。到「全局设置
+              → 偏好与数据 → 桌面小组件」管理已添加的浮窗，或查看 Mac 系统小组件说明。
             </p>
           </details>
           <details>
@@ -660,7 +744,8 @@ export function SystemPage({
           <details>
             <summary>账单怎样导入？</summary>
             <p>
-              在金钱管理打开微信或支付宝导出的已解压账单。混合支付可按支付方式分配实际账户，批量修改会保留单独调整的行。核对后再确认，每次导入都会新增所选记录。
+              在「财务管理 →
+              金钱管理」打开微信或支付宝导出的已解压账单。混合支付可按支付方式分配实际账户，批量修改会保留单独调整的行。核对后再确认，每次导入都会新增所选记录。
             </p>
           </details>
           <details>

@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "LifeOS",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "identifier": "app.lifeos.journal",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -14,7 +14,7 @@
       {
         "title": "LifeOS",
         "width": 1300, "height": 854, "minWidth": 640, "minHeight": 560,
-        "dragDropEnabled": false, "backgroundColor":"#f7f4eb"
+        "dragDropEnabled": false, "backgroundColor":"#f5f7f9"
       }
     ],
     "security": {

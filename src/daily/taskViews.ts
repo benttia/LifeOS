@@ -39,6 +39,7 @@ export function homeTaskOrder(a: Task, b: Task) {
   return (
     Number(a.status === 'completed') - Number(b.status === 'completed') ||
     (a.due_date || '9999').localeCompare(b.due_date || '9999') ||
+    (a.core_rank || 4) - (b.core_rank || 4) ||
     (b.planned_date || '').localeCompare(a.planned_date || '') ||
     (b.created_at || b.id).localeCompare(a.created_at || a.id)
   )

@@ -5,7 +5,7 @@ import { active, base, today, type Feedback } from '../model'
 import { Modal, useAction } from '../ui'
 import './feedback.css'
 
-export const VERSION = '1.9.0'
+export const VERSION = '1.10.0'
 const modules = [
   '今日工作台',
   '任务管理',
@@ -24,7 +24,7 @@ const modules = [
   '全局搜索',
   'AI 账户与助手',
   '帮助与反馈',
-  '设置与数据',
+  '全局设置',
   '其他',
 ]
 export function emptyFeedback(module = '其他') {

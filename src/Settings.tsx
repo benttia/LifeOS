@@ -1,13 +1,16 @@
+import { Tools } from './system/Tools'
 import { useState, type ReactNode } from 'react'
 import {
   ArchiveRestore,
   CalendarDays,
   Check,
+  ChevronDown,
   Database,
   FolderOpen,
   HardDrive,
   Layers,
   RefreshCw,
+  ShieldCheck,
   Wallet,
   X,
 } from 'lucide-react'
@@ -194,13 +197,37 @@ function Tags({
   )
 }
 
-function Block({ title, icon, children }: { title: string; icon: ReactNode; children: ReactNode }) {
+function Block({
+  title,
+  icon,
+  children,
+  summary,
+}: {
+  title: string
+  icon: ReactNode
+  children: ReactNode
+  summary?: string
+}) {
+  const label = (
+    <h2>
+      {icon}
+      {title}
+    </h2>
+  )
+  if (summary)
+    return (
+      <details className="card setting-section preference-details">
+        <summary>
+          {label}
+          <span className="muted">{summary}</span>
+          <ChevronDown size={16} />
+        </summary>
+        <div className="stack">{children}</div>
+      </details>
+    )
   return (
     <section className="card setting-section">
-      <h2>
-        {icon}
-        {title}
-      </h2>
+      {label}
       {children}
     </section>
   )
@@ -239,7 +266,127 @@ export function SettingsPage({
   return (
     <div className="settings">
       <div className="stack">
+        <Block title="个人偏好" icon={<Layers />}>
+          <div className="form-grid">
+            <label>
+              称呼
+              <input
+                value={settings.profile?.name || ''}
+                maxLength={28}
+                onChange={(e) => set({ profile: { ...profile, name: e.target.value } })}
+              />
+            </label>
+            <label>
+              生日（可选）
+              <input
+                type="date"
+                value={profile.birthday}
+                max={now().slice(0, 10)}
+                onChange={(e) => set({ profile: { ...profile, birthday: e.target.value } })}
+              />
+            </label>
+            <label>
+              手帐配色
+              <select
+                value={profile.theme}
+                onChange={(e) => set({ profile: { ...profile, theme: e.target.value } })}
+              >
+                <option value="sage">鼠尾草绿</option>
+                <option value="rose">灰粉</option>
+                <option value="blue">雾蓝</option>
+              </select>
+            </label>
+            <label>
+              定期备份
+              <select value={settings.backupDays || 0} onChange={(e) => set({ backupDays: +e.target.value })}>
+                <option value="0">仅手动与写前备份</option>
+                <option value="1">每天</option>
+                <option value="7">每周</option>
+                <option value="30">每 30 天</option>
+              </select>
+            </label>
+          </div>
+          <label className="checkline">
+            <input
+              type="checkbox"
+              checked={profile.shortcuts}
+              onChange={(e) => set({ profile: { ...profile, shortcuts: e.target.checked } })}
+            />
+            启用快捷键　⌘K 搜索　⌘B 记账　⌘J 日记
+          </label>
+          <label className="checkline">
+            <input
+              type="checkbox"
+              checked={!!profile.reminderPush}
+              onChange={(e) => set({ profile: { ...profile, reminderPush: e.target.checked } })}
+            />
+            应用运行时，通过系统通知提醒补记时间
+          </label>
+        </Block>
+        <Block title="生活领域" summary={settings.areas.length + ' 个时间分类'} icon={<Layers />}>
+          <Tags
+            label="时间分类"
+            values={settings.areas}
+            update={(areas) =>
+              set({
+                areas,
+                calendarAreas: Object.fromEntries(
+                  Object.entries(settings.calendarAreas).filter(([, a]) => areas.includes(a)),
+                ),
+              })
+            }
+          />
+          <p className="muted">移除选项会从新建记录的列表中隐藏，保留历史记录的分类。</p>
+        </Block>
+        <Block
+          title="记账偏好"
+          summary={settings.accounts.length + ' 个账户 · 收支分类与账单日'}
+          icon={<Wallet />}
+        >
+          <Tags label="账户" accounts values={settings.accounts} update={(accounts) => set({ accounts })} />
+          <Tags
+            label="支出分类"
+            values={settings.expenseCategories}
+            update={(expenseCategories) => set({ expenseCategories })}
+          />
+          <Tags
+            label="收入分类"
+            values={settings.incomeCategories}
+            update={(incomeCategories) => set({ incomeCategories })}
+          />
+          <div className="form-grid setting-sub">
+            <label>
+              信用卡账单日
+              <select value={settings.billingEnd} onChange={(e) => set({ billingEnd: +e.target.value })}>
+                {Array.from({ length: 28 }, (_, i) => (
+                  <option key={i} value={i + 1}>
+                    每月 {i + 1} 日
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              还款日
+              <select value={settings.dueDay} onChange={(e) => set({ dueDay: +e.target.value })}>
+                {Array.from({ length: 31 }, (_, i) => (
+                  <option key={i} value={i + 1}>
+                    每月 {i + 1} 日
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <p className="muted">
+            上月 {settings.billingEnd + 1} 日至本月 {settings.billingEnd}{' '}
+            日归入本月账期。没有对应还款日时，请核对银行账单。
+          </p>
+        </Block>
         <DesktopSettings />
+      </div>
+      <div className="stack">
+        <Block title="数据与隐私" icon={<ShieldCheck />}>
+          <Tools lib={lib} unsaved={unsaved} />
+        </Block>
         <Block title="苹果日历" icon={<CalendarDays />}>
           <div className="between">
             <span className={'badge ' + (restricted ? 'danger' : '')}>
@@ -321,119 +468,6 @@ export function SettingsPage({
             )}
           </div>
         </Block>
-        <Block title="个人偏好" icon={<Layers />}>
-          <div className="form-grid">
-            <label>
-              称呼
-              <input
-                value={settings.profile?.name || ''}
-                maxLength={28}
-                onChange={(e) => set({ profile: { ...profile, name: e.target.value } })}
-              />
-            </label>
-            <label>
-              生日（可选）
-              <input
-                type="date"
-                value={profile.birthday}
-                max={now().slice(0, 10)}
-                onChange={(e) => set({ profile: { ...profile, birthday: e.target.value } })}
-              />
-            </label>
-            <label>
-              手帐配色
-              <select
-                value={profile.theme}
-                onChange={(e) => set({ profile: { ...profile, theme: e.target.value } })}
-              >
-                <option value="sage">鼠尾草绿</option>
-                <option value="rose">灰粉</option>
-                <option value="blue">雾蓝</option>
-              </select>
-            </label>
-            <label>
-              定期备份
-              <select value={settings.backupDays || 0} onChange={(e) => set({ backupDays: +e.target.value })}>
-                <option value="0">仅手动与写前备份</option>
-                <option value="1">每天</option>
-                <option value="7">每周</option>
-                <option value="30">每 30 天</option>
-              </select>
-            </label>
-          </div>
-          <label className="checkline">
-            <input
-              type="checkbox"
-              checked={profile.shortcuts}
-              onChange={(e) => set({ profile: { ...profile, shortcuts: e.target.checked } })}
-            />
-            启用快捷键　⌘K 搜索　⌘B 记账　⌘J 日记
-          </label>
-          <label className="checkline">
-            <input
-              type="checkbox"
-              checked={!!profile.reminderPush}
-              onChange={(e) => set({ profile: { ...profile, reminderPush: e.target.checked } })}
-            />
-            应用运行时，通过系统通知提醒补记时间
-          </label>
-        </Block>
-        <Block title="生活领域" icon={<Layers />}>
-          <Tags
-            label="时间分类"
-            values={settings.areas}
-            update={(areas) =>
-              set({
-                areas,
-                calendarAreas: Object.fromEntries(
-                  Object.entries(settings.calendarAreas).filter(([, a]) => areas.includes(a)),
-                ),
-              })
-            }
-          />
-          <p className="muted">移除选项会从新建记录的列表中隐藏，保留历史记录的分类。</p>
-        </Block>
-      </div>
-      <div className="stack">
-        <Block title="记账偏好" icon={<Wallet />}>
-          <Tags label="账户" accounts values={settings.accounts} update={(accounts) => set({ accounts })} />
-          <Tags
-            label="支出分类"
-            values={settings.expenseCategories}
-            update={(expenseCategories) => set({ expenseCategories })}
-          />
-          <Tags
-            label="收入分类"
-            values={settings.incomeCategories}
-            update={(incomeCategories) => set({ incomeCategories })}
-          />
-          <div className="form-grid setting-sub">
-            <label>
-              信用卡账单日
-              <select value={settings.billingEnd} onChange={(e) => set({ billingEnd: +e.target.value })}>
-                {Array.from({ length: 28 }, (_, i) => (
-                  <option key={i} value={i + 1}>
-                    每月 {i + 1} 日
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              还款日
-              <select value={settings.dueDay} onChange={(e) => set({ dueDay: +e.target.value })}>
-                {Array.from({ length: 31 }, (_, i) => (
-                  <option key={i} value={i + 1}>
-                    每月 {i + 1} 日
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <p className="muted">
-            上月 {settings.billingEnd + 1} 日至本月 {settings.billingEnd}{' '}
-            日归入本月账期。没有对应还款日时，请核对银行账单。
-          </p>
-        </Block>
         <Block title="本地资料库" icon={<Database />}>
           <code>{lib.snapshot!.root}</code>
           <p className="muted">
@@ -489,7 +523,7 @@ export function SettingsPage({
           )}
         </Block>
       </div>
-      <div className="save-settings">
+      <div className="save-settings" data-dirty={unsaved}>
         {error}
         <span className="muted">
           {unsaved ? '有未保存的更改，请先保存再切换资料库。' : '记录和报表统一使用上海时间'}

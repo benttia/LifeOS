@@ -1,6 +1,17 @@
-import { useState } from 'react'
-import { ArrowRight, Check, ChevronRight, CircleDashed, Leaf, Pencil, Plus, Sprout } from 'lucide-react'
+import { useId, useRef, useState } from 'react'
+import {
+  ArrowRight,
+  Check,
+  ChevronRight,
+  CircleDashed,
+  Ellipsis,
+  Leaf,
+  Pencil,
+  Plus,
+  Sprout,
+} from 'lucide-react'
 import { useLife } from '../life'
+import { PageToolbar } from '../PageLayout'
 import { active, addDays, hm, md, now, period, shanghai, today, type Entry } from '../model'
 import { occurredDay, posted } from '../money/finance'
 import { days } from '../time'
@@ -14,9 +25,10 @@ import {
   habitState,
   logHabit,
   pauseHabit,
+  scopeToSpace,
   spaceVisible,
 } from './rules'
-import { DailyForm, SearchBox, SpaceField, useLocate } from './shared'
+import { DailyEmpty, DailyForm, SearchBox, SpaceField, useLocate, useRevealCreated } from './shared'
 import type { Goal, Habit } from './types'
 
 const scheduleNames = { daily: '每天', weekdays: '指定星期', weekly: '每周目标' }
@@ -162,16 +174,38 @@ function HabitsHistory({
   select?: (d: string) => void
 }) {
   const recent = days({ start: addDays(date, -29), end: addDays(date, 1) })
+  // Treat the 30 editable days as one stop on the way to the check-in button.
+  const [cursor, setCursor] = useState('')
+  const current = today()
+  const end = recent.filter((day) => day <= current).length - 1
+  const tabDay = cursor <= current && recent.includes(cursor) ? cursor : recent[end]
   return (
-    <div className="dy-heat" aria-label={'截至 ' + date + ' 的 30 天习惯记录'}>
-      {recent.map((d) => {
+    <div
+      className="dy-heat"
+      role={select ? 'toolbar' : undefined}
+      aria-label={'截至 ' + date + ' 的 30 天习惯记录'}
+      aria-description={select ? '左右方向键选择日期，回车补录或撤销' : undefined}
+    >
+      {recent.map((d, i) => {
         const state = habitState(h, d)
         const title = md(d) + ' · ' + habitLabels[state] + (h.logs[d] ? ' · ' + h.logs[d].value + ' 次' : '')
         return select ? (
           <button
             key={d}
             data-state={state}
-            disabled={d > today()}
+            disabled={d > current}
+            tabIndex={d === tabDay ? 0 : -1}
+            onFocus={() => setCursor(d)}
+            onKeyDown={(event) => {
+              const keys: Record<string, number> = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: end }
+              if (!(event.key in keys)) return
+              event.preventDefault()
+              const next = keys[event.key]
+              if (next >= 0 && next <= end) {
+                const buttons = event.currentTarget.parentElement?.querySelectorAll('button')
+                buttons?.[next]?.focus()
+              }
+            }}
             aria-label={title}
             title={title}
             onClick={() => select(d)}
@@ -283,7 +317,7 @@ function Tick({ habit: h, date }: { habit: Habit; date: string }) {
   )
 }
 function HabitTile({ habit: h, edit }: { habit: Habit; edit: () => void }) {
-  const { date, save, busy, clock, records, navigate } = useLife()
+  const { date, save, busy, clock, records, navigate, spaceId } = useLife()
   const { error, run } = useAction()
   const [selected, setSelected] = useState('')
   const locate = useLocate(h.id)
@@ -291,6 +325,13 @@ function HabitTile({ habit: h, edit }: { habit: Habit; edit: () => void }) {
   const step = habitState(h, date)
   const prompt = habitPrompt(h, date, clock, records)
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [showActions, setShowActions] = useState(false)
+  const controlsId = useId()
+  const more = useRef<HTMLButtonElement>(null)
+  function closeActions() {
+    setShowActions(false)
+    more.current?.focus()
+  }
   const inPeriod = (g: Goal) =>
     Boolean(g.habit_link && g.habit_link.start <= date && (!g.deadline || date <= g.deadline))
   const goals = active(records, 'goal')
@@ -310,78 +351,113 @@ function HabitTile({ habit: h, edit }: { habit: Habit; edit: () => void }) {
             .map((d) => weekdays[d])
             .join('、')
   return (
-    <section {...locate} className="card dy-tile">
-      <header className="between">
-        <span className="badge">
-          {h.group || '未分组'} · {h.archived ? '已归档' : paused ? '已暂停' : schedule}
-        </span>
-        <button className="link" onClick={edit}>
-          <Pencil />
-          编辑习惯
-        </button>
-      </header>
-      <div className="between">
-        <h2>
-          <Sprout />
-          {h.title}
-        </h2>
-        {!h.archived && <Tick habit={h} date={date} />}
+    <section {...locate} className="dy-tile">
+      <div className="dy-habit-row">
+        <header>
+          <div className="row wrap">
+            <h2>{h.title}</h2>
+            <small className="muted">
+              {[h.group, h.archived ? '已归档' : paused ? '已暂停' : schedule].filter(Boolean).join(' · ')}
+            </small>
+          </div>
+          <small className={prompt ? 'danger' : 'muted'}>
+            {habitLabels[step]}
+            {prompt ? ' · ' + prompt : h.reminder ? ' · ' + h.reminder + ' 提醒' : ''}
+          </small>
+        </header>
+        <div className="dy-habit-range">
+          <HabitsHistory habit={h} date={date} select={h.archived ? undefined : setSelected} />
+          <div className="between wrap">
+            <small className="muted">
+              近 30 天达标 {habitCount(h, addDays(date, -29), addDays(date, 1))} 天
+            </small>
+            <small className="muted">
+              累计 <strong className="dy-count">{habitCount(h)}</strong> 天
+            </small>
+          </div>
+        </div>
+        <div className="row dy-habit-controls">
+          {!h.archived && <Tick habit={h} date={date} />}
+          <button
+            className="icon-btn"
+            title="更多操作"
+            ref={more}
+            aria-label={'更多操作 · ' + h.title}
+            aria-expanded={showActions}
+            aria-controls={showActions ? controlsId : undefined}
+            onClick={() => setShowActions(!showActions)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && showActions) closeActions()
+            }}
+          >
+            <Ellipsis />
+          </button>
+        </div>
       </div>
-      <div className="between wrap">
-        <small className={prompt ? 'danger' : 'muted'}>
-          {md(date)} · {habitLabels[step]}
-          {prompt ? ' · ' + prompt : h.reminder ? ' · ' + h.reminder + ' 提醒' : ''}
-        </small>
-        <span>
-          累计 <strong className="dy-count">{habitCount(h)}</strong> 天
-        </span>
-      </div>
-      <HabitsHistory habit={h} date={date} select={h.archived ? undefined : setSelected} />
-      <div className="between">
-        <small className="muted">{md(addDays(date, -29))}</small>
-        <small className="muted">近 30 天达标 {habitCount(h, addDays(date, -29), addDays(date, 1))} 天</small>
-        <small className="muted">{md(date)}</small>
-      </div>
-      {goals.length > 0 && (
-        <details onToggle={(e) => setHistoryOpen(e.currentTarget.open)}>
-          <summary>关联目标 · {goals.length}</summary>
-          {historyOpen && (
-            <div className="dy-linked-goals" key={date}>
-              {goals.map((g) => (
-                <button className="between" key={g.id} onClick={() => navigate('goals', '', g.id)}>
-                  <span>
-                    <span className="ellipsis" title={g.title}>
-                      {g.title} · {goalProgress(g, records).label}
-                    </span>
-                    <small>
-                      {g.habit_link?.start} 至 {g.deadline} · {goalStatus[g.status]}
-                    </small>
-                  </span>
-                  <ArrowRight size={15} />
+      <div className="dy-bottom row wrap">
+        {showActions && (
+          <div
+            className="row wrap dy-actions"
+            id={controlsId}
+            role="group"
+            aria-label={h.title + '的操作'}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') closeActions()
+            }}
+          >
+            <button className="link" onClick={edit}>
+              <Pencil />
+              编辑习惯
+            </button>
+            {!h.archived && (
+              <>
+                <button className="link" onClick={() => setSelected(date > today() ? today() : date)}>
+                  补录或撤销
                 </button>
-              ))}
-            </div>
-          )}
-        </details>
-      )}
-      <div className="dy-bottom between wrap">
-        {!h.archived && (
-          <>
-            <button className="link" onClick={() => setSelected(date > today() ? today() : date)}>
-              补录或撤销
+                <button
+                  className="link"
+                  disabled={busy}
+                  onClick={() => run(() => save(pauseHabit(h, today())))}
+                >
+                  {paused ? '恢复打卡' : '从今日暂停'}
+                </button>
+              </>
+            )}
+            <button
+              className="link"
+              disabled={busy}
+              onClick={() => run(() => save({ ...h, archived: !h.archived, updated_at: now() }))}
+            >
+              {h.archived ? '取消归档' : '归档'}
             </button>
-            <button className="link" disabled={busy} onClick={() => run(() => save(pauseHabit(h, today())))}>
-              {paused ? '恢复打卡' : '从今日暂停'}
-            </button>
-          </>
+          </div>
         )}
-        <button
-          className="link"
-          disabled={busy}
-          onClick={() => run(() => save({ ...h, archived: !h.archived, updated_at: now() }))}
-        >
-          {h.archived ? '取消归档' : '归档'}
-        </button>
+        {goals.length > 0 && (
+          <details className="dy-goal-history" onToggle={(e) => setHistoryOpen(e.currentTarget.open)}>
+            <summary>关联目标 · {goals.length}</summary>
+            {historyOpen && (
+              <div className="dy-linked-goals" key={date}>
+                {goals.map((g) => (
+                  <button
+                    className="between"
+                    key={g.id}
+                    onClick={() => navigate('goals', g.space_id === spaceId ? spaceId : '', g.id)}
+                  >
+                    <span>
+                      <span className="ellipsis" title={g.title}>
+                        {g.title} · {goalProgress(g, records).label}
+                      </span>
+                      <small>
+                        {g.habit_link?.start} 至 {g.deadline} · {goalStatus[g.status]}
+                      </small>
+                    </span>
+                    <ArrowRight size={15} />
+                  </button>
+                ))}
+              </div>
+            )}
+          </details>
+        )}
       </div>
       {selected && <LogForm habit={h} selected={selected} close={() => setSelected('')} />}
       {error}
@@ -400,6 +476,7 @@ export function habitPrompt(h: Habit, date: string, clock: string, records: Entr
     return ''
   if (h.promptAfter === 'task' && spaceVisible(records, h.space_id, 'tasks')) {
     const query = h.taskKeyword?.trim().toLocaleLowerCase() || ''
+    const inScope = scopeToSpace(records, h.space_id)
     if (
       active(records, 'task').some(
         (t) =>
@@ -408,23 +485,21 @@ export function habitPrompt(h: Habit, date: string, clock: string, records: Entr
           Number.isFinite(Date.parse(t.completed_at)) &&
           shanghai(Date.parse(t.completed_at)).slice(0, 10) === date &&
           t.title.toLocaleLowerCase().includes(query) &&
-          (!h.space_id || t.space_id === h.space_id),
+          inScope(t),
       )
     )
       return '任务已完成，待打卡'
   }
-  if (
-    h.promptAfter === 'ledger' &&
-    spaceVisible(records, h.space_id, 'money') &&
-    active(records, 'transaction').some(
-      (t) => posted(t) && occurredDay(t) === date && (!h.space_id || t.space_id === h.space_id),
-    )
-  )
-    return '今天已记账，待打卡'
+  if (h.promptAfter === 'ledger' && spaceVisible(records, h.space_id, 'money')) {
+    const inScope = scopeToSpace(records, h.space_id)
+    if (active(records, 'transaction').some((t) => posted(t) && occurredDay(t) === date && inScope(t)))
+      return '今天已记账，待打卡'
+  }
   return h.reminder && hm(clock) >= h.reminder ? '待打卡' : ''
 }
 export function HabitsPage() {
   const { records, spaceId, date, setDate, focusId } = useLife()
+  const trackCreated = useRevealCreated('habits')
   const [editing, setEditing] = useState<Habit>()
   const [archived, setArchived] = useState(() =>
     active(records, 'habit').some((h) => h.id === focusId && h.archived),
@@ -439,29 +514,43 @@ export function HabitsPage() {
     )
     .sort((a, b) => a.group.localeCompare(b.group))
   return (
-    <div className="dy stack">
-      <div className="between wrap">
-        <DateNav date={date} setDate={setDate} />
-        <div className="row wrap">
-          <SearchBox value={query} change={setQuery} hint="搜索习惯或分组" />
-          <div className="seg">
-            <button aria-pressed={!archived} onClick={() => setArchived(false)}>
-              我的习惯
+    <div className="dy stack dy-page-layout">
+      <PageToolbar
+        start={
+          <>
+            <DateNav date={date} setDate={setDate} />
+            <div className="seg">
+              <button aria-pressed={!archived} onClick={() => setArchived(false)}>
+                我的习惯
+              </button>
+              <button aria-pressed={archived} onClick={() => setArchived(true)}>
+                已归档
+              </button>
+            </div>
+          </>
+        }
+        end={
+          <>
+            <SearchBox value={query} change={setQuery} hint="搜索习惯或分组" />
+            <button className="btn primary" onClick={() => setEditing(trackCreated(blankHabit(spaceId)))}>
+              <Plus />
+              新建习惯
             </button>
-            <button aria-pressed={archived} onClick={() => setArchived(true)}>
-              已归档
-            </button>
-          </div>
-          <button className="btn primary" onClick={() => setEditing(blankHabit(spaceId))}>
-            <Plus />
-            新建习惯
-          </button>
-        </div>
-      </div>
+          </>
+        }
+      />
       {habits.length ? (
         <>
+          <div className="card dy-grid">
+            {habits.map((h) => (
+              <HabitTile key={h.id} habit={h} edit={() => setEditing(h)} />
+            ))}
+          </div>
           <div className="between wrap dy-key">
-            <span>近 30 天 · 点击方格可补录或撤销</span>
+            <span>
+              {md(addDays(date, -29))} 至 {md(date)}
+              {!archived && ' · 点击方格可补录或撤销'}
+            </span>
             <div className="row wrap">
               {Object.entries(habitLabels).map(([state, label]) => (
                 <span key={state}>
@@ -471,27 +560,27 @@ export function HabitsPage() {
               ))}
             </div>
           </div>
-          <div className="dy-grid">
-            {habits.map((h) => (
-              <HabitTile key={h.id} habit={h} edit={() => setEditing(h)} />
-            ))}
-          </div>
         </>
       ) : (
-        <section className="card quiet">
-          <Leaf />
-          {archived || query ? '暂无匹配的习惯' : '想养成什么习惯？每天的坚持都会计入累计天数。'}
-        </section>
+        <DailyEmpty
+          icon={<Leaf />}
+          reset={
+            archived || query.trim()
+              ? () => {
+                  setQuery('')
+                  setArchived(false)
+                }
+              : undefined
+          }
+        >
+          {query.trim()
+            ? '没有匹配的习惯'
+            : archived
+              ? '暂无已归档的习惯'
+              : '想养成什么习惯？每天的坚持都会计入累计天数。'}
+        </DailyEmpty>
       )}
-      {editing && (
-        <HabitForm
-          habit={editing}
-          close={() => {
-            setEditing(undefined)
-            setArchived(editing.archived)
-          }}
-        />
-      )}
+      {editing && <HabitForm habit={editing} close={() => setEditing(undefined)} />}
     </div>
   )
 }

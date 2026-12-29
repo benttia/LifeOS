@@ -327,9 +327,8 @@ export function DesktopButton() {
   const desk = useContext(Desk)
   if (!desk) return null
   return (
-    <button className="btn" onClick={() => desk.edit('tasks')}>
+    <button className="icon-btn" aria-label="桌面" title="桌面小组件" onClick={() => desk.edit('tasks')}>
       <Monitor />
-      桌面
     </button>
   )
 }
@@ -635,7 +634,7 @@ function Configure({
           </div>
           <small>
             {nativeDesktop ? '可拖动标题栏移动，拖动边缘缩放。' : '浏览器仅供预览。桌面应用可独立显示。'}{' '}
-            在「设置与数据」管理浮窗与系统小组件。
+            在「全局设置 → 偏好与数据」管理浮窗与系统小组件。
           </small>
         </section>
       </div>
