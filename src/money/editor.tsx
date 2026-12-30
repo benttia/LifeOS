@@ -104,7 +104,16 @@ function LedgerEditor({
       : settings.expenseCategories[0] || ''
   const [seed] = useState(() => current ?? base('transaction'))
   const [day, setDay] = useState(current ? occurredDay(current) : template?.next || initialDay || today())
-  const [name, setName] = useState(preset?.name || (refund && record?.name ? record.name + '退款' : ''))
+  const [name, setName] = useState(() => {
+    // Legacy expenses can have only a merchant. Prefill new copies without rewriting the source.
+    if (refund) {
+      const title = record?.name?.trim() || record?.merchant?.trim()
+      return title ? title.slice(0, 178) + '退款' : ''
+    }
+    if (template?.fields.type === 'expense' && !template.fields.name?.trim())
+      return template.fields.merchant?.trim().slice(0, 180) || ''
+    return preset?.name || ''
+  })
   const [amount, setAmount] = useState(preset ? (preset.amount_minor / 100).toFixed(2) : '')
   const [account, setAccount] = useState(
     preset && accounts.includes(preset.account_id) ? preset.account_id : defaultAccount,

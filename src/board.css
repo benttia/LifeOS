@@ -93,6 +93,32 @@
 .vb-grid > .vb-cell.card {
   padding: var(--space-4);
 }
+.vb-cell .vb-content > .vb-fold {
+  background: var(--paper);
+  display: flex;
+  width: 100%;
+  height: var(--control-height);
+  border-top: 1px solid var(--line);
+  color: var(--sage);
+}
+.vb-cell[data-fixed] > .vb-content:has(> .vb-fold) {
+  scroll-padding-bottom: var(--control-height);
+}
+.vb-cell[data-fixed] .vb-fold {
+  position: sticky;
+  z-index: 1;
+  bottom: 0;
+}
+.vb-grid:not(.editing) > .vb-cell.card[data-compact]:is([data-rows='3'], [data-rows='4']) {
+  padding-block: var(--space-1);
+}
+.vb-cell .vb-content > .vb-fold:hover {
+  background: var(--surface);
+}
+.vb-cell[data-expanded] :is(.task-list, .agenda-list) {
+  max-height: none;
+  overflow: visible;
+}
 .vb-content {
   flex: auto;
   min-height: 0;

@@ -1,10 +1,10 @@
 import type { ReactNode } from 'react'
 import { ChartNoAxesCombined, Sunrise } from 'lucide-react'
 import { useLife } from '../life'
-import { active, addDays, today, type Settings } from '../model'
+import { active, addDays, md, today, type Settings } from '../model'
 import { Board, type BoardCard } from '../Board'
 import { bookOf, currentBook, settingsForBook } from '../money/books'
-import { totals, posted, occurredDay, yuan } from '../money/finance'
+import { amountText, transactionLabel, totals, posted, occurredDay, types, yuan } from '../money/finance'
 import { CardMenu, DesktopButton } from '../desktop'
 import { agendaIn } from '../time'
 import { period } from '../model'
@@ -57,7 +57,7 @@ export function hasTaskPriorities(settings: Settings) {
   return slots.includes('tasks')
 }
 export function CardLayout({ parts }: { parts: Partial<Record<Slot, ReactNode>> }) {
-  const { settings, records, navigate, date, setDate, items, isLocked } = useLife()
+  const { settings, records, navigate, date, setDate, items, isLocked, open } = useLife()
   const spaces = sortedSpaces(records)
   const next = addDays(date, 1)
   const tasks = active(records, 'task').filter(
@@ -114,7 +114,7 @@ export function CardLayout({ parts }: { parts: Partial<Record<Slot, ReactNode>> 
   const locked = isLocked('book:' + book)
   const tx = active(records, 'transaction')
     .filter((t) => bookOf(t) === book && posted(t))
-    .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))
+    .sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at))
   const month = date.slice(0, 7)
   const budget = settingsForBook(settings, book).finance?.budgets?.find(
     (b) => b.month === month && !b.category,
@@ -130,14 +130,29 @@ export function CardLayout({ parts }: { parts: Partial<Record<Slot, ReactNode>> 
   extra.flow = locked ? (
     '账本已锁定'
   ) : (
-    <div className="stack">
-      {tx.slice(0, 5).map((t) => (
-        <button key={t.id} className="between" onClick={() => navigate('family')}>
-          <span className="ellipsis">{t.name || t.category_id || '转账'}</span>
-          <b>{yuan(t.amount_minor)}</b>
-        </button>
-      ))}
+    <div className="home-flow">
+      {tx.slice(0, 5).map((t) => {
+        const day = occurredDay(t)
+        const label = transactionLabel(t)
+        return (
+          <button
+            key={t.id}
+            className="between"
+            title={'编辑 · ' + label}
+            onClick={() => open({ mode: 'money', record: t })}
+          >
+            <span className="ellipsis">{label}</span>
+            <small>
+              {day.slice(0, 4) === today().slice(0, 4) ? md(day) : day} · {types[t.type]}
+            </small>
+            <b>{amountText(t)}</b>
+          </button>
+        )
+      })}
       {!tx.length && '暂无流水'}
+      <button className="link" onClick={() => navigate('family')}>
+        查看全部流水
+      </button>
     </div>
   )
   extra.notes = (

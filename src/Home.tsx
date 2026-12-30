@@ -212,6 +212,59 @@ function CarryTask({ task, busy }: { task: Task; busy: boolean }) {
   )
 }
 
+// Keep one-off tasks reachable when a daily routine has many unfinished dates.
+// Only group instances of the same series, never unrelated tasks with the same name.
+function priorGroups(rows: Task[]) {
+  const series = new Map<string, Task[]>()
+  const groups: Task[][] = []
+  for (const task of rows) {
+    const key =
+      task.series_id && !task.due_date && JSON.stringify([task.series_id, task.title, task.project_id])
+    const group = key && series.get(key)
+    if (group) group.push(task)
+    else {
+      const next = [task]
+      groups.push(next)
+      if (key) series.set(key, next)
+    }
+  }
+  return groups
+}
+
+function RecentTime({ sessions, date }: { sessions: Session[]; date: string }) {
+  const { navigate } = useLife()
+  const recent = timeReport(sessions, [], { start: addDays(date, -7), end: date })
+  if (!recent.actual) return null
+  // Reuse the timeline's overlap and midnight rules for each day.
+  const source = recent.rows.map((r) => r.record)
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const day = addDays(date, -i - 1)
+    return { day, minutes: timeReport(source, [], period(day, 'day')).actual }
+  }).filter((d) => d.minutes > 0)
+  const peak = Math.max(...days.map((d) => d.minutes))
+  return (
+    <div className="recent-time">
+      <div className="between wrap">
+        <span>过去 7 天</span>
+        <strong>{duration(recent.actual)}</strong>
+      </div>
+      {days.map(({ day, minutes }) => (
+        <button
+          key={day}
+          className="row"
+          title={'查看 ' + day + ' 时间轴'}
+          onClick={() => navigate('time', '', '@time:day:' + day)}
+        >
+          <span>{md(day)}</span>
+          <progress aria-hidden="true" value={minutes} max={peak} />
+          <span>{duration(minutes)}</span>
+          <ChevronRight size={16} />
+        </button>
+      ))}
+    </div>
+  )
+}
+
 export function Home({
   input,
   setInput,
@@ -287,11 +340,17 @@ export function Home({
   const planned = todayRows(records, tasks, date)
   const completed = planned.filter((t) => t.status === 'completed').length
   const listed = (view ? groupsByDate[view] : planned).slice().sort(homeTaskOrder)
-  const shown = view ? listed.slice(0, filter?.limit ?? taskPageSize) : listed
+  const rows = history ? priorGroups(listed) : listed.map((t) => [t])
+  const shown = view ? rows.slice(0, filter?.limit ?? taskPageSize) : rows
   const priority = combined && !view ? pinnedTasks(records, date) : []
   const pinned = new Set(priority.map((t) => t.id))
-  const remaining = shown.filter((t) => !pinned.has(t.id))
-  const suggestions = !view && current && !planned.length ? prior.slice().sort(homeTaskOrder).slice(0, 3) : []
+  const remaining = shown.filter(([t]) => !pinned.has(t.id))
+  const suggestions =
+    !view && current && !planned.length
+      ? priorGroups(prior.slice().sort(homeTaskOrder))
+          .slice(0, 3)
+          .map((group) => group[0])
+      : []
   const deadlineIds = new Set(deadlines.map((t) => t.id))
   const tomorrow = addDays(date, 1)
   const grouped = groups(day.rows, 'area_id')
@@ -301,7 +360,7 @@ export function Home({
   ]
     .filter(Boolean)
     .join(' · ')
-  const time = () => navigate('time')
+  const time = () => navigate('time', '', '@time:day')
   const calendarLinked = !!money.settings.calendarIds.length
   const title = current ? '今日' : '当日'
   const next = current
@@ -425,7 +484,7 @@ export function Home({
                   setFilter(undefined)
                   const field = document.querySelector<HTMLInputElement>('#new-task')
                   if (field) field.focus()
-                  else navigate('tasks')
+                  else navigate('tasks', '', '@tasks:today')
                 }}
               />
               <Note
@@ -617,14 +676,32 @@ export function Home({
                     {priority.map(taskRow)}
                   </div>
                 )}
-                {remaining.map(taskRow)}
+                {remaining.map((group) =>
+                  group.length === 1 ? (
+                    taskRow(group[0])
+                  ) : (
+                    <details
+                      key={JSON.stringify([group[0].series_id, group[0].title, group[0].project_id])}
+                      className="carry-series"
+                    >
+                      <summary>
+                        <span className="ellipsis" title={group[0].title}>
+                          {group[0].title}
+                        </span>
+                        <small>重复任务 · {group.length} 次未完成</small>
+                        <ChevronRight aria-hidden="true" size={16} />
+                      </summary>
+                      {group.map(taskRow)}
+                    </details>
+                  ),
+                )}
 
-                {view && shown.length < listed.length && (
+                {view && shown.length < rows.length && (
                   <button
                     className="link"
                     onClick={() => setFilter({ date, view, limit: shown.length + taskPageSize })}
                   >
-                    查看更多 · 还有 {listed.length - shown.length} 件
+                    查看更多 · 还有 {rows.slice(shown.length).reduce((n, group) => n + group.length, 0)} 件
                   </button>
                 )}
               </div>
@@ -669,7 +746,7 @@ export function Home({
                         onClick={() => {
                           const task = tasks.find((t) => t.id === a.task_id)
                           if (task) open({ mode: 'task', task })
-                          else navigate('time')
+                          else time()
                         }}
                         title={a.title}
                         className={'agenda-line ' + (clock >= start && clock < end ? 'ongoing' : '')}
@@ -745,10 +822,13 @@ export function Home({
                   ))}
                 </div>
               ) : (
-                <div className="quiet compact">
-                  <CircleDashed />
-                  记录后可查看各领域用时
-                </div>
+                <>
+                  <div className="quiet compact">
+                    <CircleDashed />
+                    {title}暂无用时记录
+                  </div>
+                  {current && <RecentTime sessions={sessions} date={date} />}
+                </>
               )}
             </section>
           ),

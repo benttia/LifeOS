@@ -162,6 +162,51 @@
 .home-parts .activity {
   min-height: 0;
 }
+.recent-time {
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-3);
+  font-size: var(--caption);
+  font-variant-numeric: tabular-nums;
+}
+.recent-time .between {
+  margin-bottom: var(--space-2);
+  color: var(--muted);
+}
+.recent-time button {
+  width: 100%;
+  min-height: var(--control-height);
+  border-radius: var(--radius);
+}
+.recent-time button:hover {
+  background: var(--surface);
+  color: var(--sage);
+}
+.recent-time button span:first-child {
+  flex: 0 0 5.5em;
+  text-align: left;
+}
+.recent-time button span:last-of-type {
+  flex: 0 0 7em;
+  text-align: right;
+}
+@container boardCell (max-width: 276px) {
+  .recent-time progress {
+    display: none;
+  }
+  .recent-time button span:last-of-type {
+    margin-left: auto;
+  }
+}
+.recent-time progress {
+  flex: 1;
+  min-width: 0;
+  height: 6px;
+  accent-color: var(--sage);
+}
+.recent-time svg {
+  color: var(--muted);
+  flex: none;
+}
 @container dashboard (max-width: 850px) {
   .paper-note {
     grid-template-columns: minmax(0, 1fr);
@@ -314,6 +359,61 @@
 }
 .home .vb-cell[data-fixed] .vb-content > div[class^='slot-'] {
   height: auto;
+}
+.home .vb-cell[data-compact] .tasks {
+  padding-block: var(--space-3);
+}
+.home .vb-cell[data-compact] .tasks .quick-add {
+  margin-block: var(--space-2) 2px;
+}
+.home .vb-cell[data-compact] .tasks .task-row {
+  min-height: 50px;
+  padding-block: var(--space-1);
+}
+.home-flow .between {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  text-align: left;
+  padding: var(--space-2) var(--space-1);
+  row-gap: 2px;
+  border-bottom: 1px solid var(--line);
+}
+.home-flow .between:hover {
+  background: var(--surface);
+}
+.home-flow small {
+  color: var(--muted);
+}
+.home-flow b {
+  grid-area: 1 / 2 / 3 / 3;
+  font-variant-numeric: tabular-nums;
+}
+.home-flow .link {
+  margin-top: var(--space-1);
+}
+.carry-series summary {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-height: 48px;
+  cursor: pointer;
+  font-weight: 500;
+}
+.carry-series summary::-webkit-details-marker {
+  display: none;
+}
+.carry-series summary small {
+  color: var(--muted);
+  margin-left: auto;
+  flex: none;
+}
+.carry-series summary svg {
+  flex: none;
+  color: var(--sage);
+}
+.carry-series[open] summary svg {
+  transform: rotate(90deg);
 }
 .home .agenda-line {
   padding-top: 10px;

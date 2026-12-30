@@ -25,7 +25,8 @@ function useRows() {
   return useMemo(() => {
     const inScope = scopeToSpace(records, spaceId)
     const projects = active(records, 'project').filter(
-      (p) => !p.archived && (!spaceId || p.space_id === spaceId),
+      (p) =>
+        !p.archived && (!spaceId || p.space_id === spaceId) && spaceVisible(records, p.space_id, 'tasks'),
     )
     const archived = new Set(
       active(records, 'project')
@@ -73,6 +74,7 @@ export function TaskDeck({
           skipped = t.status === 'cancelled'
         const plan = items.find((i) => i.task_id === t.id && i.kind === 'plan')
         const detail = [
+          skipped ? '已跳过' : null,
           t.planned_date ? md(t.planned_date) : '待安排',
           t.start_time,
           t.start_time && t.planned_minutes ? t.planned_minutes + ' 分钟' : null,
@@ -112,6 +114,7 @@ export function TaskDeck({
                   (skipped ? (
                     <button
                       className="link"
+                      title={'撤销跳过 · ' + t.title}
                       disabled={busy}
                       onClick={() => run(() => save(revise(t, { status: 'planned' })))}
                     >
@@ -337,8 +340,11 @@ export function taskBoardRows(records: Entry[], project: string) {
 }
 export function TaskBoard({ show }: { show: () => void }) {
   const { date, setDate, open, spaceId, navigate } = useLife()
-  const { rows } = useRows()
+  const { tasks, rows } = useRows()
   const selected = rows.filter((t) => t.planned_date === date).sort(executionOrder)
+  const skipped = tasks.filter(
+    (t) => t.planned_date === date && t.status === 'cancelled' && t.repeat && t.repeat !== 'none',
+  )
   const { total, done, value } = ratio(selected)
   const pending = rows.filter((t) => t.status !== 'completed')
   const overdue = pending.filter((t) => t.due_date && t.due_date < date)
@@ -361,7 +367,7 @@ export function TaskBoard({ show }: { show: () => void }) {
     {
       id: 'today',
       title: '当日任务',
-      content: <TaskDeck rows={selected} empty="这一天还没有安排，去项目中添加任务。" />,
+      content: <TaskDeck rows={[...selected, ...skipped]} empty="这一天还没有安排，去项目中添加任务。" />,
       h: 280,
     },
     { id: 'week', title: '本周任务分布', content: <Week rows={rows} /> },

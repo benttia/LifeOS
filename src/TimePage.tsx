@@ -160,7 +160,11 @@ function Entries({
             <small>
               {md(shanghai(Date.parse(item.start_at)))} · {item.kind === 'event' ? '日历安排' : '任务计划'} ·{' '}
               {item.area_id || '待分类'}
-              {item.task_id && names.has(item.task_id) && ' · ' + names.get(item.task_id)}
+              {item.kind === 'plan' && item.status === 'completed' && ' · 已完成'}
+              {item.task_id &&
+                names.has(item.task_id) &&
+                names.get(item.task_id) !== item.title &&
+                ' · ' + names.get(item.task_id)}
             </small>
           </div>
           <span>{slotName(item)}</span>
@@ -240,11 +244,17 @@ function Timeline({ date, clock, report, save, open, running, tasks, links, item
           const draggable = item.kind === 'plan' && !move.busy && item.start_at.slice(0, 10) === date
           const live = item.kind === 'session' && isRunning(item)
           const task = item.kind === 'plan' ? taskOf(item) : undefined
+          const done = item.kind === 'plan' && (item.status === 'completed' || task?.status === 'completed')
           return (
             <Fragment key={item.id}>
               <button
-                data-action={(!!task && task.status !== 'completed') || undefined}
-                className={'t-event' + (warning ? ' t-anomaly' : '') + (live ? ' t-ticking' : '')}
+                data-action={(!!task && !done) || undefined}
+                className={
+                  't-event' +
+                  (done ? ' done' : '') +
+                  (warning ? ' t-anomaly' : '') +
+                  (live ? ' t-ticking' : '')
+                }
                 style={{
                   ...tagStyle(item.area_id || ''),
                   top,
@@ -274,6 +284,7 @@ function Timeline({ date, clock, report, save, open, running, tasks, links, item
                   {item.kind === 'event' && <CalendarClock size={12} />}
                   {warning && <CircleAlert size={12} />}
                   {live && <Timer size={12} />}
+                  {done && '✓ '}
                   {item.title}
                 </strong>
                 {h >= 37 && <small>{resize?.id === item.id ? '至 ' + hm(resize.end) : label}</small>}
@@ -338,7 +349,7 @@ function Timeline({ date, clock, report, save, open, running, tasks, links, item
                     />
                   )}
               </button>
-              {task && item.kind === 'plan' && task.status !== 'completed' && (
+              {task && item.kind === 'plan' && !done && (
                 <button
                   className="t-play"
                   aria-label={'开始专注 · ' + task.title}
@@ -1017,10 +1028,10 @@ export function TimePage(
   return (
     <div className="time-page">
       {props.board ? (
-        <Analytics {...props} open={inspect} />
+        <Analytics {...props} setDate={props.browseDate} open={inspect} />
       ) : (
         <>
-          <ScheduleBar {...props} mode={mode} setMode={setMode} />
+          <ScheduleBar {...props} setDate={props.browseDate} mode={mode} setMode={setMode} />
           {mode === 'day' && (
             <>
               <Timeline key={date} {...props} report={report} open={inspect} />
@@ -1036,6 +1047,7 @@ export function TimePage(
                   .map((p) => {
                     const plan = p.item as Plan
                     const task = tasks.find((t) => t.id === plan.task_id)
+                    const done = plan.status === 'completed' || task?.status === 'completed'
                     const first = report.rows.find((r) => r.record.plan_id === plan.id)
                     const early = first?.record.start_at ? minutes(first.record.start_at, plan.start_at) : 0
                     return (
@@ -1046,9 +1058,10 @@ export function TimePage(
                         <small>
                           {slotName(plan)}{' '}
                           {early ? (early > 0 ? ' · 提前 ' : ' · 推迟 ') + duration(Math.abs(early)) : ''} ·{' '}
-                          {p.recorded ? '实际 ' + duration(p.spent) : '尚无记录'}
+                          {done && '已完成 · '}
+                          {p.recorded ? '实际 ' + duration(p.spent) : done ? '未记录用时' : '尚无记录'}
                         </small>
-                        {task && task.status !== 'completed' && (
+                        {task && !done && (
                           <button className="link" onClick={() => startFocus(task, plan)}>
                             开始专注
                           </button>

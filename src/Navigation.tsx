@@ -318,7 +318,7 @@ export function Sidebar({ page, lib, spaces, onSearch, selectDay }: SidebarProps
         <Modal title="日历速览" dismissOnBackdrop onClose={() => showCalendar(false)}>
           <MiniMonth
             date={date}
-            timeScope={page === 'time' ? spaceId : undefined}
+            timeScope={page === 'time' || page === 'timeBoard' ? spaceId : undefined}
             select={(d) => {
               showCalendar(false)
               selectDay(d)

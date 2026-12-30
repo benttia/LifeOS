@@ -15,7 +15,7 @@ import {
   Download,
 } from 'lucide-react'
 import { useLife, exportText } from './life'
-import { active, now, type Journal } from './model'
+import { active, now, today, type Journal } from './model'
 import { ancestors, folders, keysFor } from './privacy'
 import { blankJournal } from './daily/rules'
 import { Modal, useAction } from './ui'
@@ -44,7 +44,7 @@ export function Notes() {
   const books = folders(settings)
   const all = active(records, 'journal').filter((j) => !spaceId || j.space_id === spaceId)
   const [folder, pick] = useState('')
-  const [id, select] = useState(focusId || all.find((n) => n.date === date)?.id || '')
+  const [id, select] = useState(focusId || '')
   const [draft, set] = useState<Journal>()
   const [q, query] = useState('')
   const [mode, view] = useState<'edit' | 'preview' | 'both'>('edit')
@@ -55,6 +55,7 @@ export function Notes() {
   const [problem, warn] = useState('')
   const [saving, pending] = useState(false)
   const savingRef = useRef(false)
+  const editRevision = useRef(0)
   const file = useRef<HTMLInputElement>(null)
   const focusNew = useRef(false)
   useLayoutEffect(() => {
@@ -77,6 +78,7 @@ export function Notes() {
   }
   visit()
   const lockedFolder = (f: string) => ancestors(settings, f).find(isLocked)
+  const keyword = q.trim().toLowerCase()
   const rows = all
     .filter(
       (j) =>
@@ -84,9 +86,16 @@ export function Notes() {
           (folder === '*'
             ? j.favorite
             : ancestors(settings, j.folder_id || 'daily').includes('folder:' + folder))) &&
-        [j.title, j.body, j.date, ...j.tags].join(' ').toLowerCase().includes(q.toLowerCase()),
+        (!keyword || [j.title, j.body, j.date, ...j.tags].join(' ').toLowerCase().includes(keyword)),
     )
     .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.updated_at.localeCompare(a.updated_at))
+  // Never silently turn an older entry into today's writing surface.
+  useLayoutEffect(() => {
+    if (id || draft || keyword || !rows.length) return
+    const first = rows.find((n) => n.date === date) || rows[0]
+    select(first.id)
+    view(first.date === date ? 'edit' : 'preview')
+  }, [id, draft, keyword, rows, date])
   const hidden = lockableNotes.filter(
     (n) => (!folder || folder === n.folder) && !lockedFolder(n.folder) && !!n.gate,
   )
@@ -97,6 +106,7 @@ export function Notes() {
   const tasks = active(records, 'task').filter((t) => !note?.project_id || t.project_id === note.project_id)
   const change = (patch: Partial<Journal>) => {
     if (note) {
+      editRevision.current++
       warn('')
       set({ ...note, ...patch })
     }
@@ -106,6 +116,7 @@ export function Notes() {
     if (savingRef.current) return false
 
     savingRef.current = true
+    const revision = editRevision.current
     pending(true)
     try {
       if (saved && saved.updated_at !== draft.updated_at)
@@ -142,7 +153,9 @@ export function Notes() {
             : latest,
       )
       warn('')
-      return true
+      // Keep the editor on this note if the user continued typing during a slow write.
+      // The newer draft will autosave before another navigation can replace it.
+      return revision === editRevision.current
     } catch (e) {
       warn(e instanceof Error ? e.message : String(e))
       return false
@@ -188,19 +201,16 @@ export function Notes() {
     if (gate) unlockItem(gate, done)
     else done()
   }
-  async function add(text = '', title = '') {
-    const dest = currentBook?.id || 'general'
+  async function add(text = '', title = '', daily = false) {
+    const dest = daily ? 'daily' : currentBook?.id || 'general'
+    const day = daily ? today() : date
     const gate = lockedFolder(dest)
     if (!(await flush())) return
     const createNote = () => {
       focusNew.current = true
-      const j = makeNote(
-        date,
-        spaceId,
-        dest,
-        title || (dest === 'daily' ? date + ' 日记' : '未命名笔记'),
-        text,
-      )
+      const j = makeNote(day, spaceId, dest, title || (dest === 'daily' ? day + ' 日记' : '未命名笔记'), text)
+      if (daily) pick(dest)
+      else if (folder === '*') j.favorite = true
       select(j.id)
       set(j)
       view('edit')
@@ -404,12 +414,18 @@ export function Notes() {
           <input
             className="nb-title"
             aria-label="笔记标题"
+            readOnly={mode === 'preview'}
             value={note.title}
             onChange={(e) => change({ title: e.target.value })}
           />
           <div className="row wrap muted">
             <span>{note.date}</span>
             <span>{books.find((f) => f.id === (note.folder_id || 'daily'))?.title}</span>
+            {mode === 'preview' && note.date !== today() && (!folder || folder === 'daily') && (
+              <button className="link" onClick={() => add('', '', true)}>
+                写今日日记
+              </button>
+            )}
             {protectedBy.length > 0 && (
               <button
                 className="link"
@@ -585,16 +601,25 @@ export function Notes() {
             <Modal title="历史版本" onClose={() => versions(false)}>
               <div className="stack">
                 {!note.versions?.length && <p>编辑后自动保留最近 30 个版本。</p>}
-                {note.versions?.map((v) => (
-                  <details key={v.at}>
+                {note.versions?.map((v, i) => (
+                  <details key={v.at + ':' + i}>
                     <summary>
                       {v.at.slice(0, 16).replace('T', ' ')} · {v.title}
                     </summary>
                     <pre style={{ whiteSpace: 'pre-wrap' }}>{v.body}</pre>
                     <button
                       className="btn"
+                      disabled={saving || (note.body === v.body && note.title === v.title)}
                       onClick={() => {
-                        change({ body: v.body, title: v.title })
+                        // Restoring deserves its own checkpoint even inside the autosave window.
+                        change({
+                          body: v.body,
+                          title: v.title,
+                          versions: [
+                            { title: note.title, body: note.body, at: now() },
+                            ...(note.versions || []),
+                          ].slice(0, 30),
+                        })
                         versions(false)
                       }}
                     >

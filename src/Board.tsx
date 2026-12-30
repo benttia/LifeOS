@@ -29,6 +29,8 @@ import {
   Undo2,
   Redo2,
   Rows3,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react'
 import { useLife } from './life'
 import { now } from './model'
@@ -83,7 +85,13 @@ function BoardCanvas({ id, cards, children }: BoardProps) {
       notify('布局已保存')
     })
   }
-  const { grid, columns, tiles, preview, apply, reorder, begin } = useBoardGrid(layout, !!draft, set)
+  // Expanding is a reading preference for this visit. Saved pixel heights and
+  // the editor's undo stack always use the original cells.
+  const [expanded, expand] = useState<string>()
+  const [clipped, setClipped] = useState<string[]>([])
+  const display =
+    !draft && expanded ? layout.map((c) => (c.id === expanded ? { ...c, h: undefined } : c)) : layout
+  const { grid, columns, tiles, preview, apply, reorder, begin } = useBoardGrid(display, !!draft, set)
   const available = cards.filter((c) => !layout.some((x) => x.id === c.id))
   const active = config && cards.find((c) => c.id === config.id)
   const originalHeight = layout.find((c) => c.id === config?.id)?.h
@@ -93,17 +101,36 @@ function BoardCanvas({ id, cards, children }: BoardProps) {
   // Card content can change without a window resize, e.g. after a filter change.
   useLayoutEffect(() => {
     const node = grid.current
-    if (!node || draft) return
+    if (!node) return
+    if (draft) {
+      expand(undefined)
+      return
+    }
     const areas = Array.from(node.querySelectorAll<HTMLElement>('.vb-content, .task-list, .agenda-list'))
     const measure = () => {
+      const overflow = new Set<string>()
       for (const area of areas) {
         const style = getComputedStyle(area)
+        const scrollY = area.scrollHeight - area.clientHeight
+        const vertical = scrollY > 1 && ['auto', 'scroll'].includes(style.overflowY)
         const scrollable =
-          (area.scrollHeight > area.clientHeight + 1 && ['auto', 'scroll'].includes(style.overflowY)) ||
+          vertical ||
           (area.scrollWidth > area.clientWidth + 1 && ['auto', 'scroll'].includes(style.overflowX))
         if (scrollable) area.tabIndex = 0
         else area.removeAttribute('tabindex')
+        if (vertical) {
+          const cell = area.closest<HTMLElement>('.vb-cell')!
+          // A footer consumes part of a fixed card. Ignore its own height
+          // so it goes away as soon as all content would fit without it.
+          const footer = area.classList.contains('vb-content')
+            ? area.querySelector<HTMLElement>(':scope > .vb-fold')
+            : null
+          if (scrollY > (footer?.offsetHeight || 0) + 1) overflow.add(cell.dataset.cell!)
+        }
       }
+      setClipped((old) =>
+        old.length === overflow.size && old.every((k) => overflow.has(k)) ? old : [...overflow],
+      )
     }
     measure()
     const observer = new ResizeObserver(measure)
@@ -112,7 +139,7 @@ function BoardCanvas({ id, cards, children }: BoardProps) {
       for (const child of area.children) if (!child.matches('.task-row,.agenda-line')) observer.observe(child)
     }
     return () => observer.disconnect()
-  }, [draft, cards, grid])
+  }, [draft, cards, grid, expanded, clipped])
   const actions = (
     <div className={'vboard-actions row wrap' + (draft ? ' vb-edit-tools' : '')}>
       {!draft && children}
@@ -219,7 +246,7 @@ function BoardCanvas({ id, cards, children }: BoardProps) {
             </strong>
           </div>
         )}
-        {layout.map((c, i) => {
+        {display.map((c, i) => {
           const { id: key, w, h } = c
           const tile = tiles.find((t) => t.id === key)!
           const card = cards.find((c) => c.id === key)
@@ -229,6 +256,8 @@ function BoardCanvas({ id, cards, children }: BoardProps) {
               key={key}
               data-cell={key}
               data-fixed={h ? true : undefined}
+              data-compact={h && h < 272 ? true : undefined}
+              data-expanded={!draft && expanded === key ? true : undefined}
               data-x={tile.x}
               data-y={tile.y}
               data-rows={tile.rows}
@@ -318,6 +347,37 @@ function BoardCanvas({ id, cards, children }: BoardProps) {
                     <h2>{card.title}</h2>
                   ))}
                 {card.content}
+                {!draft && (expanded === key || clipped.includes(key)) && (
+                  <button
+                    className="link vb-fold"
+                    aria-expanded={expanded === key}
+                    aria-label={(expanded === key ? '收起' : '展开') + card.title}
+                    onClick={(e) => {
+                      const cell = e.currentTarget.closest<HTMLElement>('.vb-cell')!
+                      const closing = expanded === key
+                      expand(closing ? undefined : key)
+                      requestAnimationFrame(() => {
+                        const rect = cell.getBoundingClientRect()
+                        if (rect.top < 0 || rect.bottom > window.innerHeight)
+                          cell.scrollIntoView({
+                            block: rect.height > window.innerHeight ? 'start' : 'nearest',
+                          })
+                      })
+                    }}
+                  >
+                    {expanded === key ? (
+                      <>
+                        <ChevronUp />
+                        收起
+                      </>
+                    ) : (
+                      <>
+                        <ChevronDown />
+                        展开查看
+                      </>
+                    )}
+                  </button>
+                )}
               </div>
               {draft && (
                 <>

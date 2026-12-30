@@ -33,6 +33,8 @@ import { MonthAudit } from './MonthAudit'
 import { calendarYear, LedgerDates, type DateFilter } from './LedgerDates'
 import { BudgetPanel, Defaults, StatementCheck, Templates } from './Tools'
 import {
+  amountText,
+  transactionLabel,
   billFor,
   categories,
   categoryShare,
@@ -91,11 +93,6 @@ function interval(start: string, end: string, showYear = false) {
   return (showYear ? first + '年 · ' : '') + md(start) + ' – ' + md(end)
 }
 
-function label(r: Transaction) {
-  if (r.name?.trim()) return r.name
-  if (repayment(r)) return '信用卡还款'
-  return r.merchant || r.note || r.category_id || types[r.type]
-}
 function accountText(r: Transaction, settings: Settings) {
   if (r.type === 'transfer' && r.target_account_id)
     return displayAccount(settings, r.account_id) + ' → ' + displayAccount(settings, r.target_account_id)
@@ -104,11 +101,6 @@ function accountText(r: Transaction, settings: Settings) {
       ? displayAccount(settings, r.account_id)
       : bookName(settings, fundingBook(r)) + '代付'
   return [account, r.channel_id].filter(Boolean).join(' · ')
-}
-
-function amountText(r: Transaction) {
-  const sign = r.type === 'expense' ? '−' : r.type === 'transfer' ? '' : '+'
-  return sign + yuan(r.amount_minor)
 }
 
 function transactionTime(r: Transaction) {
@@ -204,7 +196,7 @@ function Entry({
 }) {
   const { settings } = useLife()
   const Icon = icons[r.type]
-  const main = label(r)
+  const main = transactionLabel(r)
   const detail = [
     types[r.type],
     bookOf(r) !== currentBook(settings) ? '归入' + bookName(settings, bookOf(r)) : null,
@@ -307,13 +299,15 @@ function LedgerPage(props: PageProps) {
   const [changesOnly, limitToChanges] = useState(false)
   // Month ends are not reversible when stepping from the clamped February date.
   const [journey, setJourney] = useState<{ anchor: string; offset: number; last: string }>()
-  const [flow, setFlow] = useState<Flow>('expense')
+  const [selectedFlow, setFlow] = useState<Flow>(jump?.filter === 'income' ? 'income' : 'expense')
   const [history, setHistory] = useState(!!jump)
   const [dates, setDates] = useState<DateFilter | undefined>(jump?.range)
   const [lastImport, setLastImport] = useState<Set<string>>()
   const [importOnly, setImportOnly] = useState(false)
   const [filter, setFilter] = useState<Filter>(jump?.filter || 'all')
-  const [category, setCategory] = useState(jump?.category || '')
+  const [category, setCategory] = useState<{ names: string[]; direction?: 'income' | 'net' } | undefined>(
+    () => (jump?.categories?.length ? { names: jump.categories } : undefined),
+  )
   const [account, setAccount] = useState('')
   const [search, setSearch] = useState('')
   const [page, setPage] = useState<number | { day: string }>(1)
@@ -350,7 +344,8 @@ function LedgerPage(props: PageProps) {
       .filter((r) => {
         if (importOnly && !lastImport?.has(r.id)) return false
         if (!rowMatches(r, filter)) return false
-        if (category && (r.category_id || '待分类') !== category) return false
+        if (category && !category.names.includes(r.category_id || '待分类')) return false
+        if (category?.direction && !rowMatches(r, category.direction)) return false
         if (
           account &&
           (fundingBook(r) !== book || (r.account_id !== account && r.target_account_id !== account))
@@ -370,7 +365,7 @@ function LedgerPage(props: PageProps) {
           (r.amount_minor / 100).toFixed(2),
           transactionTime(r),
           types[r.type],
-          label(r),
+          transactionLabel(r),
         ]
           .join(' ')
           .toLowerCase()
@@ -398,7 +393,8 @@ function LedgerPage(props: PageProps) {
     lastImport,
     book,
   ])
-  const groups = categories(history ? list : current, flow)
+  const flow = showBill && !history ? 'expense' : selectedFlow
+  const groups = categories(list, flow)
   const max = Math.max(1, ...groups.map((row) => Math.abs(row.amount)))
   const pages = Math.max(1, Math.ceil(list.length / pageSize))
   // Resolve an audit jump against the destination month's filtered order.
@@ -419,7 +415,7 @@ function LedgerPage(props: PageProps) {
   function clearFilters() {
     setDates(undefined)
     setSearch('')
-    setCategory('')
+    setCategory(undefined)
     setAccount('')
     setFilter('all')
     setPage(1)
@@ -444,7 +440,7 @@ function LedgerPage(props: PageProps) {
     returnTo('')
     scope(false)
     setPeriod(nextPeriod)
-    setFlow('expense')
+    setFlow(filter === 'income' || category?.direction === 'income' ? 'income' : 'expense')
     if (date !== nextDate) onDate(nextDate)
   }
   function step(delta: number) {
@@ -466,12 +462,17 @@ function LedgerPage(props: PageProps) {
     selectAuditDay(day)
   }
   function drill(next: Filter, group = '', toBill = false) {
-    clearFilters()
-    if (history && !toBill) {
-      setHistory(true)
-      setDates(dates)
+    if (group && (next === 'income' || next === 'net')) {
+      // The bars already reflect the active filters. Drilling into one must
+      // narrow that result, including when a channel contains both directions.
+      setCategory({ names: [group], direction: next })
       setPage(1)
-    } else scope(false)
+    } else {
+      clearFilters()
+      scope(false)
+      setFilter(next)
+      setFlow(next === 'income' ? 'income' : 'expense')
+    }
     if (toBill) {
       setJourney(undefined)
       setAuditRange(undefined)
@@ -479,10 +480,7 @@ function LedgerPage(props: PageProps) {
       limitToChanges(false)
       limitToYear('')
       setPeriod('bill')
-      setFlow('expense')
     }
-    setFilter(next)
-    setCategory(group)
     requestAnimationFrame(() => {
       ledger.current?.focus({ preventScroll: true })
       ledger.current?.scrollIntoView({ block: 'start' })
@@ -638,7 +636,7 @@ function LedgerPage(props: PageProps) {
                   {importOnly ? '返回全部流水' : '仅看本次导入'}
                 </button>
               )}
-              {!showBill && list.some(spending) && (
+              {(!showBill || history) && list.some(spending) && (
                 <button className="link" onClick={() => setPanel('move')}>
                   调整所属账本
                 </button>
@@ -686,8 +684,11 @@ function LedgerPage(props: PageProps) {
               aria-label="流水类型"
               onChange={(e) => {
                 setPage(1)
-                setCategory('')
-                setFilter(e.target.value as Filter)
+                setCategory(undefined)
+                const next = e.target.value as Filter
+                setFilter(next)
+                if (next === 'income') setFlow('income')
+                if (['expense', 'net', 'refund', 'pending', 'done'].includes(next)) setFlow('expense')
               }}
             >
               {(Object.keys(ledgers) as Filter[]).map((key) => (
@@ -741,12 +742,18 @@ function LedgerPage(props: PageProps) {
                 {category && (
                   <button
                     className="m-chip"
+                    title={'取消筛选 · ' + category.names.join('、')}
                     onClick={() => {
                       setPage(1)
-                      setCategory('')
+                      setCategory(undefined)
                     }}
                   >
-                    {category}
+                    {category.direction &&
+                      category.direction !== filter &&
+                      ledgers[category.direction] + ' · '}
+                    {category.names.length === 1
+                      ? category.names[0]
+                      : '其余 ' + category.names.length + ' 类'}
                     <X size={13} />
                   </button>
                 )}
@@ -875,7 +882,7 @@ function LedgerPage(props: PageProps) {
           <section className="card m-breakdown">
             <header className="m-head">
               <h2>{flow === 'expense' ? '支出去向' : '收入来源'}</h2>
-              {!showBill && (
+              {(!showBill || history) && (
                 <div className="m-segments">
                   {(['expense', 'income'] as Flow[]).map((key) => (
                     <button key={key} aria-pressed={flow === key} onClick={() => setFlow(key)}>

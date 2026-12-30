@@ -89,6 +89,16 @@ export const repayment = (t: Transaction) => t.type === 'transfer' && t.target_a
 export const spending = (t: Transaction) => t.type === 'expense' || t.type === 'refund'
 export const cardFlow = (t: Transaction) => (spending(t) && t.account_id === 'credit') || repayment(t)
 
+export function transactionLabel(r: Transaction) {
+  if (r.name?.trim()) return r.name
+  if (repayment(r)) return '信用卡还款'
+  return r.merchant || r.note || r.category_id || types[r.type]
+}
+export function amountText(r: Transaction) {
+  const sign = r.type === 'expense' ? '−' : r.type === 'transfer' ? '' : '+'
+  return sign + yuan(r.amount_minor)
+}
+
 export function inRange(records: Transaction[], { start, end }: Range, billOnly = false) {
   return records.filter((t) => {
     const date = occurredDay(t)

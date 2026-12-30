@@ -354,6 +354,14 @@ function habitTask(task: Task, habit: Habit | undefined, day: string): Task | un
 }
 export function projectSchedule(raw: Entry[], date: string, range?: { start: string; end: string }): Entry[] {
   const records = includeProjects(raw)
+  // A disabled workspace keeps its saved rows and habit history, but shouldn't
+  // fill the calendar and task picker with new pending occurrences.
+  const inactive = new Set(
+    active(records, 'space')
+      .filter((s) => !s.enabled || !s.modules.includes('tasks'))
+      .map((s) => s.id),
+  )
+  const storedTasks = new Set(raw.filter((e) => e.kind === 'task').map((t) => t.id))
   const projections: Entry[] = []
   const existing = new Set(records.map((e) => e.id))
   const completed = new Map<string, string[]>()
@@ -418,14 +426,15 @@ export function projectSchedule(raw: Entry[], date: string, range?: { start: str
     const source = row
     const habit = habits.get(row.legacy_habit || '')
     const rule = row.series
+    const suspended = inactive.has(rule?.template.space_id || '')
     if (!rule || !habit) result.push(row)
-    else {
+    else if (!suspended || storedTasks.has(row.id) || habit.logs[rule.anchor]) {
       const initial =
         (occurs(rule, rule.anchor) || habit.logs[rule.anchor]) && habitTask(row, habit, rule.anchor)
       if (initial) result.push(initial)
       else result.push({ ...row, status: 'cancelled' })
     }
-    if (!rule || archived.has(rule.template.project_id || '')) continue
+    if (!rule || archived.has(rule.template.project_id || '') || (suspended && !habit)) continue
     const limit =
       rule.stop === 'completed'
         ? completed
@@ -457,6 +466,7 @@ export function projectSchedule(raw: Entry[], date: string, range?: { start: str
       }
     }
     for (const day of dates) {
+      if (suspended && !habit?.logs[day]) continue
       if (day === rule.anchor || (limit && day > limit) || (!occurs(rule, day) && !habit?.logs[day])) continue
       const id = (rule.key || source.id) + '~' + day
       if (existing.has(id) || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(day)) continue

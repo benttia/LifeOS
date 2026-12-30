@@ -16,6 +16,7 @@ import {
   occurredDay,
   posted,
   totals,
+  transactionLabel,
   types,
   yuan,
   type Range,
@@ -48,7 +49,7 @@ export type LedgerJump = {
   range: Range
   book: string
   filter: 'all' | 'income' | 'net' | 'expense'
-  category?: string
+  categories?: string[]
 }
 export function readJump(focus: string, id: string): LedgerJump | undefined {
   if (!focus.startsWith('ledger?')) return
@@ -174,11 +175,11 @@ export function MoneyDashboard({ records, settings, onEdit, date, onDate }: Mone
   const due = settings.finance?.templates?.filter(
     (t) => (!spaceId || t.fields.space_id === spaceId) && t.next && t.next <= today(),
   )
-  const jump = (filter: LedgerJump['filter'] = 'all', category?: string, period: Range = range) => {
+  const jump = (filter: LedgerJump['filter'] = 'all', categories?: string[], period: Range = range) => {
     const target: LedgerJump = {
       book,
       filter,
-      category,
+      categories,
       range: { start: period.start, end: period.end },
     }
     navigate('family', spaceId, 'ledger?' + JSON.stringify(target))
@@ -244,7 +245,9 @@ export function MoneyDashboard({ records, settings, onEdit, date, onDate }: Mone
     {
       id: 'trend',
       title: '收支趋势',
-      content: <Trend scale={scale} records={current} range={range} open={(t) => jump('all', '', t)} />,
+      content: (
+        <Trend scale={scale} records={current} range={range} open={(t) => jump('all', undefined, t)} />
+      ),
     },
     {
       id: 'categories',
@@ -268,7 +271,7 @@ export function MoneyDashboard({ records, settings, onEdit, date, onDate }: Mone
             {groups.map((g, i) => (
               <button
                 key={i}
-                onClick={() => jump('net', i < 6 ? g.name : '')}
+                onClick={() => jump('net', i < 6 ? [g.name] : byCategory.slice(6).map((row) => row.name))}
                 title={g.name + ' · ' + yuan(g.amount)}
               >
                 <i style={{ background: palette[i] }} />
@@ -293,13 +296,9 @@ export function MoneyDashboard({ records, settings, onEdit, date, onDate }: Mone
             .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))
             .slice(0, 5)
             .map((t) => (
-              <button
-                key={t.id}
-                onClick={() => onEdit(t)}
-                title={t.name || t.merchant || t.category_id || types[t.type]}
-              >
+              <button key={t.id} onClick={() => onEdit(t)} title={transactionLabel(t)}>
                 <small>{occurredDay(t).slice(5)}</small>
-                <span className="ellipsis">{t.name || t.merchant || t.category_id || types[t.type]}</span>
+                <span className="ellipsis">{transactionLabel(t)}</span>
                 <b>
                   {types[t.type]} {yuan(t.amount_minor)}
                 </b>

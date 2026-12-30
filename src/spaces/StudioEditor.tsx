@@ -199,6 +199,7 @@ export function StudioEditor({ space, initial, draft, recovery, close }: Props) 
       saved = { ...old, deleted_at: now() }
       if (old.type === '选题') updated = removeTopic(updated, old.id, move || undefined)
     } else {
+      if (topic && note.project_id) note.project_id = note.project_id.trim()
       saved = work ? preparePublication(note, old) : note
       validateNote(space, saved)
       if (work) {
@@ -220,10 +221,17 @@ export function StudioEditor({ space, initial, draft, recovery, close }: Props) 
         throw Error('主选题已移除，请重新选择或留空。')
     }
     const changes = publicationEdits(active(records, 'goal'), saved, old)
+    // Topic tasks are only created on submit. Use the final project selection
+    // even if it changed after the task was added to the draft.
+    const tasks = topic
+      ? queue.map((q) =>
+          q.previous ? q : { ...q, next: { ...q.next, project_id: saved.project_id || null } },
+        )
+      : queue
     await save(
       writeSpaceNote(updated, saved),
       ...changes,
-      ...(removing ? [] : checkedQueue(queue, active(records, 'task'))),
+      ...(removing ? [] : checkedQueue(tasks, active(records, 'task'))),
     )
     notify(removing ? '记录已移除' : changes.length ? '记录和目标已更新' : '记录已保存')
     close(saved)

@@ -4,7 +4,7 @@ import { useLife } from '../life'
 import { PageToolbar } from '../PageLayout'
 import { active, addDays, base, moveMonth, now, today } from '../model'
 import { Modal, useAction } from '../ui'
-import { accountName, occurredDay, posted, types, yuan } from './finance'
+import { accountName, occurredDay, posted, transactionLabel, yuan } from './finance'
 import { balanceSheet, configured, parseBalance, withFinance } from './household'
 import type { Account } from './types'
 import { bookName, currentBook, fundingBook, listBooks, settingsForBook } from './books'
@@ -337,7 +337,7 @@ export function StatementPage({ initialDate }: { initialDate: string }) {
               .map((t) => (
                 <div className="between" key={t.id}>
                   <span>
-                    {occurredDay(t)} · {t.name || t.merchant || types[t.type]}
+                    {occurredDay(t)} · {transactionLabel(t)}
                   </span>
                   <b>
                     {t.type === 'expense' || (t.type === 'transfer' && t.account_id === history.id)

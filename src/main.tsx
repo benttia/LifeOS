@@ -190,9 +190,9 @@ function Workspace({ lib: raw }: { lib: Library }) {
     if (d !== date && canLeave(() => setDate(d, preview))) {
       access.hide()
       // Browsing an old session must not backdate the next entry on the workbench.
-      if (page === 'time' && !review && d === workingDay) showDetailDay('')
-      else if (preview || detailDay || page === 'money' || page === 'family' || page === 'journal')
-        showDetailDay(d)
+      const browsing = page === 'time' || page === 'timeBoard' || page === 'money' || page === 'family'
+      if (browsing && !review && d === workingDay) showDetailDay('')
+      else if (preview || detailDay || browsing || page === 'journal') showDetailDay(d)
       else changeDay(d)
     }
   }
@@ -268,7 +268,7 @@ function Workspace({ lib: raw }: { lib: Library }) {
   }
   function selectDay(d: string) {
     access.hide()
-    if (page !== 'time') return navigate('home', '', '', d)
+    if (page !== 'time' && page !== 'timeBoard') return navigate('home', '', '', d)
     setDate(d)
   }
   const [desktopVisit, markVisit] = useState(0)
@@ -281,12 +281,24 @@ function Workspace({ lib: raw }: { lib: Library }) {
       changeDay(desktopDay)
       markVisit((n) => n + 1)
     }
-    if (p !== 'reports' || !detailDay || trail) setReview(undefined)
+    // The two tabs in a section share a browsing date. Neither should silently
+    // change the date used for new entries back on the workbench.
+    const sibling =
+      page !== p &&
+      sectionFor(page).pages.includes(p) &&
+      (page === 'time' || page === 'timeBoard' || page === 'money' || page === 'family') &&
+      spaceId === id &&
+      !desktopDay &&
+      !fromSearch &&
+      (!focus || focus.startsWith('ledger?'))
+    if (!sibling && (p !== 'reports' || !detailDay || trail)) setReview(undefined)
     // Widening a workspace view keeps the displayed period, never the workspace filter.
     const widening = page === p && spaceId && !id && !desktopDay && !fromSearch
-    if (p === 'journal' && focus) {
+    if (p === 'time' && /^@time:day:\d{4}-\d\d-\d\d$/.test(focus)) {
+      showDetailDay(focus.slice(-10))
+    } else if (p === 'journal' && focus) {
       showDetailDay(active(snapshot.records, 'journal').find((j) => j.id === focus)?.date ?? '')
-    } else if (!widening) {
+    } else if (!widening && !sibling) {
       showDetailDay('')
     }
     setSearch(undefined)
@@ -554,7 +566,7 @@ function Workspace({ lib: raw }: { lib: Library }) {
                     <ReportsPage
                       initial={review?.origin}
                       visitDetail={(destination, day, visit, focus) => {
-                        go(destination, '', focus)
+                        go(destination === 'money' ? 'family' : destination, '', focus)
                         setReview(visit)
                         showDetailDay(day)
                       }}
@@ -598,11 +610,13 @@ function Workspace({ lib: raw }: { lib: Library }) {
                     }
                     {...common}
                     initialMode={
-                      review?.source === 'year'
-                        ? 'month'
-                        : review?.source === 'week' || review?.source === 'month'
-                          ? review.source
-                          : 'month'
+                      focusId.startsWith('@time:day')
+                        ? 'day'
+                        : review?.source === 'year'
+                          ? 'month'
+                          : review?.source === 'week' || review?.source === 'month'
+                            ? review.source
+                            : 'month'
                     }
                     items={spaceId ? items.filter((a) => a.kind === 'plan' && inScope(a)) : items}
                     sessions={sessions.filter(inScope)}
@@ -612,7 +626,7 @@ function Workspace({ lib: raw }: { lib: Library }) {
                 )}
                 {(page === 'money' || page === 'family') && (
                   <MoneyPage
-                    ledger={page === 'family' || !!review}
+                    ledger={page === 'family'}
                     {...money}
                     initialPeriod={review?.source === 'week' ? 'week' : 'month'}
                     initialAudit={!!review && review.source !== 'week'}
