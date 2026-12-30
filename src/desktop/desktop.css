@@ -2,19 +2,22 @@
   position: relative;
 }
 .desk-menu.icon-btn {
-  position: absolute;
-  z-index: 1;
-  top: 1px;
-  right: 7px;
-  width: 26px;
-  height: 16px;
-  background: var(--paper);
-  opacity: 0;
-  pointer-events: auto;
+  color: var(--muted);
+  width: 28px;
+  height: 28px;
 }
-.home-parts [class^='slot-']:hover > .desk-menu,
-.desk-menu:focus-visible {
-  opacity: 1;
+.desk-menu.icon-btn:hover:not(:disabled) {
+  background: var(--soft);
+  color: var(--accent-strong);
+}
+.slot-overview > .desk-menu {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.slot-overview .summary-strip {
+  padding-right: 42px;
 }
 .desk-menu svg {
   width: 17px;
@@ -58,7 +61,7 @@
   padding: 8px 10px;
   border-radius: 9px;
   border: 1px solid var(--line);
-  background-color: #fbf9f2;
+  background-color: var(--paper);
   text-overflow: ellipsis;
 }
 .desk-option-pair {

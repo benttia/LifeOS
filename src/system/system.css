@@ -221,6 +221,23 @@ button.sys-line:hover {
   height: 100%;
   background: var(--sage);
 }
+@container boardCell (max-width: 280px) {
+  .vboard[data-board='review'] [data-cell='net'] .vb-content > strong {
+    display: inline-block;
+    max-width: 100%;
+    margin-inline: 4px 0;
+    font-size: clamp(13px, 8cqw, 20px);
+    font-variant-numeric: tabular-nums;
+  }
+  .vboard[data-board='review'] .insight-line {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 6px;
+  }
+  .vboard[data-board='review'] .insight-track {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
 .sys-page .status-dot {
   display: inline-block;
   width: 9px;
@@ -296,4 +313,56 @@ button.sys-line:hover {
     grid-column: 3;
     grid-row: 1;
   }
+}
+.privacy-panel {
+  width: 100%;
+  max-width: 860px;
+}
+.privacy-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: var(--space-6);
+}
+.privacy-panel h3 {
+  margin-bottom: 8px;
+}
+.privacy-item {
+  min-height: 38px;
+  border-bottom: 1px solid var(--line);
+}
+.privacy-item .checkline {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  overflow-wrap: anywhere;
+}
+.privacy-item .checkline:has(:disabled) {
+  color: var(--muted);
+  cursor: default;
+}
+.privacy-item .link {
+  min-height: 32px;
+}
+.privacy-panel .privacy-idle select {
+  width: auto;
+  min-width: 108px;
+}
+.privacy-notes input {
+  margin-bottom: var(--space-2);
+}
+.privacy-notes .privacy-item ~ p {
+  display: none;
+}
+.report-breakdown button.between {
+  min-height: 36px;
+  border-radius: var(--radius-sm);
+  padding: 4px var(--space-2);
+  text-align: left;
+}
+.report-breakdown button.between:hover {
+  background: var(--soft);
+  color: var(--sage);
+}
+.report-breakdown button.between b {
+  flex: none;
 }

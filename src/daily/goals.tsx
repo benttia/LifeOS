@@ -1,5 +1,17 @@
 import { useMemo, useState } from 'react'
-import { ArrowRight, Check, Flag, Folder, Pencil, Pin, Plus, Target, X } from 'lucide-react'
+import {
+  Archive,
+  ArchiveRestore,
+  ArrowRight,
+  Check,
+  Flag,
+  Folder,
+  Pencil,
+  Pin,
+  Plus,
+  Target,
+  X,
+} from 'lucide-react'
 import { Area } from '../editors'
 import { useLife } from '../life'
 import { PageToolbar } from '../PageLayout'
@@ -24,7 +36,6 @@ import {
   DailyEmpty,
   DailyForm,
   Deadline,
-  GoalField,
   Progress,
   SearchBox,
   SpaceField,
@@ -32,7 +43,9 @@ import {
   useRevealCreated,
 } from './shared'
 import { accumulated } from './tasks'
-import { LinkedRecords } from './LinkedRecords'
+import { LinkedRecords, RecordList } from './LinkedRecords'
+import { taskBoardRows, TaskDeck, executionOrder, projectProgress } from './TaskBoard'
+import { scopeToSpace, tagList } from './rules'
 import type { Goal, GoalStage, Project } from './types'
 
 const defaultStage = (): GoalStage => ({ title: '', target: null, current: 0, weight: 1 })
@@ -790,25 +803,47 @@ export function GoalsPage() {
   )
 }
 
-function ProjectForm({ project, close }: { project: Project; close: () => void }) {
+function ProjectForm({
+  project,
+  close,
+  afterSave,
+}: {
+  project: Project
+  close: () => void
+  afterSave?: (id: string) => void
+}) {
   const { settings, records, save, notify } = useLife()
   const [draft, setDraft] = useState(project)
+  const [tags, tag] = useState(project.tags?.join(' ') || '')
   const change = (patch: Partial<Project>) => setDraft({ ...draft, ...patch })
   const isNew = !records.some((r) => r.id === project.id)
   async function submit() {
     const title = draft.title.trim()
     if (!title) throw Error('请填写项目名称。')
     if (draft.milestones.some((m) => !m.title.trim())) throw Error('请填写里程碑名称。')
-    if (active(records, 'project').some((p) => p.id !== project.id && p.title === title))
+    if (
+      active(records, 'project').some(
+        (p) => p.id !== project.id && (p.title === title || p.formerTitles?.includes(title)),
+      )
+    )
       throw Error('已存在同名项目，请换个名称。')
     if (!isNew && title !== project.title && records.some((e) => 'project_id' in e && e.project_id === title))
       throw Error('已有同名的历史项目记录。请使用其他名称以免合并。')
     const changes = isNew ? [] : projectRenameEdits(records, project.title, title)
-    await save({ ...draft, title, updated_at: now() }, ...changes)
+    // Locked journals and books cannot be rewritten on rename. Keep former
+    // references resolvable once their owner unlocks them again.
+    const names = new Set(draft.formerTitles || [])
+    if (!isNew && project.title !== title) names.add(project.title)
+    names.delete(title)
+    await save(
+      { ...draft, title, formerTitles: [...names], tags: tagList(tags), updated_at: now() },
+      ...changes,
+    )
+    afterSave?.(project.id)
     notify(isNew ? '已建立项目' : '项目已更新')
   }
   return (
-    <DailyForm title={isNew ? '新建项目' : '编辑项目'} close={close} submit={submit}>
+    <DailyForm title={isNew ? '新建项目' : '编辑项目'} close={close} submit={submit} projectForm>
       <label>
         项目名称
         <input
@@ -817,6 +852,7 @@ function ProjectForm({ project, close }: { project: Project; close: () => void }
           maxLength={60}
           value={draft.title}
           placeholder="例如 家庭装修"
+          readOnly={project.id === 'project~daily'}
           onChange={(e) => change({ title: e.target.value })}
         />
       </label>
@@ -842,7 +878,15 @@ function ProjectForm({ project, close }: { project: Project; close: () => void }
             onChange={(e) => change({ deadline: e.target.value || null })}
           />
         </label>
-        <GoalField value={draft.goal_id} onChange={(goal_id) => change({ goal_id })} />
+        <label>
+          标签
+          <input
+            value={tags}
+            maxLength={200}
+            placeholder="用空格分隔，如 学习 阅读"
+            onChange={(e) => tag(e.target.value)}
+          />
+        </label>
         <SpaceField module="projects" value={draft.space_id} onChange={(space_id) => change({ space_id })} />
       </div>
       <Checklist name="里程碑" rows={draft.milestones} onChange={(milestones) => change({ milestones })} />
@@ -865,148 +909,239 @@ function ProjectTile({
   minutes: ReturnType<typeof accumulated>
 }) {
   const { records, open, save, busy, date, navigate, spaceId } = useLife()
-  const enabled = (module: string) => spaceVisible(records, spaceId, module)
   const { run, error } = useAction()
-  const locate = useLocate(p.id)
-  const tasks = enabled('tasks') ? active(records, 'task').filter((t) => t.project_id === p.title) : []
+  const [view, show] = useState('任务列表')
+  const enabled = (module: string) => spaceVisible(records, spaceId, module)
+  const tasks = enabled('tasks') ? taskBoardRows(records, p.title).filter(scopeToSpace(records, spaceId)) : []
   const sessions = enabled('time') ? minutes.projectSessions.get(p.title) || [] : []
   const costs = enabled('money')
     ? active(records, 'transaction').filter((t) => posted(t) && t.project_id === p.title)
     : []
-  const done = tasks.filter((t) => t.status === 'completed').length
-  const milestones = p.milestones.filter((m) => m.done).length
-  const percent = p.milestones.length ? Math.floor((100 * milestones) / p.milestones.length) : 0
+  const taskIds = new Set(tasks.map((t) => t.id))
+  const notes = active(records, 'journal').filter(
+    (n) => n.project_id === p.title || (!!n.task_id && taskIds.has(n.task_id)),
+  )
   const goal = active(records, 'goal').find((g) => g.id === p.goal_id)
+  const oldHabit = active(records, 'habit').find((h) => h.id === p.origin_id)
+  const { done, total, value } = projectProgress(tasks, date)
   const update = (patch: Partial<Project>) => run(() => save({ ...p, ...patch, updated_at: now() }))
+  const grouped = new Set<string>()
+  const representatives = tasks
+    .filter((t) => t.status !== 'completed' && t.status !== 'cancelled')
+    .sort((a, b) => {
+      const rank = (t: typeof a) => (t.planned_date && t.planned_date >= date ? 0 : !t.planned_date ? 1 : 2)
+      return rank(a) - rank(b) || executionOrder(a, b)
+    })
+    .filter((t) => {
+      if (!t.series_id) return true
+      if (grouped.has(t.series_id)) return false
+      grouped.add(t.series_id)
+      return true
+    })
+  const history = tasks
+    .filter(
+      (t) =>
+        t.status === 'completed' || t.status === 'cancelled' || (t.planned_date && t.planned_date < date),
+    )
+    .sort((a, b) => (b.planned_date || '').localeCompare(a.planned_date || ''))
+  const views = [
+    '任务列表',
+    '执行记录',
+    ...(enabled('time') ? ['时间投入'] : []),
+    ...(enabled('money') ? ['相关费用'] : []),
+    '关联笔记',
+  ]
   return (
-    <section {...locate} className="dy-tile">
-      <header className="dy-record-row">
-        <div className="dy-name">
-          <h2>{p.title}</h2>
+    <section className="card project-main" id={'daily-' + p.id}>
+      <div className="project-heading">
+        <div className="project-name">
+          <h2 title={p.title}>{p.title}</h2>
           <div className="row wrap">
-            <small className="muted">
-              {legacy ? '历史项目名' : p.archived ? '已归档' : p.area_id || '进行中'}
-            </small>
-            {!p.archived && <Deadline value={p.deadline} />}
-            {goal && enabled('goals') && (
-              <button
-                className="link dy-source"
-                onClick={() => navigate('goals', goal.space_id === spaceId ? spaceId : '', goal.id)}
-              >
-                <Target />
-                {goal.title}
-              </button>
-            )}
+            <small className="muted">{p.archived ? '已归档' : p.area_id || '进行中'}</small>
+            {p.tags?.map((tag) => (
+              <small className="badge" key={tag}>
+                {tag}
+              </small>
+            ))}
+            <Deadline value={p.deadline} />
           </div>
         </div>
-        <div className="dy-progress">
-          {p.milestones.length > 0 && (
-            <div className="dy-goal-value">
-              <div className="between">
-                <span>
-                  里程碑 · {milestones} / {p.milestones.length}
-                </span>
-                <small>{percent}%</small>
-              </div>
-              <Progress percent={percent} />
-            </div>
-          )}
-          <div className="dy-stats">
-            {tasks.length > 0 && (
-              <span>
-                任务完成{' '}
-                <b>
-                  {done} / {tasks.length}
-                </b>
-              </span>
-            )}
-            {sessions.length > 0 && (
-              <span>
-                投入 <b>{duration(minutes.byProject.get(p.title) || 0)}</b>
-              </span>
-            )}
-            {costs.length > 0 && (
-              <span>
-                净支出 <b>{yuan(totals(costs).net)}</b>
-              </span>
-            )}
-          </div>
-
-          {p.milestones.length > 0 && (
-            <div className="dy-checklist">
-              {p.milestones.map((m, i) => (
-                <label key={i} className="dy-checkbox">
-                  <input
-                    type="checkbox"
-                    checked={m.done}
-                    disabled={busy || p.archived}
-                    onChange={() =>
-                      update({
-                        milestones: p.milestones.map((s, j) => (i === j ? { ...s, done: !s.done } : s)),
-                      })
-                    }
-                  />
-                  {m.title}
-                </label>
-              ))}
-            </div>
-          )}
-        </div>
-        <div className="dy-record-controls">
-          <button className="link" onClick={edit}>
+        <div className="row project-actions">
+          <button
+            className="btn"
+            title={legacy ? '补全项目信息' : '编辑项目'}
+            aria-label={legacy ? '补全项目信息' : '编辑项目'}
+            onClick={edit}
+          >
             <Pencil />
-            {legacy ? '补全项目信息' : '编辑项目'}
+            <span>{legacy ? '补全项目信息' : '编辑项目'}</span>
           </button>
-          <div className="row wrap dy-actions">
-            {!p.archived && enabled('tasks') && (
-              <button
-                className="link"
-                onClick={() =>
-                  open({
-                    mode: 'task',
-                    task: {
-                      ...newTask('', date),
-                      project_id: p.title,
-                      goal_id: p.goal_id,
-                      area_id: p.area_id,
-                      space_id: p.space_id,
-                    },
-                  })
-                }
-              >
-                <Plus />
-                添加任务
-              </button>
-            )}
-            {!legacy && (
-              <button className="link" disabled={busy} onClick={() => update({ archived: !p.archived })}>
-                {p.archived ? '恢复项目' : '归档项目'}
-              </button>
-            )}
-          </div>
+          {!legacy && p.id !== 'project~daily' && (
+            <button
+              className="btn"
+              aria-label={p.archived ? '恢复项目' : '归档项目'}
+              title={p.archived ? '恢复项目' : '归档项目'}
+              disabled={busy}
+              onClick={() => update({ archived: !p.archived })}
+            >
+              {p.archived ? <ArchiveRestore /> : <Archive />}
+              <span>{p.archived ? '恢复项目' : '归档项目'}</span>
+            </button>
+          )}
         </div>
-      </header>
-      {p.note && <p className="muted">{p.note}</p>}
-      <div className="dy-bottom row wrap">
-        {tasks.length + sessions.length + costs.length > 0 && (
-          <LinkedRecords
-            tasks={tasks}
-            sessions={sessions}
-            costs={costs}
-            spent={enabled('time') ? minutes.byTask : undefined}
-          />
-        )}
-        {error}
       </div>
+      {p.note && <p className="muted">{p.note}</p>}
+      <div className="project-metrics">
+        <div className="between">
+          <b>任务进度</b>
+          <b>{total ? value + '%' : '待拆分'}</b>
+        </div>
+        <progress aria-label="任务进度" max={100} value={value} />
+        <div className="dy-stats">
+          <span>
+            完成{' '}
+            <b>
+              {done} / {total}
+            </b>
+          </span>
+          {enabled('time') && (
+            <span>
+              累计投入 <b>{duration(minutes.byProject.get(p.title) || 0)}</b>
+            </span>
+          )}
+          {enabled('money') && (
+            <span>
+              净支出 <b>{yuan(totals(costs).net)}</b>
+            </span>
+          )}
+        </div>
+      </div>
+      {goal && (
+        <details>
+          <summary>
+            历史进度 · {goal.title} · {goalProgress(goal, records).label}
+          </summary>
+          {goal.events.map((event, i) => (
+            <p className="muted" key={i}>
+              {event.at.slice(0, 10)}　{event.note}　{event.value} {goal.unit}
+            </p>
+          ))}
+          {goal.stages.map((stage, i) => (
+            <p className="muted" key={i}>
+              {stage.title}　{stage.current} / {stage.target || '—'}
+            </p>
+          ))}
+        </details>
+      )}
+      {oldHabit && (
+        <details>
+          <summary>历史记录 · 已打卡 {Object.keys(oldHabit.logs).length} 天</summary>
+          <div className="project-logs">
+            {Object.entries(oldHabit.logs)
+              .sort(([a], [b]) => b.localeCompare(a))
+              .map(([stamp, log]) => (
+                <small key={stamp}>
+                  {stamp}　{log.value} / {oldHabit.target}
+                </small>
+              ))}
+          </div>
+        </details>
+      )}
+      {p.milestones.length > 0 && (
+        <details>
+          <summary>
+            里程碑 · {p.milestones.filter((m) => m.done).length} / {p.milestones.length}
+          </summary>
+          {p.milestones.map((m, i) => (
+            <label className="dy-checkbox" key={i}>
+              <input
+                type="checkbox"
+                checked={m.done}
+                disabled={busy || p.archived}
+                onChange={() =>
+                  update({ milestones: p.milestones.map((s, j) => (j === i ? { ...s, done: !s.done } : s)) })
+                }
+              />
+              {m.title}
+            </label>
+          ))}
+        </details>
+      )}
+      <div className="between wrap project-views">
+        <div className="seg wrap" role="group" aria-label="项目明细">
+          {views.map((name) => (
+            <button key={name} aria-pressed={view === name} onClick={() => show(name)}>
+              {name}
+            </button>
+          ))}
+        </div>
+        {!p.archived && enabled('tasks') && (
+          <button
+            className="btn primary"
+            onClick={() => {
+              show('任务列表')
+              open({
+                mode: 'task',
+                task: {
+                  ...newTask('', date),
+                  project_id: p.title,
+                  project_ref: legacy ? undefined : p.id,
+                  goal_id: p.goal_id,
+                  area_id: p.area_id,
+                  space_id: p.space_id || spaceId || null,
+                },
+              })
+            }}
+          >
+            <Plus />
+            添加任务
+          </button>
+        )}
+      </div>
+      {view === '任务列表' && (
+        <>
+          <TaskDeck
+            rows={representatives}
+            project
+            empty={
+              done
+                ? '当前任务均已处理，可在执行记录中回看。'
+                : '从一项具体任务开始，设置执行时间后会自动加入日历。'
+            }
+          />
+          {representatives.some((t) => t.series_id) && (
+            <small className="muted">重复任务仅显示最近一次待办。完整排期可在时间安排中查看。</small>
+          )}
+        </>
+      )}
+      {view === '执行记录' && <TaskDeck rows={history} project empty="暂时没有执行记录。" />}
+      {view === '时间投入' && <RecordList tasks={[]} sessions={sessions} />}
+      {view === '相关费用' && <RecordList tasks={[]} costs={costs} />}
+      {view === '关联笔记' && (
+        <div className="stack project-notes">
+          {!notes.length && <p className="muted">在记事本中选择此项目，即可在这里查看笔记。</p>}
+          {notes.map((n) => (
+            <button key={n.id} className="link" onClick={() => navigate('journal', '', n.id)}>
+              {n.title} · {n.date}
+            </button>
+          ))}
+          <button className="link" onClick={() => navigate('journal')}>
+            打开记事本 <ArrowRight />
+          </button>
+        </div>
+      )}
+      {error}
     </section>
   )
 }
+
 export function ProjectsPage() {
   const { records, items, spaceId, focusId } = useLife()
-  const trackCreated = useRevealCreated('projects')
   const [edit, setEdit] = useState<Project>()
-  const [query, setQuery] = useState('')
-  const [filter, setFilter] = useState('全部')
+  const [selected, select] = useState(focusId)
+  const [query, search] = useState('')
+  const [filter, setFilter] = useState(focusId ? '全部' : '进行中')
+  const [tag, pick] = useState('')
   const minutes = useMemo(() => accumulated(records, items), [records, items])
   const projects = active(records, 'project')
   const known = new Set(projects.map((p) => p.title))
@@ -1022,81 +1157,134 @@ export function ProjectsPage() {
       return [r.project_id]
     }),
   )
-  const visible = [
+  const all = [
     ...projects,
     ...Array.from(prior).map((title) => ({ ...blankProject(spaceId), id: 'prior-' + title, title })),
-  ]
+  ].filter((p) => !spaceId || p.space_id === spaceId)
+  const tags = Array.from(new Set(all.flatMap((p) => p.tags || [])))
+  const visible = all
     .filter(
       (p) =>
-        (!spaceId || p.space_id === spaceId) &&
         (filter === '全部' || p.archived === (filter === '已归档')) &&
-        [p.title, p.area_id, p.note].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
+        (!tag || p.tags?.includes(tag)) &&
+        [p.title, p.area_id, p.note, ...(p.tags || [])]
+          .join(' ')
+          .toLowerCase()
+          .includes(query.trim().toLowerCase()),
     )
     .sort(
       (a, b) =>
-        Number(b.id === focusId) - Number(a.id === focusId) || Number(a.archived) - Number(b.archived),
+        Number(a.id === 'project~daily') - Number(b.id === 'project~daily') ||
+        Number(a.archived) - Number(b.archived) ||
+        b.updated_at.localeCompare(a.updated_at),
     )
+  const chosen = visible.find((p) => p.id === selected || p.origin_id === selected) || visible[0]
+  const counts = new Map<string, number>()
+  const knownSeries = new Set<string>()
+  for (const task of active(records, 'task')) {
+    const key = task.project_id
+    if (
+      !key ||
+      task.status === 'completed' ||
+      task.status === 'cancelled' ||
+      (task.series_id && knownSeries.has(task.series_id))
+    )
+      continue
+    if (task.series_id) knownSeries.add(task.series_id)
+    counts.set(key, (counts.get(key) || 0) + 1)
+  }
+  const reset = () => {
+    search('')
+    pick('')
+    setFilter('全部')
+  }
   return (
     <div className="dy stack dy-page-layout">
       <PageToolbar
+        className="project-toolbar"
         start={
-          <div className="seg">
-            {['全部', '进行中', '已归档'].map((v) => (
-              <button key={v} aria-pressed={filter === v} onClick={() => setFilter(v)}>
-                {v}
-              </button>
-            ))}
-          </div>
+          <>
+            <div className="seg">
+              {['全部', '进行中', '已归档'].map((v) => (
+                <button key={v} aria-pressed={filter === v} onClick={() => setFilter(v)}>
+                  {v}
+                </button>
+              ))}
+            </div>
+            {tags.length > 0 && (
+              <select
+                className="dy-input"
+                aria-label="项目标签"
+                title={tag || '全部标签'}
+                value={tag}
+                onChange={(e) => pick(e.target.value)}
+              >
+                <option value="">全部标签</option>
+                {tags.map((t) => (
+                  <option key={t}>{t}</option>
+                ))}
+              </select>
+            )}
+          </>
         }
         end={
           <>
-            <SearchBox value={query} change={setQuery} hint="搜索项目或领域" />
-            <button className="btn primary" onClick={() => setEdit(trackCreated(blankProject(spaceId)))}>
+            <SearchBox value={query} change={search} hint="搜索项目、标签或领域" />
+            <button className="btn primary" onClick={() => setEdit(blankProject(spaceId))}>
               <Plus />
               新建项目
             </button>
           </>
         }
       />
-      {visible.length ? (
-        <div className="card dy-grid">
-          {visible.map((p) => {
-            const legacy = prior.has(p.title)
-            return (
-              <ProjectTile
+      {chosen ? (
+        <div className="project-layout">
+          <nav className="card project-list" aria-label="我的项目">
+            <div className="between">
+              <b>我的项目</b>
+              <small className="muted">{visible.length} 个</small>
+            </div>
+            {visible.map((p) => (
+              <button
                 key={p.id}
-                p={p}
-                legacy={legacy}
-                minutes={minutes}
-                edit={() => setEdit(legacy ? { ...blankProject(spaceId), title: p.title } : p)}
-              />
-            )
-          })}
+                title={p.title}
+                aria-pressed={chosen.id === p.id}
+                onClick={() => select(p.id)}
+              >
+                <Folder size={17} />
+                <span>{p.title}</span>
+                <small>{counts.get(p.title) || ''}</small>
+              </button>
+            ))}
+          </nav>
+          <ProjectTile
+            p={chosen}
+            key={chosen.id}
+            legacy={prior.has(chosen.title)}
+            minutes={minutes}
+            edit={() =>
+              setEdit(prior.has(chosen.title) ? { ...blankProject(spaceId), title: chosen.title } : chosen)
+            }
+          />
         </div>
       ) : (
-        <DailyEmpty
-          icon={<Folder />}
-          reset={
-            filter !== '全部' || query.trim()
-              ? () => {
-                  setQuery('')
-                  setFilter('全部')
-                }
-              : undefined
-          }
-        >
-          {query.trim()
-            ? '没有匹配的项目'
-            : filter !== '全部'
-              ? '暂无' + filter + '的项目'
-              : '建立项目后，可以在这里查看任务、里程碑、投入和花费。'}
+        <DailyEmpty icon={<Folder />} reset={query || tag || filter !== '全部' ? reset : undefined}>
+          没有符合条件的项目。
         </DailyEmpty>
       )}
-      {edit && <ProjectForm project={edit} close={() => setEdit(undefined)} />}
+      {edit && (
+        <ProjectForm
+          project={edit}
+          close={() => setEdit(undefined)}
+          afterSave={(id) => {
+            reset()
+            select(id)
+          }}
+        />
+      )}
     </div>
   )
 }
-
 function ChooseFocusGoal() {
   const { records, save, busy } = useLife()
   const { run, error } = useAction()

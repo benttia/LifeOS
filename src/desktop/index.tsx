@@ -10,9 +10,10 @@ import {
 } from 'react'
 import { Ellipsis, Monitor, Plus, X } from 'lucide-react'
 import { useLife, type Page } from '../life'
-import { active, now, today } from '../model'
+import { now, today } from '../model'
 import { useCalendar } from '../calendar'
 import { agenda } from '../time'
+import { startFocus } from '../Focus'
 import { Modal } from '../ui'
 import { reason, type Library } from '../library'
 import { useAccess } from '../system/Access'
@@ -28,13 +29,15 @@ import {
   layers,
   makeCard,
   moduleByKind,
-  scopeFor,
+  projectChoices,
+  repeatChoices,
   sizes,
   studios,
   type Kind,
   type Config,
   type Geometry,
 } from './cards'
+import { updateHold } from './updateHold'
 import './desktop.css'
 export { DesktopWindow, isDesktopCard } from './Bridge'
 
@@ -73,8 +76,12 @@ type Context = {
   edit: (k: Kind) => void
   remove: (k: Kind) => void
   reveal: (k: Kind) => void
+  holdForUpdate: () => Promise<() => void>
 }
 const Desk = createContext<Context | null>(null)
+export function useDesktopHold() {
+  return useContext(Desk)?.holdForUpdate
+}
 type Props = {
   children: ReactNode
   lib: Library
@@ -85,6 +92,8 @@ export function DesktopHost({ children, lib, jump }: Props) {
   const life = useLife()
   const access = useAccess()
   const root = lib.snapshot!.root
+  const [hold] = useState(updateHold)
+  const [resumed, resume] = useState(0)
   const [layout] = useState(() => readLayout(root))
   const [cards, setCards] = useState(layout.cards)
   const [draft, setDraft] = useState<Config>()
@@ -182,6 +191,7 @@ export function DesktopHost({ children, lib, jump }: Props) {
   }
   const focus = (kind: Kind) => (nativeDesktop ? bridge('focus', label(kind)) : Promise.resolve())
   const perform = async (kind: Kind, request: Request) => {
+    if (hold.id) throw Error('请等待应用更新完成。')
     window.dispatchEvent(new Event('lifeos:desktop-active'))
     const { action, text } = request
     const plan = plans.get(kind)
@@ -220,14 +230,29 @@ export function DesktopHost({ children, lib, jump }: Props) {
     await focus(kind)
     if (locked.current || document.querySelector('dialog[open]')) throw Error('请先完成主窗口中的编辑。')
     setPreview(undefined)
-    if ('money' in outcome) {
+    if ('pomodoro' in outcome) startFocus()
+    else if ('money' in outcome) {
       jump('money', '', '', today())
       life.open({ mode: 'money' })
     } else jump(outcome.page, outcome.space, outcome.focus, outcome.day)
   }
   const publish = (kind: Kind, ready = false) => {
-    const snapshot = locked.current ? { token: '', at: now(), blocked: 'LifeOS 已锁定' } : current(kind)
+    const snapshot = hold.id
+      ? { token: '', at: now(), blocked: '正在准备更新', probe: hold.id }
+      : locked.current
+        ? { token: '', at: now(), blocked: 'LifeOS 已锁定' }
+        : current(kind)
     return bridge('state', label(kind), { ...snapshot, sequence: ++seq.current, ready })
+  }
+  const holdForUpdate = async () => {
+    if (busy.current || document.querySelector('.desk-preview [data-has-draft]'))
+      throw Error('请先完成桌面浮窗中的编辑。')
+    const live = nativeDesktop ? cards : []
+    return hold.acquire(
+      live.map((c) => label(c.kind)),
+      () => Promise.all(live.map((c) => publish(c.kind))),
+      () => resume((v) => v + 1),
+    )
   }
   const receiver = useRef<(message: HostMessage) => void>(() => {})
   useLayoutEffect(() => {
@@ -240,6 +265,7 @@ export function DesktopHost({ children, lib, jump }: Props) {
         remember()
       } else if (m.event === 'closed') remove(k)
       else if (m.event === 'ready') {
+        if (m.data?.probe) return hold.acknowledge(m.label, m.data.probe, !!m.data.dirty)
         refresh((v) => v + 1)
         void publish(k, !m.data?.refresh).catch(fail)
       } else if (m.event === 'choose') {
@@ -268,6 +294,19 @@ export function DesktopHost({ children, lib, jump }: Props) {
       for (const c of layout.cards) void bridge('remove', label(c.kind)).catch(() => {})
     }
   }, [])
+  const ticker =
+    cards.some((c) => c.kind === 'timer') &&
+    life.records.some(
+      (s) =>
+        s.kind === 'session' &&
+        !s.deleted_at &&
+        (s.focusClock?.phase === 'work' || s.focusClock?.phase === 'rest'),
+    )
+  useEffect(() => {
+    if (!ticker || blocked) return
+    const timer = window.setInterval(() => refresh((v) => v + 1), 1000)
+    return () => window.clearInterval(timer)
+  }, [ticker, blocked])
   const previous = useRef<Config[]>([])
   useEffect(() => {
     if (!connected) return
@@ -288,7 +327,7 @@ export function DesktopHost({ children, lib, jump }: Props) {
     window.addEventListener('lifeos:lock', mask)
     if (connected) for (const c of cards) void publish(c.kind).catch(fail)
     return () => window.removeEventListener('lifeos:lock', mask)
-  }, [access.locked, connected, cards, token, plans])
+  }, [access.locked, connected, cards, token, plans, resumed])
   useEffect(() => {
     if (lib.conflict && busy.current) {
       conflict.current = true
@@ -296,7 +335,7 @@ export function DesktopHost({ children, lib, jump }: Props) {
     }
   }, [lib.conflict])
   return (
-    <Desk.Provider value={{ cards, edit, remove, reveal }}>
+    <Desk.Provider value={{ cards, edit, remove, reveal, holdForUpdate }}>
       {children}
       {issue && !blocked && (
         <div className="toast desk-toast" role="alert">
@@ -338,6 +377,7 @@ const slots: Partial<Record<string, Kind>> = {
   tasks: 'tasks',
   agenda: 'agenda',
   activity: 'timer',
+  pomodoro: 'timer',
   habits: 'habits',
   closing: 'closing',
   spaces: 'creator',
@@ -407,7 +447,7 @@ export function DesktopSettings() {
 }
 
 function Configure({
-  value: c,
+  value,
   set,
   save,
   close,
@@ -423,14 +463,16 @@ function Configure({
   const records = life.records
   const enabled = sortedSpaces(records)
   const options = studios(records)
+  const habits = value.kind === 'habits' ? repeatChoices(records, value.space, today()) : []
+  const goals = value.kind === 'goal' ? projectChoices(records, value.space) : []
+  const c = {
+    ...value,
+    habits: value.habits.map((id) => habits.find((h) => h.alias === id)?.id || id),
+    goal: goals.find((p) => p.origin_id === value.goal)?.id || value.goal,
+  }
   const module = moduleByKind[c.kind]
   const spaces = module ? enabled.filter((s) => s.modules.includes(module)) : []
   const selected = cards.some((item) => item.kind === c.kind)
-  const inScope = scopeFor(records, module || '', c.space)
-  const habits = active(records, 'habit').filter((h) => inScope(h) && !h.archived)
-  const goals = active(records, 'goal').filter(
-    (g) => inScope(g) && !['abandoned', 'paused'].includes(g.status),
-  )
   const update = (fields: Partial<Config>) => set({ ...c, ...fields })
   const pick = (field: 'habits' | 'shortcuts', id: string) =>
     update({ [field]: c[field].includes(id) ? c[field].filter((t) => t !== id) : [...c[field], id] })
@@ -553,9 +595,9 @@ function Configure({
           )}
           {c.kind === 'goal' && (
             <label>
-              展示的目标
+              展示的项目
               <select value={c.goal} onChange={(e) => update({ goal: e.target.value })}>
-                <option value="">工作台首个置顶目标</option>
+                <option value="">自动选择项目</option>
                 {goals.map((g) => (
                   <option key={g.id} value={g.id}>
                     {g.title}
@@ -566,7 +608,7 @@ function Configure({
           )}
           {c.kind === 'habits' && (
             <div className="desk-picker">
-              <small className="muted">最多 4 项，留空时跟随今日计划。</small>
+              <small className="muted">最多 4 个系列，留空时跟随今日安排。</small>
               {habits.map((h) => (
                 <label className="checkline" key={h.id}>
                   <input

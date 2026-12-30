@@ -1,36 +1,20 @@
-import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import {
-  ArrowLeft,
-  CalendarPlus,
-  Clock3,
-  FolderOpen,
-  HardDrive,
-  ShieldCheck,
-  Square,
-  Timer,
-  Wallet,
-  X,
-  CalendarCheck2,
-} from 'lucide-react'
+import { ArrowLeft, FolderOpen, HardDrive, ShieldCheck, Wallet } from 'lucide-react'
 import './styles.css'
 import './page-layout.css'
 import { PageHeading } from './PageLayout'
 import {
   active,
   defaults,
-  hm,
-  md,
-  minutes,
   now,
-  period,
   today,
   type Session,
   type Settings,
   type Save,
   type Transaction,
 } from './model'
-import { agenda, isRunning, timeReport } from './time'
+import { agenda, isRunning } from './time'
 import { useCalendar } from './calendar'
 import { command, desktop, useLibrary, type Library, type Mode } from './library'
 import { MoneyEditor, MoneyPage } from './money'
@@ -39,21 +23,27 @@ import { DateNav, Modal } from './ui'
 import { ConflictDialog, SettingsPage } from './Settings'
 import { CalendarStatus, Home } from './Home'
 import { Life, type Page, type MoneyEdit } from './life'
-import { GoalsPage, ProjectsPage, HabitsPage, JournalPage, TasksPage } from './daily'
-import { expandRepeat, reviewableAgenda, scopeToSpace } from './daily/rules'
-import { FamilyPage } from './money'
-import { SpacesPage, SpacePage, TimerTools, sortedSpaces, SpaceTools } from './spaces'
-import { ReportsPage, type ReportVisit, type ReviewPlan } from './system/Reports'
+import { ProjectsPage, TasksPage } from './daily'
+import { expandRepeat, scopeToSpace } from './daily/rules'
+import { FocusControl, startFocus } from './Focus'
+import { TaskReminders } from './daily/Reminders'
+import { projectSchedule } from './daily/schedule'
+import { Notes } from './Notes'
+import { SpacesPage, SpacePage, sortedSpaces, SpaceTools } from './spaces'
+import type { ReportVisit, ReviewPlan } from './system/Reports'
 import { units } from './system/insights'
-import { AppGate, useAccess } from './system/Access'
+import { LockControls, usePrivacy } from './system/Access'
 import { Assistant, AssistantProvider } from './system/Assistant'
-import { FeedbackForm, emptyFeedback } from './system/Feedback'
 import { SystemPage, SearchPage, OverviewTools, type SearchTrail } from './system/Tools'
 import './system/system.css'
 import { DesktopHost, DesktopWindow, isDesktopCard } from './desktop'
 import { NativeWidgetBridge } from './NativeWidget'
 import { TimePage } from './TimePage'
 import { Brand, pageNames, sectionFor, SectionLinks, Sidebar } from './Navigation'
+import { UpdateDialog, UpdatesProvider } from './system/Updates'
+import './controls.css'
+
+const ReportsPage = lazy(() => import('./system/Reports').then((m) => ({ default: m.ReportsPage })))
 
 function Welcome({ lib }: { lib: Library }) {
   const [recover, setRecover] = useState('')
@@ -157,8 +147,10 @@ function Welcome({ lib }: { lib: Library }) {
 }
 type Destination = [Page, string?, string?, string?, SearchTrail?]
 const stopEditor = (session: Session): Editor => ({ mode: 'time', type: 'exact', session })
-function Workspace({ lib }: { lib: Library }) {
-  const snapshot = lib.snapshot!
+function Workspace({ lib: raw }: { lib: Library }) {
+  const [fallback] = useState(defaults)
+  const { library: lib, protectionControls: access, epoch, modal } = usePrivacy(raw, fallback)
+  const source = lib.snapshot!
   const [page, setPage] = useState<Page>('home')
   const [clock, setClock] = useState(now)
   const [workingDay, changeDay] = useState(today)
@@ -171,8 +163,10 @@ function Workspace({ lib }: { lib: Library }) {
   const hasPlans = Object.values(reviewPlans).some((p) => p.text.trim() || p.reflection?.trim())
   const [editingTasks, holdTaskDate] = useState(false)
   const date = detailDay || workingDay
-  const [quickFeedback, showFeedback] = useState(false)
-  const [feedback, setFeedback] = useState(emptyFeedback)
+  const snapshot = useMemo(
+    () => ({ ...source, records: projectSchedule(source.records, date) }),
+    [source, date],
+  )
   const [taskDrafts, setTaskDrafts] = useState<Record<string, string>>({})
   // Both quick-entry fields describe the same day in the main library. A
   // workspace or an undated inbox gets its own draft, never a copied title.
@@ -185,13 +179,11 @@ function Workspace({ lib }: { lib: Library }) {
     })
   }
   const [pendingSwitch, requestSwitch] = useState<Mode>()
-  const hasFeedback = !!(feedback.title.trim() || feedback.notes.trim())
   const hasTasks = Object.values(taskDrafts).some((value) => value.trim())
   const [spaceId, setSpace] = useState('')
   const [focusId, setFocus] = useState('')
   const spaces = sortedSpaces(snapshot.records)
   const space = spaces.find((s) => s.id === spaceId)
-  const access = useAccess()
   const canLeave = (resume?: () => void) =>
     window.dispatchEvent(new CustomEvent('lifeos:leave', { cancelable: true, detail: resume }))
   const setDate = (d: string, preview = false) => {
@@ -199,13 +191,14 @@ function Workspace({ lib }: { lib: Library }) {
       access.hide()
       // Browsing an old session must not backdate the next entry on the workbench.
       if (page === 'time' && !review && d === workingDay) showDetailDay('')
-      else if (preview || detailDay || page === 'money' || page === 'journal') showDetailDay(d)
+      else if (preview || detailDay || page === 'money' || page === 'family' || page === 'journal')
+        showDetailDay(d)
       else changeDay(d)
     }
   }
   async function switchLibrary(mode: Mode) {
     if (!canLeave(() => void switchLibrary(mode))) return
-    if (hasFeedback || hasTasks || hasPlans || running) {
+    if (hasTasks || hasPlans || running) {
       requestSwitch(mode)
       return
     }
@@ -227,7 +220,6 @@ function Workspace({ lib }: { lib: Library }) {
     return globalSave(...scoped)
   }
   const inScope = scopeToSpace(snapshot.records, spaceId)
-  const [fallback] = useState(defaults)
   const [draft, setDraft] = useState<Settings>()
   const [notice, setNotice] = useState('')
   const [pendingNav, setPendingNav] = useState<Destination>()
@@ -244,20 +236,18 @@ function Workspace({ lib }: { lib: Library }) {
   const transactions = active(snapshot.records, 'transaction')
   const running = sessions.find(isRunning)
   const [edit, setEdit] = useState<Editor | MoneyEdit | undefined>(() =>
-    running ? stopEditor(running) : undefined,
+    running && !running.focusClock ? stopEditor(running) : undefined,
   )
   const [serial, setSerial] = useState(0)
+  useEffect(() => {
+    if (epoch) {
+      setEdit(undefined)
+      setSearch(undefined)
+      setDraft(undefined)
+      setReviewPlans({})
+    }
+  }, [epoch])
   const day = clock.slice(0, 10)
-  const missing =
-    page !== 'settings' &&
-    settings.reminder &&
-    hm(clock) >= settings.reminder &&
-    settings.dismissedDay !== day &&
-    date === day
-      ? timeReport(sessions, items, period(day, 'day')).missing.filter((a) =>
-          reviewableAgenda(a, snapshot.records, clock),
-        )
-      : []
   const savedSettings = JSON.stringify(settings)
   const unsaved = !!draft && JSON.stringify(draft) !== savedSettings
   const section = sectionFor(page)
@@ -283,6 +273,10 @@ function Workspace({ lib }: { lib: Library }) {
   }
   const [desktopVisit, markVisit] = useState(0)
   function go(p: Page, id = '', focus = '', desktopDay?: string, fromSearch?: SearchTrail) {
+    if (p === 'habits' || p === 'goals') {
+      p = 'projects'
+      focus = active(snapshot.records, 'project').find((item) => item.origin_id === focus)?.id || focus
+    }
     if (desktopDay) {
       changeDay(desktopDay)
       markVisit((n) => n + 1)
@@ -306,6 +300,14 @@ function Workspace({ lib }: { lib: Library }) {
     window.scrollTo(0, 0)
   }
   function open(e: Editor | MoneyEdit) {
+    if (e.mode === 'agenda' && e.item.kind === 'plan' && e.item.task_id) {
+      const id = e.item.task_id
+      const linked = tasks.find((t) => t.id === id)
+      if (linked) e = { mode: 'task', task: linked }
+    }
+    if (e.mode === 'time' && e.session?.focusClock) return startFocus()
+    if (e.mode === 'time' && !e.session && e.type === 'timer')
+      return startFocus(e.task, e.item?.kind === 'plan' ? e.item : undefined)
     setSerial((s) => s + 1)
     setEdit(e)
   }
@@ -355,27 +357,14 @@ function Workspace({ lib }: { lib: Library }) {
     date,
     onDate: setDate,
     onEdit: (record?: Transaction, refund?: boolean) => open({ mode: 'money', record, refund }),
-    onMore: () => navigate('money'),
+    onMore: () => navigate('family'),
     settings,
   }
   const common = { items, tasks, sessions, date, links, save, open, running, clock }
-  const elapsed = running ? Math.max(0, minutes(running.start_at!, clock)) : 0
-  const reminders = useRef('')
-  useEffect(() => {
-    if (desktop && missing.length && settings.profile?.reminderPush && reminders.current !== day) {
-      reminders.current = day
-      command('remind').catch((e) => notify(String(e)))
-    }
-  }, [day, missing.length, settings.profile?.reminderPush])
   useEffect(() => {
     function shortcuts(e: KeyboardEvent) {
       if (!(e.metaKey || e.ctrlKey) || document.querySelector('.gate-form')) return
       const key = e.key.toLowerCase()
-      if (key === 'l' && access.state.enabled) {
-        e.preventDefault()
-        access.lock()
-        return
-      }
       if (lib.opening) return
       if (document.querySelector('dialog[open]') || settings.profile?.shortcuts === false) return
       if (key === 'k') {
@@ -419,11 +408,14 @@ function Workspace({ lib }: { lib: Library }) {
     focusId,
     busy: lib.busy,
     ...access,
+    startFocus,
   }
   // Editing a global result must not assign it to the workspace underneath the dialog.
   const editorContext = search ? { ...data, spaceId: '', focusId: '', save: globalSave } : data
   return (
     <Life.Provider value={data}>
+      <TaskReminders />
+      {modal}
       <DesktopHost lib={lib} jump={(p, id, focus, d) => navigate(p, id, focus, d)}>
         <NativeWidgetBridge
           root={snapshot.root}
@@ -451,17 +443,7 @@ function Workspace({ lib }: { lib: Library }) {
               lib={lib}
               spaces={spaces}
               selectDay={selectDay}
-              hasFeedback={hasFeedback}
               onSearch={() => openSearch()}
-              onFeedback={() => {
-                if (page === 'system') {
-                  document.querySelector<HTMLInputElement>('.fb-form input[data-focus]')?.focus()
-                  return
-                }
-                if (!hasFeedback)
-                  setFeedback(emptyFeedback(page === 'settings' ? '全局设置' : pageNames[page]))
-                showFeedback(true)
-              }}
             />
             <main className="workspace">
               <PageHeading
@@ -471,37 +453,18 @@ function Workspace({ lib }: { lib: Library }) {
                 {(page === 'home' || page === 'time') && <DateNav date={date} setDate={setDate} />}
                 {page === 'settings' && unsaved && <span className="badge">设置待保存</span>}
                 {page === 'space' && <SpaceTools />}
-                {(page === 'home' || page === 'time') && (
-                  <div className="row wrap actions">
-                    {page === 'home' && (
-                      <button
-                        className="btn"
-                        title={settings.profile?.shortcuts === false ? '快速记账' : '快速记账 · ⌘B'}
-                        onClick={() => open({ mode: 'money' })}
-                      >
-                        <Wallet />
-                        快速记账
-                      </button>
-                    )}
-                    {page === 'time' && (
-                      <button className="btn" onClick={() => open({ mode: 'time', type: 'plan' })}>
-                        <CalendarPlus />
-                        添加计划
-                      </button>
-                    )}
-                    <button className="btn" onClick={() => open({ mode: 'time', type: 'exact' })}>
-                      <Clock3 />
-                      补记时间
+                <div className="row wrap actions">
+                  {page === 'home' && (
+                    <button className="btn" onClick={() => open({ mode: 'money' })}>
+                      <Wallet />
+                      快速记账
                     </button>
-                    <button
-                      className="btn primary"
-                      onClick={() => open(running ? stopEditor(running) : { mode: 'time', type: 'timer' })}
-                    >
-                      {running ? <Square /> : <Timer />}
-                      {running ? '结束计时' : '开始计时'}
-                    </button>
-                    {page === 'home' && <OverviewTools />}
-                  </div>
+                  )}
+                  <FocusControl />
+                  {page === 'home' && <OverviewTools />}
+                </div>
+                {(page === 'home' || page === 'reports') && (
+                  <div id="page-board-tools" data-page={page} className="vb-top-slot" />
                 )}
               </PageHeading>
               {trail && (
@@ -570,47 +533,12 @@ function Workspace({ lib }: { lib: Library }) {
                   </button>
                 </div>
               )}
-              {running && (
-                <button
-                  className={'bar between ' + (elapsed > 720 ? 'warning' : 'hint')}
-                  onClick={() => open(stopEditor(running))}
-                >
-                  <span className="ellipsis">
-                    <Timer /> {running.title} · 从 {md(running.date)} {hm(running.start_at!)} 开始
-                  </span>
-                  <b>{elapsed > 720 ? '计时超过 12 小时，请核实' : elapsed + ' 分钟 · 确认结束'}</b>
-                </button>
-              )}
-              {!unsaved && <TimerTools />}
-              {missing.length > 0 && (
-                <div className="hint bar between">
-                  <span className="ellipsis">
-                    <CalendarCheck2 /> {missing.length} 项已结束的安排还没有实际记录
-                  </span>
-                  <div className="row">
-                    <button
-                      className="link"
-                      onClick={() => open({ mode: 'time', type: 'exact', item: missing[0] })}
-                    >
-                      去补记
-                    </button>
-                    <button
-                      className="icon-btn"
-                      aria-label="今天不再提醒"
-                      disabled={unsaved || lib.busy}
-                      onClick={() =>
-                        void lib
-                          .save({ ...settings, dismissedDay: day, updated_at: now() })
-                          .catch((e) => notify(String(e)))
-                      }
-                    >
-                      <X />
-                    </button>
-                  </div>
-                </div>
-              )}
-              <div key={page + spaceId + focusId} className="page-content" data-page={page}>
-                {page === 'family' && <FamilyPage />}
+              <div key={page + spaceId + focusId + ':' + epoch} className="page-content" data-page={page}>
+                {page === 'privacy' && (
+                  <section className="card sys-page privacy-panel">
+                    <LockControls />
+                  </section>
+                )}
                 {page === 'tasks' && (
                   <TasksPage
                     key={desktopVisit}
@@ -619,35 +547,33 @@ function Workspace({ lib }: { lib: Library }) {
                     updateDraft={updateTaskDraft}
                   />
                 )}
-                {page === 'goals' && <GoalsPage />}
                 {page === 'projects' && <ProjectsPage />}
-                {page === 'habits' && <HabitsPage />}
-                {page === 'journal' && <JournalPage />}
+                {page === 'journal' && <Notes />}
                 {page === 'reports' && (
-                  <ReportsPage
-                    initial={review?.origin}
-                    visitDetail={(destination, day, visit, focus) => {
-                      go(destination, '', focus)
-                      setReview(visit)
-                      showDetailDay(day)
-                    }}
-                    plans={reviewPlans}
-                    onPlanChange={(month, plan) =>
-                      setReviewPlans((prior) => {
-                        const next = { ...prior }
-                        if (plan) next[month] = plan
-                        else delete next[month]
-                        return next
-                      })
-                    }
-                  />
+                  <Suspense fallback={<p role="status">正在打开综合复盘…</p>}>
+                    <ReportsPage
+                      initial={review?.origin}
+                      visitDetail={(destination, day, visit, focus) => {
+                        go(destination, '', focus)
+                        setReview(visit)
+                        showDetailDay(day)
+                      }}
+                      plans={reviewPlans}
+                      onPlanChange={(month, plan) =>
+                        setReviewPlans((prior) => {
+                          const next = { ...prior }
+                          if (plan) next[month] = plan
+                          else delete next[month]
+                          return next
+                        })
+                      }
+                    />
+                  </Suspense>
                 )}
                 {page === 'spaces' && <SpacesPage />}
                 {page === 'space' && <SpacePage key={spaceId + desktopVisit} />}
                 {page === 'assistant' && <Assistant />}
-                {page === 'system' && (
-                  <SystemPage lib={guardedLibrary} draft={feedback} change={setFeedback} />
-                )}
+                {page === 'system' && <SystemPage lib={guardedLibrary} />}
                 {page === 'home' && (
                   <Home
                     {...common}
@@ -658,8 +584,9 @@ function Workspace({ lib }: { lib: Library }) {
                     setInput={(text) => updateTaskDraft(date, text)}
                   />
                 )}
-                {page === 'time' && (
+                {(page === 'time' || page === 'timeBoard') && (
                   <TimePage
+                    board={page === 'timeBoard'}
                     browseDate={(d) => setDate(d, true)}
                     returnDate={detailDay && !review && date !== workingDay ? workingDay : undefined}
                     calendarStatus={
@@ -675,7 +602,7 @@ function Workspace({ lib }: { lib: Library }) {
                         ? 'month'
                         : review?.source === 'week' || review?.source === 'month'
                           ? review.source
-                          : 'day'
+                          : 'month'
                     }
                     items={spaceId ? items.filter((a) => a.kind === 'plan' && inScope(a)) : items}
                     sessions={sessions.filter(inScope)}
@@ -683,8 +610,9 @@ function Workspace({ lib }: { lib: Library }) {
                     setDate={setDate}
                   />
                 )}
-                {page === 'money' && (
+                {(page === 'money' || page === 'family') && (
                   <MoneyPage
+                    ledger={page === 'family' || !!review}
                     {...money}
                     initialPeriod={review?.source === 'week' ? 'week' : 'month'}
                     initialAudit={!!review && review.source !== 'week'}
@@ -722,7 +650,9 @@ function Workspace({ lib }: { lib: Library }) {
                   record={edit.record}
                   refund={edit.refund}
                   initialDay={
-                    !search && (page === 'home' || (page === 'money' && !edit.refund)) ? date : undefined
+                    !search && (page === 'home' || ((page === 'money' || page === 'family') && !edit.refund))
+                      ? date
+                      : undefined
                   }
                   onClose={close}
                   onSave={editorContext.save}
@@ -740,19 +670,11 @@ function Workspace({ lib }: { lib: Library }) {
                 )
               )}
             </Life.Provider>
-            {quickFeedback && (
-              <Modal title="快速反馈" onClose={() => showFeedback(false)}>
-                <div className="sys-page">
-                  <FeedbackForm draft={feedback} change={setFeedback} done={() => showFeedback(false)} />
-                </div>
-              </Modal>
-            )}
             {pendingSwitch && (
               <Modal title="切换资料库前请确认" onClose={() => requestSwitch(undefined)}>
                 <div className="stack">
                   {hasTasks && <p>还有未提交的事项，切换后会丢失输入的标题。</p>}
                   {hasPlans && <p>报告里还有未保存的小结或计划，切换后会丢失。</p>}
-                  {hasFeedback && <p>有未保存的反馈草稿，切换后会丢失。可先在“帮助与反馈”保存。</p>}
                   {running && <p>当前计时仍在进行。切换后计时不会结束，需返回本库确认。</p>}
                   <div className="between wrap">
                     <button className="btn" onClick={() => requestSwitch(undefined)}>
@@ -765,7 +687,7 @@ function Workspace({ lib }: { lib: Library }) {
                         void lib.open(pendingSwitch)
                       }}
                     >
-                      {hasFeedback || hasTasks || hasPlans ? '放弃草稿并切换' : '继续切换'}
+                      {hasTasks || hasPlans ? '放弃草稿并切换' : '继续切换'}
                     </button>
                   </div>
                 </div>
@@ -789,6 +711,23 @@ function Workspace({ lib }: { lib: Library }) {
               </div>
             )}
             {lib.conflict && <ConflictDialog conflict={lib.conflict} />}
+            <UpdateDialog
+              blocked={
+                lib.opening || lib.busy
+                  ? '资料库正在处理更改，请稍候。'
+                  : lib.changed || lib.conflict
+                    ? '资料库有外部更改，请先重新读取或处理冲突。'
+                    : hasTasks
+                      ? '有未提交的事项，请先保存或清空输入。'
+                      : hasPlans
+                        ? '综合复盘中仍有草稿，请先保存或清空。'
+                        : unsaved
+                          ? '全局设置有未保存的更改，请先保存。'
+                          : running || sessions.some((s) => s.focusClock)
+                            ? '有计时或休息尚未结束，请先结束本轮专注或计时。'
+                            : ''
+              }
+            />
           </div>
         </AssistantProvider>
       </DesktopHost>
@@ -805,7 +744,11 @@ function App() {
     ) : (
       <Welcome lib={lib} />
     )
-  return <Workspace key={lib.snapshot.root} lib={lib} />
+  return (
+    <UpdatesProvider>
+      <Workspace key={lib.snapshot.root} lib={lib} />
+    </UpdatesProvider>
+  )
 }
 class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false }
@@ -827,13 +770,5 @@ class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   }
 }
 createRoot(document.getElementById('root')!).render(
-  <Boundary>
-    {isDesktopCard ? (
-      <DesktopWindow />
-    ) : (
-      <AppGate>
-        <App />
-      </AppGate>
-    )}
-  </Boundary>,
+  <Boundary>{isDesktopCard ? <DesktopWindow /> : <App />}</Boundary>,
 )

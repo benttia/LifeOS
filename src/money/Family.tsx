@@ -1,25 +1,47 @@
 import { useMemo, useState } from 'react'
-import { Eye, EyeOff, Landmark, LockKeyhole, Plus, Settings2 } from 'lucide-react'
+import { Eye, EyeOff, Landmark, Plus, Settings2 } from 'lucide-react'
 import { useLife } from '../life'
 import { PageToolbar } from '../PageLayout'
-import { active, addDays, moveMonth, today } from '../model'
+import { active, addDays, base, moveMonth, now, today } from '../model'
 import { Modal, useAction } from '../ui'
 import { accountName, occurredDay, posted, types, yuan } from './finance'
 import { balanceSheet, configured, parseBalance, withFinance } from './household'
 import type { Account } from './types'
+import { bookName, currentBook, fundingBook, listBooks, settingsForBook } from './books'
+import { useBookRoot } from './BookScope'
 
 export function FamilyCard() {
-  const { date, settings, records, revealed, reveal, hide, navigate } = useLife()
-  const net = revealed ? balanceSheet(settings, active(records, 'transaction'), date).net : null
+  const { date, settings, records, isLocked, unlockItem, navigate, save, notify } = useLife()
+  const [show, setShow] = useState(false)
+  const key = 'book:family'
+  const locked = isLocked(key)
+  const revealed = !locked && show
+  const net = revealed
+    ? balanceSheet(
+        settingsForBook(settings, 'family'),
+        active(records, 'transaction').filter((r) => fundingBook(r) === 'family'),
+        date,
+      ).net
+    : null
+  const open = async () => {
+    try {
+      if (currentBook(settings) !== 'family')
+        await save({ ...settings, activeBookId: 'family', updated_at: now() })
+      if (locked) unlockItem(key, () => navigate('money'))
+      else navigate('money')
+    } catch (e) {
+      notify(String(e))
+    }
+  }
   return (
     <section className="card money-summary m-family-mini">
       <header className="m-head">
         <h2>
           <Landmark />
-          家庭净资产
+          {bookName(settings, 'family')} · 净资产
         </h2>
-        <button className="m-text" onClick={() => navigate('family')}>
-          资产负债表
+        <button className="m-text" onClick={() => void open()}>
+          财务看板
         </button>
       </header>
       <div className="m-head">
@@ -29,46 +51,32 @@ export function FamilyCard() {
         <button
           className="link"
           aria-label={revealed ? '隐藏家庭金额' : '查看家庭净资产'}
-          onClick={revealed ? hide : reveal}
+          onClick={() => (locked ? unlockItem(key, () => setShow(true)) : setShow(!revealed))}
         >
           {revealed ? <EyeOff /> : <Eye />}
-          {revealed ? '隐藏' : '查看'}
+          {revealed ? '隐藏' : locked ? '解锁' : '查看'}
         </button>
       </div>
-      <small className="muted">{revealed ? '截至 ' + date : '使用应用密码查看'}</small>
+      <small className="muted">{revealed ? '截至 ' + date : locked ? '已锁定' : '金额已隐藏'}</small>
     </section>
   )
 }
 
-export function FamilyPage() {
-  const { revealed, reveal } = useLife()
-  if (!revealed)
-    return (
-      <section className="card m-locked">
-        <span>
-          <LockKeyhole size={28} />
-        </span>
-        <h2>家庭资产负债表已隐藏</h2>
-        <p>使用应用密码查看账户余额与净资产变化。</p>
-        <button className="btn primary" onClick={reveal}>
-          <Eye />
-          查看家庭资产
-        </button>
-        <small className="muted">资料库中的 Markdown 和备份仍为明文。</small>
-      </section>
-    )
-  return <StatementPage />
-}
-
-function StatementPage() {
-  const { settings, records, date, hide, save, notify, navigate } = useLife()
+export function StatementPage({ initialDate }: { initialDate: string }) {
+  const { settings, save, notify, navigate } = useLife()
+  const root = useBookRoot()
+  const book = currentBook(settings)
+  const { records } = root
   const accounts = configured(settings)
-  const [cutoff, setCutoff] = useState(date)
+  const [cutoff, setCutoff] = useState(initialDate)
   const [owner, setOwner] = useState('')
   const [edit, setEdit] = useState<Account>()
   const [history, setHistory] = useState<Account>()
   const action = useAction()
-  const txs = useMemo(() => active(records, 'transaction'), [records])
+  const txs = useMemo(
+    () => active(records, 'transaction').filter((r) => fundingBook(r) === book),
+    [records, book],
+  )
   const sheet = balanceSheet(settings, txs, cutoff, owner)
   const owners = Array.from(new Set(accounts.map((a) => a.owner)))
   const snapshots = settings.finance?.snapshots || []
@@ -110,7 +118,7 @@ function StatementPage() {
           <>
             <h2>资产负债表</h2>
             <select aria-label="报表范围" value={owner} onChange={(e) => setOwner(e.target.value)}>
-              <option value="">家庭合计</option>
+              <option value="">账本合计</option>
               {owners.map((o) => (
                 <option value={o} key={o}>
                   {o}
@@ -142,13 +150,10 @@ function StatementPage() {
             </div>
           </>
         }
-        end={
-          <button className="btn" onClick={hide} aria-label="隐藏家庭金额">
-            <EyeOff />
-            隐藏
-          </button>
-        }
       />
+      {listBooks(settings).some((b) => b.id !== book && root.isLocked('book:' + b.id)) && (
+        <small className="muted">其他账本已锁定，其代付流水未计入当前余额。解锁后再保存快照。</small>
+      )}
       <div className="summary-strip m-stats">
         {fields.map((f, i) => (
           <div key={f.key} className="m-stat">
@@ -184,7 +189,7 @@ function StatementPage() {
           {sheet.rows.length
             ? '尚缺 ' +
               sheet.missing.map((a) => a.label).join('、') +
-              ' 截止日前的余额。请设置期初余额，不使用的账户可取消纳入家庭报表。'
+              ' 截止日前的余额。请设置期初余额，不使用的账户可取消纳入资产负债表。'
             : '该范围没有纳入报表的账户。'}
         </p>
       )}
@@ -193,7 +198,7 @@ function StatementPage() {
           <header className="m-head">
             <h2>账户与余额</h2>
             <div className="row wrap">
-              <button className="btn" onClick={() => navigate('money')}>
+              <button className="btn" onClick={() => navigate('family')}>
                 收支账本
               </button>
               <button
@@ -211,7 +216,7 @@ function StatementPage() {
                 }
               >
                 <Plus />
-                新增家庭账户
+                新增账户
               </button>
             </div>
           </header>
@@ -230,7 +235,7 @@ function StatementPage() {
                       <small>
                         {a.owner}
                         {a.disabled || !settings.accounts.includes(a.id) ? ' · 已停用' : ''}
-                        {a.included ? '' : ' · 不纳入家庭'}
+                        {a.included ? '' : ' · 不纳入账本'}
                       </small>
                     </div>
                     <strong>{!row ? '未纳入' : value == null ? '缺少余额' : yuan(Math.abs(value))}</strong>
@@ -254,7 +259,7 @@ function StatementPage() {
           <details className="m-details">
             <summary>哪些余额计入报表？</summary>
             <small className="muted">
-              按归属人查看时，也包含未纳入家庭合计的账户。透支计入负债，信用卡溢缴款计入资产。停用账户只影响后续记账。
+              按归属人查看时，也包含未纳入账本合计的账户。透支计入负债，信用卡溢缴款计入资产。停用账户只影响后续记账。
             </small>
           </details>
         </section>
@@ -264,7 +269,12 @@ function StatementPage() {
             <button
               className="btn"
               onClick={() => action.run(snapshot)}
-              disabled={sheet.net === null || !!currentSnap || action.busy}
+              disabled={
+                sheet.net === null ||
+                !!currentSnap ||
+                action.busy ||
+                listBooks(settings).some((b) => b.id !== book && root.isLocked('book:' + b.id))
+              }
             >
               {currentSnap ? '当日已存快照' : '保存报表快照'}
             </button>
@@ -360,7 +370,7 @@ function AccountEditor({ account, date, close }: { account: Account; date: strin
   const action = useAction()
   async function submit() {
     if (!owner.trim() || !label.trim()) throw Error('请填写账户名称和归属人。')
-    const id = account.id || label.trim()
+    const id = account.id || base('transaction').id.replace('transaction_', 'account_')
     if (
       options.some(
         (a) =>
@@ -395,7 +405,7 @@ function AccountEditor({ account, date, close }: { account: Account; date: strin
     close()
   }
   return (
-    <Modal title={account.id ? '账户与余额设置' : '新增家庭账户'} onClose={close}>
+    <Modal title={account.id ? '账户与余额设置' : '新增账户'} onClose={close}>
       <form
         className="fields"
         onSubmit={(e) => {
@@ -489,7 +499,7 @@ function AccountEditor({ account, date, close }: { account: Account; date: strin
         <div className="row wrap m-checks">
           <label>
             <input type="checkbox" checked={included} onChange={(e) => setIncluded(e.target.checked)} />
-            纳入家庭报表
+            纳入资产负债表
           </label>
           <label>
             <input type="checkbox" checked={disabled} onChange={(e) => setDisabled(e.target.checked)} />

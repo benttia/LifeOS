@@ -9,18 +9,37 @@ use std::io::{BufWriter, Write};
 struct Checkpoint<'a, T> {
     checksum: String,
     records: &'a [T],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    originals: Option<Originals<&'a str>>,
+}
+
+// Only pre-install snapshots include managed Markdown, preserving user-written
+// text outside the YAML fields. Older clients can still read the records.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Originals<S> {
+    checksum: String,
+    files: BTreeMap<PathBuf, S>,
+}
+
+#[derive(serde::Deserialize)]
+struct Saved {
+    checksum: String,
+    records: Vec<Value>,
+    originals: Option<Originals<String>>,
 }
 
 impl Vault {
-    fn read_checkpoint(path: &Path) -> Result<Vec<Value>> {
-        let mut file: Value = serde_json::from_slice(&fs::read(path).map_err(err)?).map_err(err)?;
-        let Some(Value::Array(records)) = file.get_mut("records").map(Value::take) else {
-            return Err("无效的快照内容".into());
-        };
-        if file["checksum"] != hash(serde_json::to_vec(&records).map_err(err)?) {
+    fn read_checkpoint(path: &Path) -> Result<Saved> {
+        let file: Saved = serde_json::from_slice(&fs::read(path).map_err(err)?).map_err(err)?;
+        if file.checksum != hash(serde_json::to_vec(&file.records).map_err(err)?) {
             return Err("快照校验失败".into());
         }
-        Ok(records)
+        if let Some(raw) = &file.originals {
+            if raw.checksum != hash(serde_json::to_vec(&raw.files).map_err(err)?) {
+                return Err("快照原文校验失败".into());
+            }
+        }
+        Ok(file)
     }
     /// Offline rescue when a damaged source prevents the normal library from opening.
     /// Only read a selected local checkpoint and only ever add a new subfolder.
@@ -37,7 +56,9 @@ impl Vault {
         {
             return Err("请选择此设备上 LifeOS 的 versions 目录中的历史快照".into());
         }
-        let records = Self::read_checkpoint(&src)?;
+        let Saved {
+            records, originals, ..
+        } = Self::read_checkpoint(&src)?;
         let assets = covers::ids(&records);
         let dest = destination.canonicalize().map_err(err)?;
         if dest.starts_with(&root) || fs::read_dir(&dest).map_err(err)?.next().is_some() {
@@ -48,11 +69,27 @@ impl Vault {
             .tempdir_in(dest)
             .map_err(err)?;
         let mut vault = Vault::open(folder.path().to_owned(), data_dir.to_owned())?;
-        vault.snapshot()?;
         covers::transfer(&assets, parent, true, &vault.root, false)?;
-        let result = vault.save(vault.revision.clone(), records)?;
-        if vault.rebuild()?["records"] != result["records"] {
-            return Err("恢复副本校验失败".into());
+        if let Some(originals) = originals {
+            for (path, text) in &originals.files {
+                store::recover_original(&vault.root, path, text)?;
+            }
+            let files = store::scan(&vault.root)?;
+            if files.len() != originals.files.len()
+                || markdown::parse(&files)?.len() != files.len()
+                || files
+                    .iter()
+                    .any(|(p, f)| originals.files.get(p) != Some(&f.text))
+                || vault.rebuild()?["records"].as_array() != Some(&records)
+            {
+                return Err("恢复原文校验失败".into());
+            }
+        } else {
+            vault.snapshot()?;
+            let result = vault.save(vault.revision.clone(), records)?;
+            if vault.rebuild()?["records"] != result["records"] {
+                return Err("恢复副本校验失败".into());
+            }
         }
         Ok(folder.keep())
     }
@@ -92,6 +129,14 @@ impl Vault {
         records: &[T],
         why: &str,
     ) -> Result<String> {
+        self.write_checkpoint(records, why, None)
+    }
+    fn write_checkpoint<T: serde::Serialize + std::borrow::Borrow<Value>>(
+        &self,
+        records: &[T],
+        why: &str,
+        originals: Option<Originals<&str>>,
+    ) -> Result<String> {
         // Keep binary objects alongside the versions, once per hash. The checked
         // records are the manifest, including past covers and recalled editions.
         let assets = covers::ids(records);
@@ -107,19 +152,108 @@ impl Vault {
         // and issuing a system call for every key, separator and scalar.
         {
             let mut out = BufWriter::new(&mut file);
-            serde_json::to_writer(&mut out, &Checkpoint { checksum, records }).map_err(err)?;
+            serde_json::to_writer(
+                &mut out,
+                &Checkpoint {
+                    checksum,
+                    records,
+                    originals,
+                },
+            )
+            .map_err(err)?;
             out.flush().map_err(err)?;
         }
         file.as_file().sync_all().map_err(err)?;
         let path = file.keep().map_err(err)?.1;
         Ok(path.file_name().unwrap().to_string_lossy().into_owned())
     }
+
+    // A cancelled installation or a first launch immediately after it should
+    // not add a second copy of the same pre-install archive to the history.
+    fn latest_update(&self, records: &[Value]) -> Option<(String, Originals<String>)> {
+        let id = self.checkpoints().ok()?.into_iter().next()?;
+        if !id.contains("-upgrade-") {
+            return None;
+        }
+        let saved = Self::read_checkpoint(&self.version_file(&id).ok()?).ok()?;
+        if saved.records != records {
+            return None;
+        }
+        let originals = saved.originals?;
+        covers::verify(&covers::ids(records), &self.versions().ok()?, true).ok()?;
+        Some((id, originals))
+    }
+
+    pub(crate) fn stage_update(&self) -> Result<(Self, File, Option<String>)> {
+        let lock = self.lock()?;
+        let files = store::scan(&self.root)?;
+        let revision = self.version(&files);
+        if !self.revision.is_empty() && revision != self.revision {
+            return Err("资料库已在其他窗口更改，请重新读取后再更新".into());
+        }
+        let docs = markdown::parse(&files)?;
+        let id = if docs.is_empty() {
+            None
+        } else {
+            let records = markdown::records(&docs);
+            let originals: BTreeMap<_, _> = docs
+                .values()
+                .map(|d| (d.path.clone(), files[&d.path].text.as_str()))
+                .collect();
+            let checksum = hash(serde_json::to_vec(&originals).map_err(err)?);
+            let existing = self
+                .latest_update(&records)
+                .filter(|(_, archived)| archived.checksum == checksum);
+            Some(match existing {
+                Some((id, _)) => id,
+                None => self.write_checkpoint(
+                    &records,
+                    "upgrade",
+                    Some(Originals {
+                        checksum,
+                        files: originals,
+                    }),
+                )?,
+            })
+        };
+        let snapshot = Self {
+            root: self.root.clone(),
+            cache: self.cache.clone(),
+            revision,
+            parsed: None,
+        };
+        Ok((snapshot, lock, id))
+    }
+
+    pub(crate) fn verify_staged_update(&self, id: Option<&str>) -> Result<()> {
+        let files = store::scan(&self.root)?;
+        if self.version(&files) != self.revision {
+            return Err("备份后资料库发生变化，请重新读取后再更新".into());
+        }
+        if let Some(id) = id {
+            let saved = Self::read_checkpoint(&self.version_file(id)?)?;
+            let docs = markdown::parse(&files)?;
+            let originals = saved.originals.ok_or("缺少升级前原文")?;
+            if saved.records != markdown::records(&docs)
+                || docs.len() != originals.files.len()
+                || docs
+                    .values()
+                    .any(|d| originals.files.get(&d.path) != Some(&files[&d.path].text))
+            {
+                return Err("升级前备份与原文不一致，已停止更新".into());
+            }
+            let covers = covers::ids(&saved.records);
+            covers::verify(&covers, &self.root, false)?;
+            covers::verify(&covers, &self.versions()?, true)?;
+        }
+        Ok(())
+    }
     pub(super) fn before_upgrade(&self, records: &[Value]) -> Result<()> {
         let marker = self
             .cache
             .join(concat!("release-", env!("CARGO_PKG_VERSION")));
         if !marker.try_exists().map_err(err)? {
-            if !records.is_empty() {
+            if !records.is_empty() && self.latest_update(records).is_none() {
                 self.checkpoint(records, "upgrade")?;
             }
             File::create_new(marker).map_err(err)?;
@@ -182,9 +316,24 @@ impl Vault {
             return Err("未知的快照操作".into());
         }
         let current: Vec<_> = rows().collect();
-        let mut records = Self::read_checkpoint(&self.version_file(id)?)?;
+        let mut records = Self::read_checkpoint(&self.version_file(id)?)?.records;
         let images = covers::ids(&records);
         covers::verify(&images, &self.versions()?, true)?;
+        // A snapshot using another key must be recovered separately. Merging
+        // would leave newer, soft-deleted items under an unavailable key.
+        let profile = |record: Option<&Value>| {
+            record
+                .map(|s| (&s["protection"]["salt"], &s["protection"]["locks"]))
+                .map(|(salt, locks)| (salt.clone(), locks.clone()))
+                .unwrap_or_default()
+        };
+        let old = profile(records.iter().find(|r| r["kind"] == "settings"));
+        let live = profile(current.iter().copied().find(|r| r["kind"] == "settings"));
+        if old != live {
+            return Err(
+                "此快照使用不同的密码或保护范围，请恢复到空文件夹。当前资料库保持不变。".into(),
+            );
+        }
         let current_ids: std::collections::HashSet<_> =
             current.iter().filter_map(|r| r["id"].as_str()).collect();
         let mut changes:Vec<Value>=records.iter().filter(|r|!current_ids.contains(r["id"].as_str().unwrap_or("")))

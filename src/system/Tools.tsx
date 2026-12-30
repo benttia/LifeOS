@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, useLayoutEffect, useRef, type PointerEvent } from 'react'
-import { ArrowRight, BookOpen, ChevronRight, History, Search, ShieldCheck, Trash2, X } from 'lucide-react'
+import { ArrowRight, BookOpen, ChevronRight, History, Search, Trash2, X } from 'lucide-react'
 import { command, desktop, type Library } from '../library'
 import { useLife, type Page } from '../life'
 import { active, now, type Entry } from '../model'
@@ -14,8 +14,8 @@ import {
   compareVersion,
   type Hit,
 } from './discovery'
-import { LockControls } from './Access'
-import { VERSION, FeedbackForm, SavedFeedback, type FeedbackDraft } from './Feedback'
+import { VERSION, SavedFeedback } from './Feedback'
+import { UpdatePanel } from './Updates'
 import './search.css'
 
 export { OverviewTools } from './home'
@@ -467,7 +467,7 @@ function Backups({ lib }: { lib: Library }) {
         版本快照
       </h2>
       <p className="muted">
-        备份当前资料库内的 LifeOS 全部业务记录和已引用的发布封面。外部笔记、Mac 应用密码和 AI 凭据不在快照内。
+        备份当前资料库内的 LifeOS 全部业务记录和已引用的发布封面。外部笔记、AI 凭据不在快照内。
       </p>
       <div className="row wrap">
         <button
@@ -666,41 +666,66 @@ export function Tools({ lib, unsaved }: { lib: Library; unsaved: boolean }) {
   const [tab, change] = useState('')
   return (
     <div className="row wrap sys-tools">
-      {['应用锁与隐私', '备份与迁移', '回收站'].map((t) => (
+      {['备份与迁移', '回收站'].map((t) => (
         <button className="btn" key={t} disabled={unsaved || lib.busy} onClick={() => change(t)}>
           {t}
         </button>
       ))}
       {tab && (
         <Modal title={tab} onClose={() => change('')}>
-          <div className="sys-page">
-            {tab === '应用锁与隐私' ? (
-              <LockControls />
-            ) : tab === '备份与迁移' ? (
-              <Backups lib={lib} />
-            ) : (
-              <Trash />
-            )}
-          </div>
+          <div className="sys-page">{tab === '备份与迁移' ? <Backups lib={lib} /> : <Trash />}</div>
         </Modal>
       )}
     </div>
   )
 }
-export function SystemPage({
-  lib,
-  draft,
-  change,
-}: {
-  lib: Library
-  draft: FeedbackDraft
-  change: (value: FeedbackDraft) => void
-}) {
+export function SystemPage({ lib }: { lib: Library }) {
   const { navigate } = useLife()
   const [version, info] = useState('')
   const { busy, run, error } = useAction()
   return (
     <div className="sys-grid sys-page">
+      <div className="stack">
+        <UpdatePanel>
+          <details>
+            <summary>离线检查版本</summary>
+            <p>选择随安装包提供的版本说明 JSON。只比较版本号，不会安装文件。</p>
+            <input
+              aria-label="选择版本说明"
+              type="file"
+              accept=".json"
+              disabled={busy}
+              onChange={(e) => {
+                info('')
+                const file = e.currentTarget.files?.[0]
+                e.currentTarget.value = ''
+                if (file)
+                  void run(async () => {
+                    if (file.size > 65536) throw Error('请选择随安装包提供的版本说明 JSON')
+                    const descriptor = await file.text().then((t) => {
+                      try {
+                        return JSON.parse(t)
+                      } catch {
+                        return null
+                      }
+                    })
+                    if (descriptor?.product !== 'LifeOS' || typeof descriptor.version !== 'string')
+                      throw Error('请选择 LifeOS 的版本说明 JSON')
+                    const candidate = descriptor.version
+                    info(
+                      compareVersion(VERSION, candidate)
+                        ? '发现新版本 ' + candidate + '，请先备份再下载安装包。'
+                        : '当前已是相同或更新版本',
+                    )
+                  })
+              }}
+            />
+            {version && <p className="hint">{version}</p>}
+            {error}
+          </details>
+        </UpdatePanel>
+        <SavedFeedback />
+      </div>
       <div className="stack">
         <section className="card stack">
           <h2>
@@ -708,7 +733,7 @@ export function SystemPage({
             第一次使用
           </h2>
           <p>
-            从工作台记录今天要做的事，到「任务与项目」整理任务，再到「时间管理」安排时间。日记、习惯和报告都在「成长与复盘」。
+            从「项目与任务」拆分任务并设置时间、重复和提醒。在「时间安排」查看日历，点击任务开始专注。在工作台打开综合复盘。
           </p>
           <div className="row wrap">
             <button className="btn" onClick={() => navigate('home')}>
@@ -745,65 +770,18 @@ export function SystemPage({
             <summary>账单怎样导入？</summary>
             <p>
               在「财务管理 →
-              金钱管理」打开微信或支付宝导出的已解压账单。混合支付可按支付方式分配实际账户，批量修改会保留单独调整的行。核对后再确认，每次导入都会新增所选记录。
+              记账与流水」打开微信或支付宝导出的已解压账单。混合支付可按支付方式分配实际账户，批量修改会保留单独调整的行。核对后再确认，每次导入都会新增所选记录。
             </p>
           </details>
           <details>
             <summary>资料库与隐私</summary>
             <p>
-              只有 LifeOS 界面受应用锁保护，原文可用 Obsidian
+              应用无需登录。可以在「隐私与密码」对指定账本、笔记本或笔记启用加密。未加密的原文可用 Obsidian
               打开。切换资料库不迁移记录，副本和备份可在设置中管理。切换到示例库后，可点“返回我的资料库”回来，练习记录留在示例库。
             </p>
           </details>
-          <small>⌘K 搜索　⌘J 日记　⌘B 记账　⌘L 锁定应用</small>
+          <small>⌘K 搜索　⌘J 记事本　⌘B 记账</small>
         </section>
-        <section className="card stack">
-          <h2>
-            <ShieldCheck />
-            版本 {VERSION}
-          </h2>
-          <p>
-            「综合报告 →
-            年报」可对比两个年份，点指标查看逐月变化。月末对账可只复核变更，全部流水可按交易年份筛选和导出。年度习惯目标支持按年续建。选择随包的版本说明
-            JSON 可离线检查更新。
-          </p>
-          <input
-            aria-label="选择版本说明"
-            type="file"
-            accept=".json"
-            disabled={busy}
-            onChange={(e) => {
-              info('')
-              const file = e.currentTarget.files?.[0]
-              e.currentTarget.value = ''
-              if (file)
-                void run(async () => {
-                  if (file.size > 65536) throw Error('请选择随安装包提供的版本说明 JSON')
-                  const descriptor = await file.text().then((t) => {
-                    try {
-                      return JSON.parse(t)
-                    } catch {
-                      return null
-                    }
-                  })
-                  if (descriptor?.product !== 'LifeOS' || typeof descriptor.version !== 'string')
-                    throw Error('请选择 LifeOS 的版本说明 JSON')
-                  const candidate = descriptor.version
-                  info(
-                    compareVersion(VERSION, candidate)
-                      ? '发现新版本 ' + candidate + '，请先备份再下载安装包。'
-                      : '当前已是相同或更新版本',
-                  )
-                })
-            }}
-          />
-          {version && <p className="hint">{version}</p>}
-          {error}
-        </section>
-      </div>
-      <div className="stack">
-        <FeedbackForm draft={draft} change={change} />
-        <SavedFeedback />
       </div>
     </div>
   )

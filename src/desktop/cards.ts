@@ -1,3 +1,4 @@
+import { currentBook, bookOf, settingsForBook } from '../money/books'
 import {
   active,
   addDays,
@@ -6,7 +7,6 @@ import {
   md,
   minutes,
   newTask,
-  now,
   period,
   shanghai,
   toggle,
@@ -15,23 +15,14 @@ import {
   type Task,
 } from '../model'
 import type { Page } from '../life'
-import { agendaIn, allDay, isRunning, newTimer, timeReport, type Agenda } from '../time'
-import {
-  agendaVisible,
-  goalProgress,
-  habitCount,
-  habitState,
-  logHabit,
-  moveTask,
-  pinnedGoals,
-  pinnedTasks,
-  reviewableAgenda,
-} from '../daily/rules'
+import { agendaIn, allDay, isRunning, timeReport, type Agenda } from '../time'
+import { agendaVisible, moveTask, pinnedGoals, pinnedTasks, repeatNames } from '../daily/rules'
+import { projectProgress, taskBoardRows } from '../daily/TaskBoard'
 import { homeTaskOrder, taskGroups, taskViewFocus } from '../daily/taskViews'
 import { posted, occurredDay } from '../money/finance'
 import { ledgerKey } from '../daily/journal'
 import { newNote, sortedSpaces, writeSpaceNote } from '../spaces/data'
-import { pauseSession, resumePaused } from '../spaces/scheduling'
+import { advanceFocus, countdown, leftMs } from '../time-focus'
 import { isStudio } from '../spaces/studio'
 import { publicationStatus, needsCover, needsReview } from '../spaces/publishing/rules'
 
@@ -39,8 +30,8 @@ export const kinds = {
   tasks: '今日事项',
   deadlines: '截止提醒',
   agenda: '下一段日程',
-  habits: '习惯打卡',
-  goal: '关键目标',
+  habits: '重复任务',
+  goal: '项目进度',
   timer: '时间与专注',
   closing: '日末收尾',
   creator: '创作进度',
@@ -83,8 +74,8 @@ export const moduleByKind: Partial<Record<Kind, string>> = {
   tasks: 'tasks',
   deadlines: 'tasks',
   agenda: 'time',
-  habits: 'habits',
-  goal: 'goals',
+  habits: 'tasks',
+  goal: 'projects',
   timer: 'time',
   quick: 'tasks',
 }
@@ -101,6 +92,50 @@ export function todayRows(records: Entry[], tasks: Task[], day: string, space = 
   const visible = scopeFor(records, 'tasks', space)
   return tasks.filter(
     (t) => !t.deleted_at && t.status !== 'cancelled' && t.planned_date === day && visible(t),
+  )
+}
+// The stored widget keys predate projects. Resolve old IDs in memory, so
+// loading the desktop never rewrites a user's layout or their original logs.
+export function projectChoices(records: Entry[], space: string) {
+  const visible = scopeFor(records, 'projects', space)
+  const pinned = pinnedGoals(records).find(visible)?.id
+  return active(records, 'project')
+    .filter((p) => !p.archived && visible(p))
+    .sort(
+      (a, b) =>
+        Number(!!pinned && b.origin_id === pinned) - Number(!!pinned && a.origin_id === pinned) ||
+        Number(a.id === 'project~daily') - Number(b.id === 'project~daily') ||
+        b.updated_at.localeCompare(a.updated_at),
+    )
+}
+export function repeatChoices(records: Entry[], space: string, day: string) {
+  const visible = scopeFor(records, 'tasks', space)
+  const tasks = active(records, 'task')
+  const keys = new Map(tasks.flatMap((t) => (t.series?.key ? [[t.id, t.series.key] as const] : [])))
+  const options = new Map<string, { id: string; alias?: string; title: string; task?: Task }>()
+  for (const t of tasks) {
+    if (
+      !t.repeat ||
+      t.repeat === 'none' ||
+      !visible(t) ||
+      t.status === 'cancelled' ||
+      !t.planned_date ||
+      t.planned_date < day
+    )
+      continue
+    const id = keys.get(t.series_id || t.id) || t.series_id || t.id
+    const prior = options.get(id)
+    if (prior?.task || (prior && t.planned_date !== day)) continue
+    const title = [t.title, t.project_id, repeatNames[t.repeat]].filter(Boolean).join(' · ')
+    options.set(id, {
+      id,
+      alias: t.legacy_habit || undefined,
+      title,
+      task: t.planned_date === day ? t : undefined,
+    })
+  }
+  return [...options.values()].sort((a, b) =>
+    (a.task?.start_time || '99').localeCompare(b.task?.start_time || '99'),
   )
 }
 export type CardRow = {
@@ -126,7 +161,10 @@ export type View = {
   forms: { action: string; title: string; placeholder: string }[]
 }
 export type Outcome =
-  { edits: Entry[] } | { page: Page; space: string; focus: string; day: string } | { money: true }
+  | { edits: Entry[] }
+  | { page: Page; space: string; focus: string; day: string }
+  | { money: true }
+  | { pomodoro: true }
 type Input = { records: Entry[]; settings: Settings; items: Agenda[]; clock: string }
 export type Plan = { view: View; actions: Record<string, (text: string) => Outcome> }
 export function makeCard(c: Config, { records, settings, items, clock }: Input): Plan {
@@ -235,48 +273,45 @@ export function makeCard(c: Config, { records, settings, items, clock }: Input):
       break
     }
     case 'habits': {
-      const available = active(records, 'habit').filter(
-        (h) => visible(h) && !h.archived && !['paused', 'off'].includes(habitState(h, day)),
-      )
-      const habits = (
-        c.habits.length ? c.habits.flatMap((id) => available.filter((h) => h.id === id)) : available
-      ).slice(0, 4)
-      const done = habits.filter((h) => habitState(h, day) === 'completed').length
-      actions.main = go('habits')
-      view.summary = habits.length ? done + ' / ' + habits.length + ' 项达标' : '今天没有待打卡习惯'
-      if (habits.length) view.bars = [done, habits.length]
+      const choices = repeatChoices(records, space, day)
+      const selected = c.habits.length
+        ? c.habits.map((id) => choices.find((row) => row.id === id || row.alias === id))
+        : choices
+      const tasks = [...new Set(selected.flatMap((row) => (row?.task ? [row.task] : [])))].slice(0, 4)
+      const done = tasks.filter((t) => t.status === 'completed').length
+      actions.main = go('tasks', '@tasks:today')
+      view.summary = tasks.length ? done + ' / ' + tasks.length + ' 项完成' : '今天没有安排重复任务'
+      if (tasks.length) view.bars = [done, tasks.length]
       if (details)
-        for (const h of habits) {
-          const completed = habitState(h, day) === 'completed'
-          const row: CardRow = {
-            name: h.title,
-            open: 'habit' + h.id,
-            done: completed,
-            detail: '累计 ' + habitCount(h) + ' 天',
-          }
-          actions[row.open!] = go('habits', h.id)
-          if (h.target === 1) {
-            row.check = 'log' + h.id
-            actions[row.check] = () => edit(logHabit(h, day, completed ? null : 1))
-          } else row.detail += ' · 今日 ' + (h.logs[day]?.value || 0) + ' / ' + h.target
-          view.rows.push(row)
+        for (const t of tasks) {
+          const open = 'task' + t.id,
+            check = 'log' + t.id
+          view.rows.push({
+            name: t.title,
+            open,
+            check,
+            done: t.status === 'completed',
+            detail: [t.start_time, t.project_id].filter(Boolean).join(' · '),
+          })
+          actions[open] = go('tasks', t.id)
+          actions[check] = () => edit(toggle(t))
         }
       break
     }
     case 'goal': {
-      const chosen = (
-        c.goal ? active(records, 'goal').filter((g) => g.id === c.goal) : pinnedGoals(records)
-      ).find(visible)
-      actions.main = go('goals', chosen?.id)
+      const projects = projectChoices(records, space)
+      const chosen = c.goal ? projects.find((p) => p.id === c.goal || p.origin_id === c.goal) : projects[0]
+      actions.main = go('projects', chosen?.id)
       if (!chosen) {
-        view.summary = c.goal ? '目标已移除或隐藏' : '请为工作台置顶或指定目标'
+        view.summary = c.goal ? '项目已归档或隐藏' : '请选择一个项目'
         break
       }
-      const progress = goalProgress(chosen, records, tomorrow)
-      view.summary = progress.percent != null ? progress.percent + '% 已完成' : '进度待确认'
-      if (progress.percent != null) view.bars = [progress.percent, 100]
+      const tasks = taskBoardRows(records, chosen.title).filter(scopeFor(records, 'tasks', space))
+      const { done, total, value } = projectProgress(tasks, day)
+      view.summary = total ? value + '% 已完成' : '尚未拆分任务'
+      if (total) view.bars = [value, 100]
       if (details) {
-        view.rows.push({ name: chosen.title, detail: progress.label, open: 'main' })
+        view.rows.push({ name: chosen.title, detail: done + ' / ' + total + ' 项任务完成', open: 'main' })
         if (chosen.deadline) {
           const left = (Date.parse(chosen.deadline) - Date.parse(day)) / 86400000
           view.rows.push({
@@ -313,61 +348,52 @@ export function makeCard(c: Config, { records, settings, items, clock }: Input):
     }
     case 'timer': {
       const sessions = active(records, 'session')
-      const current = sessions.find(isRunning),
-        paused = settings.pausedTimer
+      const current = sessions.find((s) => s.focusClock) || sessions.find(isRunning)
       const dayMinutes = timeReport(sessions.filter(visible), [], period(day, 'day')).actual
       view.summary = '今日已记 ' + duration(dayMinutes)
-      actions.main = go('time')
-      if (current) {
-        if (!visible(current)) {
-          view.empty = '其他工作区正在计时'
-          break
-        }
-        const length = minutes(current.start_at!, clock)
+      actions.main = () => ({ pomodoro: true })
+      if (current && !visible(current)) {
+        view.empty = '其他工作区正在专注'
+        break
+      }
+      if (current?.focusClock) {
+        const c = current.focusClock
+        const label = { work: '专注中', paused: '已暂停', rest: '休息中', ready: '休息结束' }[c.phase]
+        view.summary = label + ' · ' + countdown(leftMs(c, Date.parse(clock)))
         view.rows.push({
-          name: details ? current.title : '计时中',
-          detail: duration(Math.max(length, 0)),
+          name: details ? current.title : '第 ' + c.round + ' 轮',
+          detail: '今日已记 ' + duration(dayMinutes),
           open: 'main',
           emphasis: true,
         })
-        if (length < 1) view.empty = '不足 1 分钟，暂停或结束时不计入时长。'
-        if (!paused)
-          link('暂停', 'pause', () => {
-            const { stopped, pausedTimer } = pauseSession(current)
-            return edit(stopped, { ...settings, updated_at: now(), pausedTimer })
-          })
-        link('结束计时', 'stop', () => edit(pauseSession(current).stopped))
-      } else if (paused) {
-        if (!visible(paused)) {
-          view.empty = '其他工作区有暂停计时'
-          break
-        }
-        view.rows.push({ name: details ? paused.title : '已暂停', detail: '等待继续', open: 'main' })
-        link('继续', 'resume', () =>
-          edit(resumePaused(paused), { ...settings, pausedTimer: null, updated_at: now() }),
-        )
-        link('结束暂停', 'clear', () => edit({ ...settings, pausedTimer: null, updated_at: now() }))
+        if (c.phase === 'work')
+          link('暂停', 'pause', () => edit(...advanceFocus(current, 'pause', Date.now())))
+        else if (c.phase === 'paused')
+          link('继续', 'resume', () => edit(...advanceFocus(current, 'resume', Date.now())))
+        else link('下一轮', 'next', () => edit(...advanceFocus(current, 'next', Date.now())))
+        link('结束专注', 'stop', () => edit(...advanceFocus(current, 'stop', Date.now())))
       } else
-        form('计时', '给专注时间起个名字', 'start', (text) =>
-          edit({ ...newTimer(text, null, null, null, null), space_id: space || null }),
-        )
+        link(current ? '确认旧计时' : settings.pausedTimer ? '恢复专注' : '开始专注', 'start', actions.main)
       break
     }
     case 'closing': {
       const report = timeReport(active(records, 'session'), items, period(day, 'day'))
-      const missing = report.missing.filter((a) => reviewableAgenda(a, records, clock)).length
-      const transactions = active(records, 'transaction').filter((t) => posted(t) && occurredDay(t) === day)
-      const reviewed = settings.reviewedLedgerDates?.[day] === ledgerKey(transactions)
+      const book = currentBook(settings)
+      const privateBook = settings.protection?.locks.includes('book:' + book)
+      const transactions = active(records, 'transaction').filter(
+        (t) => bookOf(t) === book && posted(t) && occurredDay(t) === day,
+      )
+      const reviewed = settingsForBook(settings, book).reviewedLedgerDates?.[day] === ledgerKey(transactions)
       const count = transactions.length
       const drafts = active(records, 'journal')
         .filter(scopeFor(records, 'journal'))
         .filter((j) => j.date === day && j.status === 'draft')
       view.summary = md(day) + ' · 收尾清单'
       view.rows = [
-        { name: '待补时间', detail: missing + ' 项', open: 'time' },
+        { name: '实际投入', detail: duration(report.actual), open: 'time' },
         {
           name: '账目核对',
-          detail: reviewed ? '已确认' : count ? count + ' 笔待核对' : '尚未记账',
+          detail: privateBook ? '受保护' : reviewed ? '已确认' : count ? count + ' 笔待核对' : '尚未记账',
           open: 'money',
         },
         { name: '日记草稿', detail: drafts.length + ' 篇', open: 'journal' },

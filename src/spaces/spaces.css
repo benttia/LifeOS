@@ -58,6 +58,7 @@
   color: var(--sage);
 }
 .sp-enter {
+  min-height: 30px;
   text-align: left;
   font-weight: 600;
   overflow-wrap: anywhere;

@@ -34,9 +34,9 @@ function describe(d: MonthDay, today: string, missing: number) {
   const progress = d.tasks ? d.done + '/' + d.tasks : '—'
   const entries = !d.count && future ? '—' : d.count + ' 笔'
   const journal = d.journal === 'completed' ? '已写' : d.journal ? '草稿' : future ? '—' : '未写'
-  const extra = missing ? missing + ' 项计划待补记' : ''
+  const extra = missing ? missing + ' 项计划未执行' : ''
   const reminder = () => {
-    if (extra) return '待补时间'
+    if (extra) return '待执行'
     if (d.review === '有变更') return '账目有变更'
     if (!future && d.done < d.tasks) return '事项未完'
     if (d.journal === 'draft') return '日记草稿'

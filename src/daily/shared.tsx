@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { CalendarClock, Check, Plus, Search, X } from 'lucide-react'
+import { CalendarClock, Check, Plus, Search, Trash2, X } from 'lucide-react'
 import { useLife } from '../life'
 import { active, addDays, md, today } from '../model'
 import { Modal, useAction } from '../ui'
@@ -11,12 +11,16 @@ export function DailyForm({
   close,
   submit,
   submitLabel = '保存',
+  projectForm,
+  destructive,
 }: {
   title: string
   children: ReactNode
   close: () => void
   submit: () => Promise<void>
   submitLabel?: string
+  projectForm?: boolean
+  destructive?: boolean
 }) {
   const { busy, run, error } = useAction()
   const [dirty, setDirty] = useState(false)
@@ -27,7 +31,7 @@ export function DailyForm({
   return (
     <Modal title={title} onClose={cancel}>
       <form
-        className="fields dy-fields"
+        className={'fields dy-fields' + (projectForm ? ' project-form' : '')}
         onChange={() => setDirty(true)}
         onSubmit={(e) => {
           e.preventDefault()
@@ -37,14 +41,14 @@ export function DailyForm({
           })
         }}
       >
-        {children}
+        {projectForm ? <div className="project-form-fields">{children}</div> : children}
         {error}
-        <div className="between">
-          <button className="link" type="button" disabled={busy} onClick={cancel}>
+        <div className={projectForm ? 'row project-form-footer' : 'between'}>
+          <button className={projectForm ? 'btn' : 'link'} type="button" disabled={busy} onClick={cancel}>
             取消
           </button>
-          <button className="btn primary" type="submit" disabled={busy}>
-            <Check />
+          <button className={destructive ? 'btn destructive' : 'btn primary'} type="submit" disabled={busy}>
+            {destructive ? <Trash2 /> : <Check />}
             {submitLabel}
           </button>
         </div>

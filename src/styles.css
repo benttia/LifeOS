@@ -34,7 +34,8 @@
   --radius: 8px;
   --radius-lg: 12px;
   --control-height: 36px;
-  --bar-height: 72px;
+  --bar-height: 52px;
+  --head-gap: var(--space-3);
   --panel-gap: var(--space-4);
   --day-columns: minmax(0, 1.4fr) minmax(316px, 1fr);
   --title: 20px;
@@ -223,8 +224,8 @@ small {
 }
 .icon-btn {
   border-radius: 8px;
-  width: 29px;
-  height: 29px;
+  width: 30px;
+  height: 30px;
   color: var(--muted);
 }
 .icon-btn:hover:not(:disabled) {
@@ -236,7 +237,7 @@ small {
   color: var(--sage);
   padding: 3px 0;
 }
-.link:hover {
+.link:hover:not(:disabled) {
   text-decoration: underline;
   text-underline-offset: 4px;
 }
@@ -260,7 +261,7 @@ small {
   border-radius: var(--radius-sm);
   color: var(--muted);
 }
-.seg button:hover {
+.seg button:hover:not(:disabled) {
   background: var(--hover);
 }
 .seg button[aria-pressed='true'] {
@@ -294,7 +295,13 @@ small {
 .bar button {
   font-size: 13px;
 }
+.toast[role='status'] {
+  pointer-events: none;
+}
 .toast {
+  max-width: min(540px, 92vw);
+  width: max-content;
+  overflow-wrap: anywhere;
   position: fixed;
   bottom: 24px;
   left: 50%;
@@ -650,7 +657,7 @@ body:has(dialog[open]) {
 }
 .page-head {
   container: pageHeading / inline-size;
-  margin: 0 calc(-1 * var(--gutter)) var(--space-6);
+  margin: 0 calc(-1 * var(--gutter)) var(--head-gap);
   padding-inline: var(--gutter);
   background: var(--paper);
   border-bottom: 1px solid var(--line);
@@ -662,7 +669,7 @@ body:has(dialog[open]) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2) var(--space-6);
+  gap: var(--space-2) var(--space-4);
 }
 .heading-content h1 {
   line-height: 28px;
@@ -688,24 +695,42 @@ body:has(dialog[open]) {
   min-width: 0;
   flex: 1 1 200px;
 }
-.heading-content:has(.sp-tools),
-.heading-content:has(.actions) {
-  padding-block: var(--space-3);
+.heading-content:not(:has(.section-links)) {
+  padding-block: var(--space-2);
 }
 @container pageHeading (max-width:780px) {
   .heading-content:has(.actions) {
     column-gap: var(--space-3);
   }
+  .heading-content .actions {
+    justify-content: flex-end;
+    gap: 6px;
+  }
+}
+@container pageHeading (max-width:640px) {
+  .page-head .heading-content:has(> .date-nav) {
+    column-gap: var(--space-2);
+  }
   .heading-content .date-nav {
-    margin-left: auto;
+    gap: 0;
   }
   .heading-content .actions {
-    flex-basis: 100%;
-    margin-left: 0;
+    gap: var(--space-1);
   }
   .heading-content .actions .home-actions {
-    margin-left: auto;
+    margin-left: 0;
   }
+}
+/* The scope and period controls are part of the same toolbar. */
+.page-content > .m-book-view,
+.page-content[data-page='reports'] > .sys-page.stack {
+  row-gap: var(--head-gap);
+}
+.page-content > .m-book-view > .m-book-bar {
+  padding-bottom: var(--space-2);
+}
+.page-content[data-page='reports'] > .sys-page > .page-toolbar {
+  row-gap: var(--space-2);
 }
 .date-nav {
   display: flex;
@@ -738,13 +763,6 @@ body:has(dialog[open]) {
 }
 .date-nav label:focus-within {
   outline: 1px solid var(--sage);
-}
-.date-nav .icon-btn {
-  width: 26px;
-  height: 26px;
-}
-.date-nav .link {
-  font-size: 12px;
 }
 /* Daily spread */
 .home-grid,
@@ -1080,7 +1098,14 @@ body:has(dialog[open]) {
 }
 .tag-list button {
   display: flex;
-  padding: 2px;
+  padding: 5px;
+  border-radius: var(--radius-sm);
+  position: relative;
+}
+.tag-list button::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
 }
 .tag-list button:hover {
   color: var(--rose);
@@ -1173,7 +1198,8 @@ body:has(dialog[open]) {
     align-items: center;
     gap: 10px;
     width: 100%;
-    padding: 13px 24px;
+    min-height: var(--bar-height);
+    padding: 6px var(--space-5);
     overflow: visible;
     border: 0;
     border-bottom: 1px solid var(--line);
@@ -1196,10 +1222,6 @@ body:has(dialog[open]) {
   }
   .workspace {
     --gutter: var(--space-5);
-    --bar-height: 64px;
-  }
-  .page-head {
-    margin-bottom: var(--space-4);
   }
 }
 @media (max-width: 760px) {
@@ -1215,12 +1237,6 @@ body:has(dialog[open]) {
   }
   .page-head .actions {
     gap: 5px;
-  }
-  .actions .btn {
-    padding-inline: 10px;
-  }
-  .heading-content {
-    column-gap: var(--space-4);
   }
   .quiet {
     min-height: 90px;

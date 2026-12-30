@@ -19,7 +19,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react'
-import { now, shanghai, today, type Settings, type Transaction } from '../model'
+import { active, now, shanghai, today, type Settings, type Transaction } from '../model'
 import { exportText, useLife } from '../life'
 import { PageToolbar } from '../PageLayout'
 import { useAction } from '../ui'
@@ -35,6 +35,7 @@ import { BudgetPanel, Defaults, StatementCheck, Templates } from './Tools'
 import {
   billFor,
   categories,
+  categoryShare,
   inRange,
   occurredDay,
   periodFor,
@@ -50,10 +51,14 @@ import {
   type Period,
   type Range,
 } from './finance'
+import { BookView, MoveDialog, useBookRoot } from './BookScope'
+import { bookOf, currentBook, bookName, fundingBook } from './books'
+import { MoneyDashboard, readJump } from './Dashboard'
 import './money.css'
+import './books.css'
 
 export { MoneyEditor } from './editor'
-export { FamilyPage, FamilyCard } from './Family'
+export { FamilyCard } from './Family'
 
 const periods = { week: '周', month: '月', bill: '账期' } as const
 const ledgers = {
@@ -94,7 +99,11 @@ function label(r: Transaction) {
 function accountText(r: Transaction, settings: Settings) {
   if (r.type === 'transfer' && r.target_account_id)
     return displayAccount(settings, r.account_id) + ' → ' + displayAccount(settings, r.target_account_id)
-  return [displayAccount(settings, r.account_id), r.channel_id].filter(Boolean).join(' · ')
+  const account =
+    fundingBook(r) === bookOf(r)
+      ? displayAccount(settings, r.account_id)
+      : bookName(settings, fundingBook(r)) + '代付'
+  return [account, r.channel_id].filter(Boolean).join(' · ')
 }
 
 function amountText(r: Transaction) {
@@ -108,8 +117,34 @@ function transactionTime(r: Transaction) {
 }
 
 export function MoneySummary({ date, records, onEdit, onMore, settings }: MoneyProps) {
-  const day = totals(inRange(records, { start: date, end: date }))
-  const month = totals(inRange(records, periodFor(date, 'month', settings)))
+  const life = useLife()
+  const id = currentBook(settings)
+  const key = 'book:' + id
+  const locked = life.isLocked(key)
+  const name = bookName(settings, id)
+  const rows = records.filter((r) => bookOf(r) === id)
+  if (locked)
+    return (
+      <section className="card money-summary">
+        <header className="m-head">
+          <h2>
+            <Wallet />
+            {name}
+          </h2>
+          <button className="link" onClick={onMore}>
+            切换账本
+          </button>
+        </header>
+        <div className="m-empty">
+          <span>账本已锁定</span>
+          <button className="btn" onClick={() => life.unlockItem(key)}>
+            解锁账本
+          </button>
+        </div>
+      </section>
+    )
+  const day = totals(inRange(rows, { start: date, end: date }))
+  const month = totals(inRange(rows, periodFor(date, 'month', settings)))
   return (
     <section className="card money-summary">
       <header className="m-head">
@@ -118,7 +153,7 @@ export function MoneySummary({ date, records, onEdit, onMore, settings }: MoneyP
           {date === today() ? '今日收支' : '当日收支'}
         </h2>
         <button className="m-text" onClick={onMore}>
-          查看账本
+          {name}
           <ChevronRight size={14} />
         </button>
       </header>
@@ -172,6 +207,7 @@ function Entry({
   const main = label(r)
   const detail = [
     types[r.type],
+    bookOf(r) !== currentBook(settings) ? '归入' + bookName(settings, bookOf(r)) : null,
     r.merchant,
     r.category_id,
     accountText(r, settings),
@@ -222,12 +258,41 @@ function Entry({
 }
 
 const pageSize = 15
-export function MoneyPage(
-  props: MoneyProps & { initialAudit?: boolean; initialPeriod?: 'week' | 'month'; initialAuditRange?: Range },
-) {
+type PageProps = MoneyProps & {
+  ledger?: boolean
+  initialAudit?: boolean
+  initialPeriod?: 'week' | 'month'
+  initialAuditRange?: Range
+}
+export function MoneyPage(props: PageProps) {
+  return (
+    <BookView>
+      {(scope, id) => {
+        const scoped = {
+          ...props,
+          settings: scope.settings,
+          records: props.records.filter((r) => bookOf(r) === id),
+        }
+        return props.ledger ? <LedgerPage {...scoped} /> : <MoneyDashboard {...scoped} />
+      }}
+    </BookView>
+  )
+}
+
+function LedgerPage(props: PageProps) {
   const { records, date, settings, onDate, onEdit } = props
-  const { notify, save, spaceId } = useLife()
-  const [panel, setPanel] = useState<'import' | 'defaults' | 'templates' | 'budget' | 'check'>()
+  const { notify, save, spaceId, focusId } = useLife()
+  const [jump] = useState(() => readJump(focusId, currentBook(settings)))
+  const root = useBookRoot()
+  const book = currentBook(settings)
+  const funded = useMemo(
+    () =>
+      spaceId
+        ? records.filter((r) => fundingBook(r) === book)
+        : active(root.records, 'transaction').filter((r) => fundingBook(r) === book),
+    [spaceId, records, book, root.records],
+  )
+  const [panel, setPanel] = useState<'import' | 'defaults' | 'templates' | 'budget' | 'check' | 'move'>()
   const [template, setTemplate] = useState<Template>()
   const action = useAction()
   const close = () => setPanel(undefined)
@@ -243,12 +308,12 @@ export function MoneyPage(
   // Month ends are not reversible when stepping from the clamped February date.
   const [journey, setJourney] = useState<{ anchor: string; offset: number; last: string }>()
   const [flow, setFlow] = useState<Flow>('expense')
-  const [history, setHistory] = useState(false)
-  const [dates, setDates] = useState<DateFilter>()
+  const [history, setHistory] = useState(!!jump)
+  const [dates, setDates] = useState<DateFilter | undefined>(jump?.range)
   const [lastImport, setLastImport] = useState<Set<string>>()
   const [importOnly, setImportOnly] = useState(false)
-  const [filter, setFilter] = useState<Filter>('all')
-  const [category, setCategory] = useState('')
+  const [filter, setFilter] = useState<Filter>(jump?.filter || 'all')
+  const [category, setCategory] = useState(jump?.category || '')
   const [account, setAccount] = useState('')
   const [search, setSearch] = useState('')
   const [page, setPage] = useState<number | { day: string }>(1)
@@ -261,14 +326,12 @@ export function MoneyPage(
   const title =
     period === 'week' ? interval(range.start, range.end, true) : ym(range.end) + (showBill ? '账期' : '')
   const current = useMemo(
-    () => inRange(records, range, showBill),
-    [records, range.start, range.end, showBill],
+    () => inRange(showBill ? funded : records, range, showBill),
+    [records, funded, range.start, range.end, showBill],
   )
   const summary = totals(current)
-  const card = totals(inRange(records, bill, true))
-  const paidBack = useMemo(() => refunded(records), [records])
-  const groups = categories(current, flow)
-  const max = Math.max(1, ...groups.map((row) => Math.abs(row.amount)))
+  const card = totals(inRange(funded, bill, true))
+  const paidBack = useMemo(() => refunded(active(root.records, 'transaction')), [root.records])
   const dateError =
     dates &&
     (!dates.start || !dates.end
@@ -288,7 +351,11 @@ export function MoneyPage(
         if (importOnly && !lastImport?.has(r.id)) return false
         if (!rowMatches(r, filter)) return false
         if (category && (r.category_id || '待分类') !== category) return false
-        if (account && r.account_id !== account && r.target_account_id !== account) return false
+        if (
+          account &&
+          (fundingBook(r) !== book || (r.account_id !== account && r.target_account_id !== account))
+        )
+          return false
         if (!terms.length) return true
         const text = [
           r.name,
@@ -329,7 +396,10 @@ export function MoneyPage(
     settings,
     importOnly,
     lastImport,
+    book,
   ])
+  const groups = categories(history ? list : current, flow)
+  const max = Math.max(1, ...groups.map((row) => Math.abs(row.amount)))
   const pages = Math.max(1, Math.ceil(list.length / pageSize))
   // Resolve an audit jump against the destination month's filtered order.
   // A day hidden by the current filters falls back to the first page.
@@ -397,7 +467,11 @@ export function MoneyPage(
   }
   function drill(next: Filter, group = '', toBill = false) {
     clearFilters()
-    scope(false)
+    if (history && !toBill) {
+      setHistory(true)
+      setDates(dates)
+      setPage(1)
+    } else scope(false)
     if (toBill) {
       setJourney(undefined)
       setAuditRange(undefined)
@@ -525,30 +599,32 @@ export function MoneyPage(
           limitToChanges={limitToChanges}
         />
       )}
-      <div className="summary-strip m-stats">
-        {showBill ? (
-          <>
-            {stat('信用卡支出', summary.expense, 'expense')}
-            {stat('入账退款', summary.refund, 'refund')}
-            {stat('账期净消费', summary.net, 'net')}
-            {stat('期间还款', summary.repaid, 'repayment')}
-          </>
-        ) : (
-          <>
-            {stat('收入', summary.income, 'income')}
-            {stat('净支出', summary.net, 'net')}
-            {stat('结余', summary.balance, 'all')}
-            {stat(
-              (bill.end.slice(0, 4) === date.slice(0, 4)
-                ? Number(bill.end.slice(5, 7)) + ' 月'
-                : ym(bill.end)) + '账期净消费',
-              card.net,
-              'net',
-              true,
-            )}
-          </>
-        )}
-      </div>
+      {!history && (
+        <div className="summary-strip m-stats">
+          {showBill ? (
+            <>
+              {stat('信用卡支出', summary.expense, 'expense')}
+              {stat('入账退款', summary.refund, 'refund')}
+              {stat('账期净消费', summary.net, 'net')}
+              {stat('期间还款', summary.repaid, 'repayment')}
+            </>
+          ) : (
+            <>
+              {stat('收入', summary.income, 'income')}
+              {stat('净支出', summary.net, 'net')}
+              {stat('结余', summary.balance, 'all')}
+              {stat(
+                (bill.end.slice(0, 4) === date.slice(0, 4)
+                  ? Number(bill.end.slice(5, 7)) + ' 月'
+                  : ym(bill.end)) + '账期净消费',
+                card.net,
+                'net',
+                true,
+              )}
+            </>
+          )}
+        </div>
+      )}
       <div className="m-columns">
         <section ref={ledger} className="card m-ledger" aria-label="收支流水" tabIndex={-1}>
           <header className="m-head">
@@ -560,6 +636,11 @@ export function MoneyPage(
               {history && lastImport && (
                 <button className="m-text" aria-pressed={importOnly} onClick={() => scope(true, !importOnly)}>
                   {importOnly ? '返回全部流水' : '仅看本次导入'}
+                </button>
+              )}
+              {!showBill && list.some(spending) && (
+                <button className="link" onClick={() => setPanel('move')}>
+                  调整所属账本
                 </button>
               )}
               <button
@@ -627,9 +708,11 @@ export function MoneyPage(
               {Array.from(
                 new Set([
                   ...settings.accounts,
-                  ...records.flatMap((t) =>
-                    t.target_account_id ? [t.account_id, t.target_account_id] : [t.account_id],
-                  ),
+                  ...(showBill && !history ? funded : records)
+                    .filter((t) => fundingBook(t) === book)
+                    .flatMap((t) =>
+                      t.target_account_id ? [t.account_id, t.target_account_id] : [t.account_id],
+                    ),
                 ]),
               ).map((key) => (
                 <option value={key} key={key}>
@@ -674,10 +757,10 @@ export function MoneyPage(
             <span>
               {history ? dateLabel || (dateError ? '自定义日期' : '全部日期') : title}
               {hasFilters && ' · 已筛选'}
-              {history && '（概览按' + title + '统计）'}
+              {history && ' · ' + list.length + ' 笔'}
             </span>
             {filter !== 'voided' && result.count > 0 && (
-              <span>
+              <span className="row wrap m-result-figures">
                 {[
                   result.income > 0 && '收入 ' + yuan(result.income),
                   result.refund > 0 && '支出 ' + yuan(result.expense),
@@ -688,7 +771,9 @@ export function MoneyPage(
                   result.repaid > 0 && '还款 ' + yuan(result.repaid),
                 ]
                   .filter(Boolean)
-                  .join('　')}
+                  .map((figure, i) => (
+                    <span key={i}>{figure}</span>
+                  ))}
               </span>
             )}
           </div>
@@ -816,7 +901,7 @@ export function MoneyPage(
                         }}
                       />
                     </span>
-                    <small>{share === null ? '' : (share * 100).toFixed(1) + '%'}</small>
+                    <small>{categoryShare(share)}</small>
                     <b>{yuan(amount)}</b>
                   </button>
                 ))}
@@ -835,64 +920,73 @@ export function MoneyPage(
               </footer>
             )}
           </section>
-          <section className="card m-credit">
-            <header className="m-head">
-              <h2>信用卡</h2>
-              <button className="m-text" onClick={() => drill('all', '', true)}>
-                账期流水
-                <ChevronRight size={14} />
+          {!history && (
+            <section className="card m-credit">
+              <header className="m-head">
+                <h2>信用卡</h2>
+                <button className="m-text" onClick={() => drill('all', '', true)}>
+                  账期流水
+                  <ChevronRight size={14} />
+                </button>
+              </header>
+              <button className="m-plastic" onClick={() => drill('net', '', true)}>
+                <span>{ym(bill.end)}账期净消费</span>
+                <b>{card.count ? yuan(card.net) : '—'}</b>
+                <small>{interval(bill.start, bill.end)}</small>
               </button>
-            </header>
-            <button className="m-plastic" onClick={() => drill('net', '', true)}>
-              <span>{ym(bill.end)}账期净消费</span>
-              <b>{card.count ? yuan(card.net) : '—'}</b>
-              <small>{interval(bill.start, bill.end)}</small>
-            </button>
-            <div className="m-card-meta">
-              <div>
-                <small>还款日</small>
-                <b>{bill.due ? md(bill.due) : '待核对账单'}</b>
-              </div>
-              <button onClick={() => drill('repayment', '', true)}>
-                <small>
-                  期间还款
-                  <ChevronRight size={13} />
-                </small>
-                <b>{card.count ? yuan(card.repaid) : '—'}</b>
-              </button>
-            </div>
-            <footer>
-              {!spaceId && (
-                <div className="between wrap">
-                  <small>
-                    {statement
-                      ? '账单应还 ' +
-                        yuan(statement.due) +
-                        (statement.checked &&
-                        statement.verified === paymentRevision(records, statement.payments)
-                          ? ' · 已核对'
-                          : ' · 待核对')
-                      : '尚未关联还款'}
-                  </small>
-                  <button className="m-text" onClick={() => setPanel('check')}>
-                    核对还款
-                    <ChevronRight size={14} />
-                  </button>
+              <div className="m-card-meta">
+                <div>
+                  <small>还款日</small>
+                  <b>{bill.due ? md(bill.due) : '待核对账单'}</b>
                 </div>
-              )}
-              {(card.count > 0 || statement) && '按还款入账日统计，应还以银行账单为准。'}
-            </footer>
-          </section>
+                <button onClick={() => drill('repayment', '', true)}>
+                  <small>
+                    期间还款
+                    <ChevronRight size={13} />
+                  </small>
+                  <b>{card.count ? yuan(card.repaid) : '—'}</b>
+                </button>
+              </div>
+              <footer>
+                {!spaceId && (
+                  <div className="between wrap">
+                    <small>
+                      {statement
+                        ? '账单应还 ' +
+                          yuan(statement.due) +
+                          (statement.checked &&
+                          statement.verified === paymentRevision(funded, statement.payments)
+                            ? ' · 已核对'
+                            : ' · 待核对')
+                        : '尚未关联还款'}
+                    </small>
+                    <button className="m-text" onClick={() => setPanel('check')}>
+                      核对还款
+                      <ChevronRight size={14} />
+                    </button>
+                  </div>
+                )}
+                {(card.count > 0 || statement) && '按还款入账日统计，应还以银行账单为准。'}
+              </footer>
+            </section>
+          )}
         </aside>
       </div>
-      <div className="m-stamp">
-        {range.end < generated.slice(0, 10) && '统计生成于 ' + generated + ' · '}
-        数据截至 {range.end < generated.slice(0, 10) ? range.end + ' 23:59' : generated}（上海时间）
-      </div>
+      {!history && (
+        <div className="m-stamp">
+          {range.end < generated.slice(0, 10) && '统计生成于 ' + generated + ' · '}
+          数据截至 {range.end < generated.slice(0, 10) ? range.end + ' 23:59' : generated}（上海时间）
+        </div>
+      )}
+      {panel === 'move' && <MoveDialog filtered={list} close={close} />}
       {panel === 'import' && (
         <ImportBill
           close={close}
-          done={(ids) => {
+          done={(ids, importedId) => {
+            if (importedId !== currentBook(settings)) {
+              close()
+              return
+            }
             close()
             // History shows every imported month without moving the user's workday
             // or the default opening-balance date in the household statement.

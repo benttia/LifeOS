@@ -1,0 +1,197 @@
+.focus-toggle {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.focus-toggle.active {
+  color: var(--sage);
+  border-color: var(--sage);
+}
+.focus-setup > .seg {
+  justify-self: center;
+}
+.focus-setup summary {
+  color: var(--muted);
+  text-align: center;
+  cursor: pointer;
+  font-size: 13px;
+}
+.focus-length,
+.focus-breaks {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.focus-breaks {
+  margin-top: 12px;
+}
+.focus-length .btn[aria-pressed='true'] {
+  border-color: var(--sage);
+  background: var(--soft);
+  color: var(--sage);
+}
+.focus-length label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.focus-length label input {
+  max-width: 76px;
+}
+.focus-live {
+  display: grid;
+  gap: 16px;
+  justify-items: center;
+  text-align: center;
+  padding: 8px 0;
+}
+.focus-live > .between {
+  width: 100%;
+  text-align: left;
+}
+.focus-live > .between strong {
+  overflow-wrap: anywhere;
+  max-width: 85%;
+}
+.focus-live > .row {
+  justify-content: center;
+}
+.focus-dial {
+  --dye: var(--sage);
+  justify-self: center;
+  display: grid;
+  place-content: center;
+  position: relative;
+  width: clamp(140px, 24vh, 204px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: conic-gradient(var(--dye) var(--portion), var(--line) 0);
+}
+.focus-dial.rest {
+  --dye: #9b7745;
+}
+.focus-dial:before {
+  position: absolute;
+  content: '';
+  inset: 5px;
+  background: var(--paper);
+  border-radius: 50%;
+}
+.focus-dial div {
+  position: relative;
+  display: grid;
+  gap: 3px;
+  text-align: center;
+  color: var(--dye);
+}
+.focus-dial span,
+.focus-card b {
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  letter-spacing: -1px;
+  line-height: 1.15;
+  font-size: clamp(30px, 5vh, 43px);
+}
+.focus-live small,
+.focus-dial small,
+.focus-card span {
+  color: var(--muted);
+  font-size: 13px;
+}
+.focus-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  justify-items: center;
+}
+.focus-card span {
+  max-width: 100%;
+}
+.focus-timing {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.focus-setup summary {
+  padding: 5px 0;
+}
+.focus-setup .dy-task-picker select {
+  padding-right: 24px;
+  text-overflow: ellipsis;
+}
+.focus-setup > .link {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.focus-live {
+  grid-template-columns: minmax(0, 1fr);
+}
+.focus-live > .between {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+.focus-live > .between strong {
+  flex: 1;
+  max-height: 4.8em;
+  line-height: 1.6;
+  overflow-y: auto;
+}
+.focus-live small {
+  min-width: 0;
+  max-width: 100%;
+}
+.focus-live .muted span {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  margin-bottom: 4px;
+}
+@media (max-height: 720px) {
+  .modal:has(.focus-setup) {
+    padding: 16px 20px;
+  }
+  .modal:has(.focus-setup) > header {
+    margin-bottom: 10px;
+  }
+  .focus-setup.fields {
+    gap: 10px;
+  }
+  .focus-timing {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 6px 12px;
+  }
+  .focus-timing .focus-dial {
+    width: clamp(105px, 18vh, 130px);
+    grid-row: span 2;
+  }
+  .focus-timing .focus-dial span {
+    font-size: 25px;
+  }
+  .focus-length {
+    gap: 6px;
+  }
+  .focus-length .btn {
+    padding-inline: 9px;
+  }
+  .focus-timing .focus-length input {
+    max-width: 70px;
+    padding-inline: 8px;
+  }
+  .focus-timing .focus-breaks {
+    margin-top: 4px;
+  }
+  .focus-timing .focus-breaks label {
+    display: flex;
+    align-items: center;
+    white-space: nowrap;
+  }
+  .focus-breaks label input {
+    max-width: 68px;
+    padding-inline: 7px;
+  }
+}

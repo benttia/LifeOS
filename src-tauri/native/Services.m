@@ -71,11 +71,11 @@ char *lifeos_services(const char *raw){
     }
     if([op isEqual:@"remind"]){
         UNUserNotificationCenter *center=[UNUserNotificationCenter currentNotificationCenter];
-        [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert completionHandler:^(BOOL granted,NSError *err){ (void)err;
+        [center requestAuthorizationWithOptions:(UNAuthorizationOptionAlert|UNAuthorizationOptionSound) completionHandler:^(BOOL granted,NSError *err){ (void)err;
             if(!granted){dispatch_semaphore_signal(sem);return;}
             UNMutableNotificationContent *note=[UNMutableNotificationContent new];
-            note.title=@"LifeOS · 今日收尾";note.body=@"回到工作台核对今天的安排和记录。";
-            [center addNotificationRequest:[UNNotificationRequest requestWithIdentifier:@"lifeos.evening" content:note trigger:nil] withCompletionHandler:^(NSError *e){ success=(e==nil); dispatch_semaphore_signal(sem); }];
+            note.title=args[@"title"];note.body=args[@"body"];note.sound=[UNNotificationSound defaultSound];
+            [center addNotificationRequest:[UNNotificationRequest requestWithIdentifier:[NSUUID UUID].UUIDString content:note trigger:nil] withCompletionHandler:^(NSError *e){ success=(e==nil); dispatch_semaphore_signal(sem); }];
         }];
         if(dispatch_semaphore_wait(sem,dispatch_time(DISPATCH_TIME_NOW,60*NSEC_PER_SEC))!=0||!success)return fail(@"系统通知未开启，请在系统设置中允许 LifeOS 通知");
         return reply(@{@"ok":@YES});

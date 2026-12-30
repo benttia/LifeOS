@@ -1,0 +1,58 @@
+.rail-actions .update-badge {
+  padding-inline: var(--space-2);
+  background: var(--soft);
+  color: var(--accent-strong);
+  border-color: transparent;
+}
+.rail-actions .update-badge:hover:not(:disabled) {
+  border-color: var(--sage);
+  background: var(--soft);
+}
+.update-panel h2 {
+  margin: 0;
+}
+.update-panel .update-summary,
+.update-notes {
+  border-radius: var(--radius);
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface);
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.update-panel .update-summary,
+.update-transfer {
+  gap: var(--space-2);
+}
+.update-panel .update-summary {
+  color: var(--accent-strong);
+}
+.update-panel small,
+.update-transfer small {
+  color: var(--muted);
+}
+.update-version strong {
+  color: var(--sage);
+  font-size: var(--section-title);
+}
+.update-version span,
+.update-version svg {
+  color: var(--muted);
+}
+.update-dialog {
+  overflow-wrap: anywhere;
+}
+.update-notes {
+  white-space: pre-wrap;
+  max-height: min(36vh, 320px);
+  overflow: auto;
+}
+.update-transfer progress {
+  width: 100%;
+  accent-color: var(--sage);
+}
+.update-footer .link {
+  margin-right: auto;
+}
+.update-panel details > input {
+  margin-top: var(--space-2);
+}

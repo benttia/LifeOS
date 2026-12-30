@@ -318,7 +318,8 @@
   color: var(--muted);
 }
 .dy-task-actions {
-  gap: 2px;
+  gap: var(--space-1);
+  flex: none;
 }
 .dy-task-meta {
   display: flex;
@@ -795,11 +796,6 @@
 .dy-shortcut[aria-pressed='true'] {
   color: var(--accent-strong);
   font-weight: 600;
-}
-@media (hover: hover) and (pointer: fine) {
-  .dy-task:not(:hover, :focus-within) .dy-task-actions .icon-btn:not(.dy-star) {
-    opacity: 0;
-  }
 }
 .dy-journal-index {
   gap: 10px;

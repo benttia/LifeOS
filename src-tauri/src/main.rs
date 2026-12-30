@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod calendar;
 mod services;
+mod updates;
 mod widgets;
 
 use lifeos::vault::Vault;
@@ -11,11 +12,25 @@ use tauri::{Manager, State};
 type Result<T> = std::result::Result<T, String>;
 
 #[derive(Default)]
-struct Library(Mutex<Option<Vault>>);
+struct Library {
+    active: Mutex<Option<Vault>>,
+    installing: std::sync::atomic::AtomicBool,
+}
 
 impl Library {
+    fn updating(&self) -> bool {
+        self.installing.load(std::sync::atomic::Ordering::Acquire)
+    }
+    fn ready(&self) -> Result<()> {
+        if self.updating() {
+            return Err("正在安装更新，请稍候".into());
+        }
+        Ok(())
+    }
     fn with<T>(&self, action: impl FnOnce(&mut Vault) -> Result<T>) -> Result<T> {
-        let mut current = self.0.lock().map_err(|_| "资料库锁异常，请重启")?;
+        self.ready()?;
+        let mut current = self.active.lock().map_err(|_| "资料库锁异常，请重启")?;
+        self.ready()?;
         action(current.as_mut().ok_or("请先打开资料库")?)
     }
 }
@@ -39,7 +54,8 @@ async fn open_vault(app: tauri::AppHandle, mode: String) -> Result<Option<Value>
         None
     };
     let library = app.state::<Library>();
-    let mut active = library.0.lock().map_err(|_| "请重启 LifeOS")?;
+    let mut active = library.active.lock().map_err(|_| "请重启 LifeOS")?;
+    library.ready()?;
     lifeos::library::open(&data, &mut active, &mode, selected)
 }
 
@@ -147,10 +163,22 @@ fn widget_route(url: &tauri::Url) -> Option<String> {
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Library::default())
         .manage(WidgetDestination::default())
-        .on_window_event(widgets::on_window_event)
+        .on_window_event(|window, event| {
+            if window.label() == "main" && window.state::<Library>().updating() {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    return;
+                }
+            }
+            widgets::on_window_event(window, event)
+        })
         .invoke_handler(tauri::generate_handler![
+            updates::check_update,
+            updates::install_update,
+            updates::open_releases,
             open_vault,
             save_cover,
             read_cover,
@@ -175,6 +203,16 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("无法启动 LifeOS")
         .run(|app, event| {
+            if let tauri::RunEvent::ExitRequested {
+                code: None,
+                ref api,
+                ..
+            } = event
+            {
+                if app.state::<Library>().updating() {
+                    api.prevent_exit();
+                }
+            }
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Opened { urls } = event {
                 use tauri::Emitter;

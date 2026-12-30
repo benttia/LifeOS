@@ -91,7 +91,7 @@ struct TodayView: View {
                 Spacer()
                 Divider()
                 Link(destination:destination("time")) {Label("查看日程",systemImage:"clock")}
-                Link(destination:destination("habits")) {Label("习惯打卡",systemImage:"checkmark.circle")}
+                Link(destination:destination("habits")) {Label("任务看板",systemImage:"checkmark.circle")}
                 Link(destination:destination("studio")) {Label("继续创作",systemImage:"square.and.pencil")}
             }
         }.frame(maxWidth:.infinity, maxHeight:.infinity, alignment:.leading)

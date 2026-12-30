@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useLife } from './life'
 import { sortedSpaces } from './spaces/data'
-import { CalendarDays, Check, Clock3, Timer, Trash2 } from 'lucide-react'
+import { CalendarDays, Check, Timer, Trash2 } from 'lucide-react'
 import {
   addDays,
   active,
@@ -12,7 +12,6 @@ import {
   md,
   minutes,
   now,
-  revise,
   shanghai,
   today,
   type Entry,
@@ -23,7 +22,7 @@ import {
 } from './model'
 import { allDay, agendaIn, changeAgenda, isRunning, newTimer, type Agenda } from './time'
 import { Modal, useAction } from './ui'
-import { TaskDetails, taskExtras, validatedExtras } from './daily/tasks'
+import { TaskEditor } from './daily/TaskEditor'
 import { TaskPicker } from './daily/TaskPicker'
 
 export type Editor =
@@ -71,21 +70,25 @@ export function Area({
   )
 }
 
-export function EditorDialog({ edit, open, close, save, date, tasks, items, settings, running }: Props) {
+export function EditorDialog(props: Props) {
+  return props.edit.mode === 'task' ? (
+    <TaskEditor task={props.edit.task} close={props.close} />
+  ) : (
+    <TimeEditor {...props} />
+  )
+}
+function TimeEditor({ edit, close, save, date, tasks, items, settings, running }: Props) {
   const { run, busy, error } = useAction()
   const task = 'task' in edit ? edit.task : undefined
   const item = 'item' in edit ? edit.item : undefined
   const session = edit.mode === 'time' ? edit.session : undefined
-  const isTask = edit.mode === 'task'
-  const newItem = isTask && !tasks.some((t) => t.id === task?.id)
-  const [taskFields, setTaskFields] = useState(() => taskExtras(task))
   const isAgenda = edit.mode === 'agenda'
   const apple = isAgenda && item?.kind === 'event'
   const { records, spaceId } = useLife()
   const [space, setSpace] = useState(
     session?.space_id || task?.space_id || (item?.kind === 'plan' && item.space_id) || spaceId || '',
   )
-  const spaces = sortedSpaces(records).filter((s) => s.modules.includes(isTask ? 'tasks' : 'time'))
+  const spaces = sortedSpaces(records).filter((s) => s.modules.includes('time'))
   const projects = active(records, 'project').filter((p) => !p.archived)
   const stopping = !!session && isRunning(session)
   const [mode, setMode] = useState(edit.mode === 'time' ? edit.type : 'plan')
@@ -93,13 +96,12 @@ export function EditorDialog({ edit, open, close, save, date, tasks, items, sett
   const [title, setTitle] = useState(session?.title || task?.title || item?.title || '')
   const [project, setProject] = useState(session?.project_id || task?.project_id || item?.project_id || '')
   const [area, setArea] = useState(session?.area_id || task?.area_id || item?.area_id || '')
-  const [note, setNote] = useState(session?.note || (isTask ? task?.note : null) || '')
+  const [note, setNote] = useState(session?.note || null || '')
   const [taskId, setTaskId] = useState(session?.task_id || task?.id || item?.task_id || '')
   const [planId, setPlanId] = useState(session?.plan_id || item?.id || '')
   const [remove, setRemove] = useState(false)
   const [dirty, setDirty] = useState(false)
   const [discard, setDiscard] = useState(false)
-  const [unlink, setUnlink] = useState<string[]>([])
   const fromStamp = session?.start_at || item?.start_at
   const toStamp = session?.end_at || item?.end_at
   const [openedAt] = useState(now)
@@ -118,15 +120,13 @@ export function EditorDialog({ edit, open, close, save, date, tasks, items, sett
     : stopping
       ? now()
       : shanghai(Date.parse(start) + 1800_000)
-  const [day, setDay] = useState(isTask ? task?.planned_date || '' : start.slice(0, 10))
+  const [day, setDay] = useState(start.slice(0, 10))
   const [finish, setFinish] = useState(end.slice(0, 10))
   const [from, setFrom] = useState(hm(start))
   const [until, setUntil] = useState(hm(end))
   const [amount, setAmount] = useState(String(session?.duration_minutes || ''))
   const available = day ? agendaIn(items, { start: day, end: addDays(day, 1) }) : []
-  const plans = items.filter(
-    (a) => a.id === planId || (available.includes(a) && (!isTask || !a.task_id || a.task_id === task?.id)),
-  )
+  const plans = items.filter((a) => a.id === planId || available.includes(a))
   const selected = items.find((a) => a.id === planId)
   const candidates =
     !isPlan && !session && mode !== 'timer' && selected?.task_id && selected.task_id === taskId
@@ -139,30 +139,23 @@ export function EditorDialog({ edit, open, close, save, date, tasks, items, sett
             !(s.capture_mode === 'timer' && s.start_at && s.end_at && minutes(s.start_at, s.end_at) > 720),
         )
       : []
-  const linkable = plans.filter((a) => a.task_id !== task?.id)
-  const linked = items.filter((a) => a.task_id === task?.id)
-  const exact = !apple && !isTask && (mode === 'exact' || isPlan)
-  const editing = !!session || isTask || isAgenda
-  const titleText = isTask
-    ? newItem
-      ? '新建任务'
-      : '编辑事项'
-    : apple
-      ? '日历安排'
-      : isAgenda
-        ? '编辑计划'
-        : stopping
-          ? '确认实际结束时间'
-          : session
-            ? '编辑时间'
-            : isPlan
-              ? '添加计划'
-              : mode === 'timer'
-                ? '开始计时'
-                : '补记时间'
+  const exact = !apple && (mode === 'exact' || isPlan)
+  const editing = !!session || isAgenda
+  const titleText = apple
+    ? '日历安排'
+    : isAgenda
+      ? '编辑计划'
+      : stopping
+        ? '确认实际结束时间'
+        : session
+          ? '编辑时间'
+          : isPlan
+            ? '计划详情'
+            : mode === 'timer'
+              ? '开始计时'
+              : '实际用时'
   function updateDay(next: string) {
     if (day === finish || next > finish) setFinish(next)
-    if (isTask) setPlanId('')
     setDay(next)
   }
   function chooseTask(id: string) {
@@ -178,7 +171,7 @@ export function EditorDialog({ edit, open, close, save, date, tasks, items, sett
   function choosePlan(id: string) {
     setPlanId(id)
     const p = items.find((i) => i.id === id)
-    if (p && !isTask) {
+    if (p) {
       if (p.task_id) setTaskId(p.task_id)
       if (!title) setTitle(p.title)
       if (!area) setArea(p.area_id || '')
@@ -199,28 +192,9 @@ export function EditorDialog({ edit, open, close, save, date, tasks, items, sett
     if (!common.title) throw Error('请输入标题')
     const changes: Entry[] = []
     if (remove) {
-      const old = isTask ? task : (session ?? (item?.kind === 'plan' ? item : undefined))
+      const old = session ?? (item?.kind === 'plan' ? item : undefined)
       if (!old) return
       changes.push({ ...old, deleted_at: stamp, updated_at: stamp })
-    } else if (isTask && task) {
-      changes.push(
-        revise(task, {
-          ...common,
-          ...validatedExtras(task, taskFields, day, records, space),
-          note: note.trim() || null,
-          planned_date: day || null,
-          status:
-            task.status === 'completed'
-              ? 'completed'
-              : !day
-                ? 'inbox'
-                : task.status === 'inbox'
-                  ? 'planned'
-                  : task.status,
-        }),
-      )
-      if (selected) changes.push(changeAgenda(selected, { task_id: task.id }))
-      for (const a of linked) if (unlink.includes(a.id)) changes.push(changeAgenda(a, { task_id: null }))
     } else if (apple && item) {
       changes.push(changeAgenda(item, assoc))
     } else if (mode === 'timer') {
@@ -243,10 +217,9 @@ export function EditorDialog({ edit, open, close, save, date, tasks, items, sett
         changes.push({ ...old, ...common, ...assoc, start_at: a, end_at: b })
       } else {
         if (exact && Date.parse(b) > Date.now())
-          throw Error('实际结束时间不能晚于当前时间。未来的安排请添加计划。')
+          throw Error('实际结束时间不能晚于当前时间。未来的安排请在任务中设置。')
         if (!exact && day > today()) throw Error('估算耗时不能记在未来日期。')
-        if (session?.capture_mode === 'timer' && m > 720)
-          throw Error('计时超过 12 小时，请核对起止时间后分段补记。')
+        if (session?.capture_mode === 'timer' && m > 720) throw Error('计时超过 12 小时，请核对起止时间。')
         changes.push({
           ...(session || base('session')),
           ...common,
@@ -307,7 +280,7 @@ export function EditorDialog({ edit, open, close, save, date, tasks, items, sett
         )}
         {!!candidates.length && (
           <div className="hint">
-            <p>这项任务已有实际耗时。可直接关联下列记录，或继续补记其他时段。</p>
+            <p>这项任务已有实际耗时，可直接关联下列记录。</p>
             {candidates.map((s) => (
               <div key={s.id}>
                 <button
@@ -387,40 +360,21 @@ export function EditorDialog({ edit, open, close, save, date, tasks, items, sett
           mode !== 'timer' && (
             <div className="form-grid">
               <label>
-                {isTask ? '安排日期' : '记录日期'}
+                记录日期
+                <input type="date" required value={day} onChange={(e) => updateDay(e.target.value)} />
+              </label>
+              <label>
+                估算分钟
                 <input
-                  type="date"
-                  required={!isTask}
-                  value={day}
-                  onChange={(e) => updateDay(e.target.value)}
+                  type="number"
+                  min={1}
+                  required
+                  step={1}
+                  placeholder="例如 40"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
                 />
               </label>
-              {isTask ? (
-                <div className="row wrap">
-                  <button type="button" className="btn" onClick={() => updateDay(today())}>
-                    今天
-                  </button>
-                  <button type="button" className="btn" onClick={() => updateDay(addDays(today(), 1))}>
-                    明天
-                  </button>
-                  <button type="button" className="link" disabled={!day} onClick={() => updateDay('')}>
-                    收件箱
-                  </button>
-                </div>
-              ) : (
-                <label>
-                  估算分钟
-                  <input
-                    type="number"
-                    min={1}
-                    required
-                    step={1}
-                    placeholder="例如 40"
-                    value={amount}
-                    onChange={(e) => setAmount(e.target.value)}
-                  />
-                </label>
-              )}
             </div>
           )
         )}
@@ -460,17 +414,17 @@ export function EditorDialog({ edit, open, close, save, date, tasks, items, sett
             </select>
           </label>
         )}
-        {!isTask && <TaskPicker tasks={tasks} value={taskId} change={chooseTask} day={day} />}
+        <TaskPicker tasks={tasks} value={taskId} change={chooseTask} day={day} />
         {!isPlan && !planId && taskId && plans.some((a) => a.task_id === taskId) && (
           <small className="hint">此事项当天有关联安排。请选择实际对应的日程，未选择时计为计划外投入。</small>
         )}
-        {(!isPlan || isTask) && (
+        {!isPlan && (
           <label>
             关联已有日程
             <select value={planId} onChange={(e) => choosePlan(e.target.value)}>
-              <option value="">{isTask ? '可选 · 选择同一天的安排' : '不关联'}</option>
+              <option value="">不关联</option>
               {planId && !selected && <option value={planId}>保留原关联（日程暂不可见）</option>}
-              {(isTask ? linkable : plans).map((p) => (
+              {plans.map((p) => (
                 <option key={p.id} value={p.id}>
                   {allDay(p) ? '全天' : hm(shanghai(Date.parse(p.start_at)))} · {p.title}
                 </option>
@@ -478,25 +432,7 @@ export function EditorDialog({ edit, open, close, save, date, tasks, items, sett
             </select>
           </label>
         )}
-        {isTask &&
-          linked.map((a) => (
-            <div className="between" key={a.id}>
-              <span className="ellipsis">
-                {unlink.includes(a.id) ? '待解除' : '已关联'} · {a.title}
-              </span>
-              <button
-                type="button"
-                className="link"
-                onClick={() =>
-                  setUnlink(unlink.includes(a.id) ? unlink.filter((id) => id !== a.id) : [...unlink, a.id])
-                }
-              >
-                {unlink.includes(a.id) ? '撤销' : '解除关联'}
-              </button>
-            </div>
-          ))}
-        {isTask && <TaskDetails fields={taskFields} update={setTaskFields} day={day} />}
-        {(isTask || !isPlan) && (
+        {!isPlan && (
           <label>
             备注
             <input
@@ -507,39 +443,11 @@ export function EditorDialog({ edit, open, close, save, date, tasks, items, sett
             />
           </label>
         )}
-        {isAgenda && !remove && (
-          <button
-            className="btn"
-            type="button"
-            onClick={() =>
-              void run(async () => {
-                await submit()
-                open({
-                  mode: 'time',
-                  type: allDay(item!) ? 'approximate' : 'exact',
-                  item: {
-                    ...item!,
-                    ...(item?.kind === 'plan' ? { space_id: space || null } : {}),
-                    area_id: area || null,
-                    project_id: project || null,
-                    task_id: taskId || null,
-                    title: title.trim(),
-                    start_at: iso(day, from),
-                    end_at: iso(finish, until),
-                  },
-                })
-              })
-            }
-          >
-            <Clock3 />
-            {busy ? '正在保存…' : '保存并补记实际耗时'}
-          </button>
-        )}
         {mode === 'approximate' && <small className="muted">估算计入分类和总量，不占用时间轴。</small>}
         {remove && <div className="warning">确认从工作台移除这条记录？原记录会保留删除标记。</div>}
         {error}
         <div className="between">
-          {editing && !apple && !newItem ? (
+          {editing && !apple ? (
             <button type="button" className="link danger" onClick={() => setRemove(!remove)}>
               {remove ? (
                 '取消移除'

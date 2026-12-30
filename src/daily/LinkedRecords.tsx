@@ -44,7 +44,7 @@ function describe(record: RecordLink) {
   }
 }
 
-function RecordList({ tasks, sessions, costs, spent }: Source) {
+export function RecordList({ tasks, sessions, costs, spent }: Source) {
   const { open } = useLife()
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState('')
@@ -137,6 +137,7 @@ function RecordList({ tasks, sessions, costs, spent }: Source) {
           </div>
         </>
       )}
+      {!rows.length && <p className="muted">暂无关联记录。</p>}
       {visible.slice(index * limit, index * limit + limit).map(({ record, date, title, detail }) => {
         const minutes = record.kind === 'task' && spent?.get(record.id)
         return (

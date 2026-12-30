@@ -22,6 +22,14 @@ export function yuan(minor: number) {
   return (minor < 0 ? '−' : '') + '¥' + formatter.format(Math.abs(minor) / 100)
 }
 
+export function categoryShare(share: number | null) {
+  if (share === null) return ''
+  const percent = (share * 100).toFixed(1)
+  if (share > 0 && percent === '0.0') return '<0.1%'
+  if (share < 1 && percent === '100.0') return '>99.9%'
+  return percent + '%'
+}
+
 // Reject hidden rounding, exponents and negative amounts. Direction is a separate field.
 export function toMinor(value: string) {
   const match = /^([0-9]+)(?:\.([0-9]{1,2}))?$/.exec(value.trim())

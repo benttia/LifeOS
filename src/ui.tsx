@@ -8,12 +8,14 @@ export function Modal({
   children,
   closeLabel = '关闭',
   dismissOnBackdrop = false,
+  preventClose = false,
 }: {
   title: string
   onClose: () => void
   children: ReactNode
   closeLabel?: string
   dismissOnBackdrop?: boolean
+  preventClose?: boolean
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -28,18 +30,25 @@ export function Modal({
       ref={ref}
       aria-label={title}
       onClick={(e) => {
-        if (!dismissOnBackdrop || e.target !== e.currentTarget) return
+        if (preventClose || !dismissOnBackdrop || e.target !== e.currentTarget) return
         const { left, right, top, bottom } = e.currentTarget.getBoundingClientRect()
         if (e.clientX < left || e.clientX > right || e.clientY < top || e.clientY > bottom) onClose()
       }}
       onCancel={(e) => {
         e.preventDefault()
-        onClose()
+        if (!preventClose) onClose()
       }}
     >
       <header className="between">
         <h2>{title}</h2>
-        <button type="button" aria-label={closeLabel} className="icon-btn" onClick={onClose}>
+        <button
+          type="button"
+          disabled={preventClose}
+          aria-label={closeLabel}
+          title={closeLabel}
+          className="icon-btn"
+          onClick={onClose}
+        >
           <X />
         </button>
       </header>
@@ -51,7 +60,12 @@ export function Modal({
 export function DateNav({ date, setDate }: { date: string; setDate: (d: string) => void }) {
   return (
     <div className="date-nav">
-      <button className="icon-btn" aria-label="前一天" onClick={() => setDate(addDays(date, -1))}>
+      <button
+        className="icon-btn"
+        aria-label="前一天"
+        title="前一天"
+        onClick={() => setDate(addDays(date, -1))}
+      >
         <ChevronLeft />
       </button>
       <label>
@@ -71,7 +85,12 @@ export function DateNav({ date, setDate }: { date: string; setDate: (d: string) 
           onChange={(e) => e.target.value && setDate(e.target.value)}
         />
       </label>
-      <button className="icon-btn" aria-label="后一天" onClick={() => setDate(addDays(date, 1))}>
+      <button
+        className="icon-btn"
+        aria-label="后一天"
+        title="后一天"
+        onClick={() => setDate(addDays(date, 1))}
+      >
         <ChevronRight />
       </button>
       {date !== today() && (

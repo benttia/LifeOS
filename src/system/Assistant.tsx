@@ -1,3 +1,4 @@
+import { keysFor } from '../privacy'
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { command } from '../library'
 import { useLife } from '../life'
@@ -37,7 +38,10 @@ export function AccountPanel() {
   const { busy, error, run } = useAction()
   const [message, status] = useState('')
   return (
-    <section className="card stack">
+    <section
+      className="card stack"
+      data-update-pending={busy || (!account && !!(endpoint || model || token)) || undefined}
+    >
       <div className="between">
         <h2>
           <UserRound />
@@ -143,7 +147,7 @@ export function AccountPanel() {
 }
 export function Assistant() {
   const { account } = useContext(AccountContext)
-  const { records, save, notify, date } = useLife()
+  const { records, save, notify, date, settings } = useLife()
   const [unit, select] = useState<Unit>('week')
   const [end, change] = useState(date)
   const [choices, setChoices] = useState<string[]>([])
@@ -204,7 +208,12 @@ export function Assistant() {
     status(kind === 'card' ? '已保存至成长档案馆' : '已保存至综合报告')
   }
   return (
-    <div className="sys-grid sys-page">
+    <div
+      className="sys-grid sys-page"
+      data-update-pending={
+        busy || !!(preview || suggestion || draft) || !prompts.includes(prompt) || undefined
+      }
+    >
       <div className="stack">
         <AccountPanel />
         <section className="card stack">
@@ -274,7 +283,14 @@ export function Assistant() {
               if (account)
                 setPreview({
                   account,
-                  text: analysisInput(digest(records, range), choices, prompt),
+                  text: analysisInput(
+                    digest(
+                      records.filter((r) => !keysFor(r, settings).length),
+                      range,
+                    ),
+                    choices,
+                    prompt,
+                  ),
                   source: rangeName(range) + ' · ' + (choices.join('、') || '自定义问题'),
                 })
             }}

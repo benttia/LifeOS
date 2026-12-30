@@ -1,12 +1,16 @@
+import { projectSchedule, virtualRecord } from '../daily/schedule'
+import { bookName, currentBook } from '../money/books'
 import { useMemo } from 'react'
 import { ChevronLeft, ChevronRight, Download } from 'lucide-react'
 import { useAction } from '../ui'
 import { exportText, useLife } from '../life'
-import { now, type Report } from '../model'
+import { now, type Report, type Entry, type Settings } from '../model'
 import { compareNote, compareYears, comparisonText, measures, type CompareChoice } from './yearCompare'
 import './yearCompare.css'
 
 type Props = {
+  records: Entry[]
+  settings: Settings
   years: string[]
   choice: CompareChoice
   reports: Report[]
@@ -15,15 +19,29 @@ type Props = {
   go: (unit: 'month' | 'year', day: string) => void
   audit: (day: string, endDay: string) => void
 }
-export function YearComparison({ years, choice, reports, change, back, go, audit }: Props) {
-  const { records, settings, clock } = useLife()
+export function YearComparison({
+  records,
+  settings,
+  years,
+  choice,
+  reports,
+  change,
+  back,
+  go,
+  audit,
+}: Props) {
+  const { clock } = useLife()
+  const ledger = bookName(settings, currentBook(settings))
   const today = clock.slice(0, 10)
   const { year, base, metric = 'net' } = choice
   const { busy, error, run } = useAction()
-  const pair = useMemo(
-    () => compareYears(records, reports, settings.reviewedLedgerDates, today, year, base),
-    [records, reports, settings.reviewedLedgerDates, today, year, base],
-  )
+  const pair = useMemo(() => {
+    const actual = records.filter((r) => !virtualRecord(r))
+    const yearRows = (y: string) =>
+      projectSchedule(actual, y + '-01-01', { start: y + '-01-01', end: Number(y) + 1 + '-01-01' })
+    const selected = new Map([...yearRows(base), ...yearRows(year)].map((r) => [r.id, r]))
+    return compareYears([...selected.values()], reports, settings.reviewedLedgerDates, today, year, base)
+  }, [records, reports, settings.reviewedLedgerDates, today, year, base])
   const { older, newer, totals, partial } = pair
   const options = (years: string[]) =>
     years.map((y) => (
@@ -57,12 +75,16 @@ export function YearComparison({ years, choice, reports, change, back, go, audit
           <ChevronLeft />
           返回年报
         </button>
+        <span className="badge">财务范围 · {ledger}</span>
         <button
           className="btn"
           disabled={busy}
           onClick={() =>
             run(async () => {
-              await exportText('LifeOS-年度对比-' + year + '-' + base + '.md', comparisonText(pair, now()))
+              await exportText(
+                'LifeOS-年度对比-' + year + '-' + base + '.md',
+                '账本 · ' + ledger + '\n\n' + comparisonText(pair, now()),
+              )
             })
           }
         >

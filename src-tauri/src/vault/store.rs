@@ -126,6 +126,20 @@ fn create(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+// Even a local recovery file is untrusted. Only add visible Markdown under
+// the normal managed scopes of a new, empty destination.
+pub(super) fn recover_original(root: &Path, rel: &Path, text: &str) -> Result<()> {
+    let path = checked(root, rel)?;
+    if path.extension().is_none_or(|ext| ext != "md")
+        || rel
+            .iter()
+            .any(|part| part.to_string_lossy().starts_with('.'))
+    {
+        return Err("快照中的原文路径无效".into());
+    }
+    create(&path, text.as_bytes())
+}
+
 pub(super) fn conflict(cache: &Path, records: &[Value], reason: &str) -> String {
     let result = (|| {
         let directory = cache.join("conflicts");

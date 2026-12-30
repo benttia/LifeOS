@@ -1,3 +1,4 @@
+import { Board } from '../Board'
 import { lazy, Suspense, useMemo, useState } from 'react'
 import {
   Archive,
@@ -25,7 +26,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { active, duration, now, type Entry } from '../model'
-import { goalProgress, habitCount, resumePins } from '../daily/rules'
+import { resumePins } from '../daily/rules'
 import { useLife } from '../life'
 import { PageToolbar } from '../PageLayout'
 import { Modal, useAction } from '../ui'
@@ -74,7 +75,15 @@ const moduleIcons: Record<ModuleKey, LucideIcon> = {
   time: CalendarClock,
   money: Wallet,
 }
-const keys = Object.keys(modules) as ModuleKey[]
+const keys = (Object.keys(modules) as ModuleKey[]).filter((k) => k !== 'goals' && k !== 'habits')
+function visibleModules(items: string[]) {
+  const out = new Set(items.filter((item) => item !== 'goals' && item !== 'habits'))
+  if (items.some((i) => i === 'goals' || i === 'habits')) {
+    out.add('projects')
+    out.add('tasks')
+  }
+  return [...out]
+}
 const displayMoney = (value: number) =>
   '¥' + (value / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 function SpaceMark({ space }: { space: Space }) {
@@ -97,9 +106,9 @@ function EditSpace({
   newSpace?: boolean
 }) {
   const { records, save, notify } = useLife()
-  const [s, set] = useState(initial)
+  const [s, set] = useState({ ...initial, modules: visibleModules(initial.modules) })
   const { run, busy, error } = useAction()
-  const removed = initial.modules.filter((k) => !s.modules.includes(k))
+  const removed = visibleModules(initial.modules).filter((k) => !s.modules.includes(k))
   function toggleModule(mod: string) {
     set({ ...s, modules: s.modules.includes(mod) ? s.modules.filter((k) => k !== mod) : [...s.modules, mod] })
   }
@@ -140,7 +149,7 @@ function EditSpace({
               value={s.variant}
               onChange={(e) => {
                 const variant = e.target.value as Variant
-                set({ ...s, variant, icon: variant, modules: [...variants[variant].modules] })
+                set({ ...s, variant, icon: variant, modules: visibleModules(variants[variant].modules) })
               }}
             >
               <option value="custom">自由组合</option>
@@ -282,7 +291,7 @@ export function SpacesPage() {
                 {!s.enabled && s.variant !== 'custom' && <p>{d.hint}</p>}
               </div>
               <p className="sp-summary">
-                {s.modules
+                {visibleModules(s.modules)
                   .map((mod) => (mod === 'studio' ? '个人创作室' : modules[mod as ModuleKey]))
                   .join(' · ') || '仅专属记录'}
               </p>
@@ -350,7 +359,7 @@ function moduleData(records: Entry[], space: Space) {
     projects: { value: t.projects.size + ' 个项目', names: [...t.projects] },
     habits: { value: habits.length + ' 个习惯', names: habits.map((n) => n.title) },
     goals: { value: goals.length + ' 个目标', names: goals.map((n) => n.title) },
-    journal: { value: journals.length + ' 篇日记', names: journals.map((n) => n.date) },
+    journal: { value: journals.length + ' 篇笔记', names: journals.map((n) => n.date) },
     time: { value: t.rows.length ? duration(t.minutes) : '未记录', names: t.selected.map((n) => n.title) },
     money: {
       value: t.costs.length ? displayMoney(t.expense) : '未记支出',
@@ -396,10 +405,6 @@ function WorkspaceActivity({ space }: { space: Space }) {
       add('projects', p, p.title, p.archived ? '已归档' : p.deadline || '进行中', () =>
         navigate('projects', space.id, p.id),
       )
-    for (const g of active(records, 'goal').filter((r) => r.space_id === space.id))
-      add('goals', g, g.title, goalProgress(g, records).label, () => navigate('goals', space.id, g.id))
-    for (const h of active(records, 'habit').filter((r) => r.space_id === space.id && !r.archived))
-      add('habits', h, h.title, '已打卡 ' + habitCount(h) + ' 天', () => navigate('habits', space.id, h.id))
     for (const j of active(records, 'journal').filter((r) => r.space_id === space.id))
       add('journal', j, j.title, j.status === 'completed' ? '完成' : '草稿', () =>
         navigate('journal', space.id, j.id),
@@ -488,7 +493,7 @@ export function SpacePage() {
         </button>
       </section>
     )
-  const linkedModules = keys.filter((k) => space.modules.includes(k))
+  const linkedModules = keys.filter((k) => visibleModules(space.modules).includes(k))
   return (
     <div className="sp-root stack" key={space.id}>
       {isStudio(space) && (
@@ -497,31 +502,32 @@ export function SpacePage() {
         </Suspense>
       )}
       {linkedModules.length > 0 && (
-        <div
-          className="sp-modules summary-strip"
-          role="group"
-          aria-label="关联功能"
-          data-count={linkedModules.length}
-        >
-          {linkedModules.map((k) => {
-            const Icon = moduleIcons[k]
-            const m = data[k]
-            return (
-              <button key={k} aria-label={'进入' + modules[k]} onClick={() => navigate(k, space.id)}>
-                <span className="row">
-                  <Icon size={16} /> {modules[k]}
-                  <ChevronRight size={14} />
-                </span>
-                <b>{m.value}</b>
-                {!!m.names.length && (
-                  <small className="ellipsis" title={m.names.slice(0, 4).join(' · ')}>
-                    {m.names.slice(0, 2).join(' · ')}
-                  </small>
-                )}
-              </button>
-            )
+        <Board
+          id={'space:' + space.id}
+          cards={linkedModules.map((k) => {
+            const Icon = moduleIcons[k],
+              m = data[k]
+            return {
+              id: k,
+              w: 2,
+              title: modules[k],
+              content: (
+                <button
+                  className="between"
+                  style={{ width: '100%' }}
+                  aria-label={'进入' + modules[k]}
+                  onClick={() => navigate(k, space.id)}
+                >
+                  <span className="row ellipsis">
+                    <Icon />
+                    {m.value} {m.names.slice(0, 2).join(' · ')}
+                  </span>
+                  <ChevronRight />
+                </button>
+              ),
+            }
           })}
-        </div>
+        />
       )}
       {!isStudio(space) && space.variant && space.variant !== 'custom' && variants[space.variant] && (
         <Notebook key={space.id} space={space} />

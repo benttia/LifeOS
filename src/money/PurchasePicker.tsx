@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { shanghai, type Settings, type Transaction } from '../model'
 import { occurredDay, posted, yuan } from './finance'
 import { displayAccount } from './household'
+import { bookName } from './books'
 
 // Build once for all refund rows on the same preview page, not once per select.
 export function purchaseOptions(
@@ -14,7 +15,11 @@ export function purchaseOptions(
     .filter((t) => t.type === 'expense' && posted(t))
     .map((t) => {
       const name = t.name || t.merchant || t.note || t.category_id
-      const account = t.account_id ? displayAccount(settings, t.account_id) : '待选账户'
+      const account = t.funding_book_id
+        ? bookName(settings, t.funding_book_id) + '代付'
+        : t.account_id
+          ? displayAccount(settings, t.account_id)
+          : '待选账户'
       const origin = incoming ? (incoming.has(t.id) ? '本次第 ' + t.imported!.row + ' 行' : '已入账') : ''
       const time = Date.parse(t.occurred_at)
       const date = occurredDay(t)

@@ -12,6 +12,7 @@ import {
   type Task,
 } from '../model'
 import type { Goal, Habit, HabitLog, Journal, Project, Repeat } from './types'
+import { syncSchedule, virtualRecord } from './schedule'
 import type { Agenda } from '../time'
 
 export const blankGoal = (spaceId = ''): Goal => ({
@@ -71,7 +72,10 @@ export const repeatNames = {
   daily: '每天',
   weekday: '工作日（周一至周五）',
   weekly: '每周',
+  weekdays: '指定星期',
   monthly: '每月',
+  yearly: '每年',
+  interval: '自定义间隔',
 }
 export const priorities = { low: '低', normal: '普通', high: '高' }
 export const priorityRank = { low: 2, normal: 1, high: 0 }
@@ -298,6 +302,7 @@ export function expandRepeat(existing: Entry[], edits: Entry[]): Entry[] {
       e = { ...e, core_rank: e.planned_date ? taskRank(existing, e.id, e.planned_date, e.core_rank) : null }
     }
     if (
+      e.series_id ||
       !old ||
       old.status === 'completed' ||
       e.status !== 'completed' ||
@@ -326,7 +331,7 @@ export function expandRepeat(existing: Entry[], edits: Entry[]): Entry[] {
     used.add(e.id)
     return e
   })
-  return [...rows, ...extra]
+  return syncSchedule(existing, [...rows, ...extra])
 }
 export function habitCount(h: Habit, from?: string, until?: string) {
   return Object.entries(h.logs).filter(
@@ -410,6 +415,15 @@ export function projectRenameEdits(records: Entry[], previous: string, title: st
   if (!previous || previous === title) return []
   const stamp = now()
   return records.flatMap<Entry>((r) => {
+    if (virtualRecord(r)) return []
+    if (r.kind === 'task' && r.series?.template.project_id === previous) {
+      return [
+        revise(r, {
+          project_id: r.project_id === previous ? title : r.project_id,
+          series: { ...r.series, template: { ...r.series.template, project_id: title } },
+        }),
+      ]
+    }
     if (r.kind === 'space' && r.entries?.some((n) => n.project_id === previous)) {
       return [
         {

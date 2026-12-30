@@ -8,7 +8,7 @@
 }
 .rail-top {
   justify-content: space-between;
-  margin: 0 var(--space-1) var(--space-6) var(--space-3);
+  margin: 0 var(--space-1) var(--head-gap) var(--space-3);
   min-height: var(--bar-height);
 }
 .rail-top .menu-button {
@@ -230,17 +230,8 @@
   padding-left: 10px;
 }
 @media (max-height: 730px) and (min-width: 971px) {
-  .shell {
-    --bar-height: 60px;
-  }
   .sidebar {
     padding-bottom: var(--space-3);
-  }
-  .page-head {
-    margin-bottom: var(--space-3);
-  }
-  .rail-top {
-    margin-bottom: var(--space-3);
   }
   .search-trigger {
     margin-bottom: 10px;
@@ -264,6 +255,10 @@
   }
 }
 @media (max-width: 970px) {
+  .shell {
+    --bar-height: 48px;
+    --head-gap: var(--space-2);
+  }
   .sidebar .rail-links {
     display: none;
   }
@@ -292,14 +287,40 @@
   .settings-trigger {
     flex: none;
   }
-  .sidebar {
-    padding-block: 10px;
+  .heading-content:not(:has(.section-links)) {
+    padding-block: 6px;
   }
 }
-@media (max-width: 760px) {
+@container pageHeading (max-width: 815px) {
   .section-links {
     gap: var(--space-4);
   }
+  .section-links button {
+    font-size: 13px;
+  }
+}
+@container pageHeading (max-width: 695px) {
+  .section-links {
+    gap: var(--space-3);
+  }
+  .section-links:has(button:nth-child(4))::before {
+    display: none;
+  }
+}
+@container pageHeading (max-width: 780px) {
+  .heading-content:has(> .badge) {
+    padding-top: var(--space-2);
+    row-gap: var(--space-1);
+  }
+  .heading-content:has(> .badge) .section-links {
+    order: 3;
+    width: 100%;
+  }
+  .heading-content:has(> .badge) .section-links::before {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
   .search-trigger kbd {
     display: none;
   }

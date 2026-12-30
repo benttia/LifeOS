@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { FileText, ChevronRight } from 'lucide-react'
-import { active, duration, moveMonth, period, type Report, type SavedPlan } from '../model'
+import { active, duration, moveMonth, period, type Report, type SavedPlan, type Entry } from '../model'
 import { useLife } from '../life'
 import { digest, reportPeriod, units, type Digest } from './insights'
 import { yuan } from '../money/finance'
@@ -65,14 +65,14 @@ export function SavedReports({ rows, select }: { rows: Report[]; select: PickRep
 }
 
 type Props = {
+  records: Entry[]
   current: Digest
   prev: Digest
   rows: Report[]
   select: PickReport
   go: (date: string) => void
 }
-export function MonthReview({ current, prev, rows, select, go }: Props) {
-  const { records } = useLife()
+export function MonthReview({ records, current, prev, rows, select, go }: Props) {
   const [expanded, expand] = useState(false)
   const latest = latestMonth(rows, current.range.start)
   const previousPlan = savedPlan(latestMonth(rows, prev.range.start))

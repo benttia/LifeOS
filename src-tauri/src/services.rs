@@ -65,8 +65,8 @@ pub async fn request_ai(
     .map_err(message)?
 }
 #[tauri::command]
-pub async fn remind() -> Result<Value> {
-    tauri::async_runtime::spawn_blocking(|| native(json!({"action":"remind"})))
+pub async fn remind(title: Option<String>, body: Option<String>) -> Result<Value> {
+    tauri::async_runtime::spawn_blocking(move || native(json!({"action":"remind", "title":title.unwrap_or_else(||"LifeOS".into()),"body":body.unwrap_or_else(||"有新的任务提醒".into())})))
         .await
         .map_err(message)?
 }

@@ -1,0 +1,116 @@
+/* Shared sizing for actions in the main window. The desktop widgets, data
+   rows, chart marks, calendar cells and navigation items keep their own hit areas. */
+:root {
+  --control-height: var(--space-8);
+  --control-icon-size: var(--space-4);
+  --control-font-size: 13px;
+}
+
+:root
+  :is(.shell, .welcome, .modal, .loading)
+  :is(
+    .btn,
+    .icon-btn,
+    .link,
+    .seg > button,
+    .m-segments > button,
+    .m-book-list > button,
+    .m-toolbox > button,
+    .m-details > summary,
+    .studio-pages > button,
+    .studio-editor summary,
+    .studio-detail summary,
+    .sp-links > summary,
+    .native-widget > summary,
+    .sp-enter,
+    .nb-tools > button,
+    .m-text,
+    .m-chip,
+    button.badge,
+    .month-name,
+    .tag-list button,
+    .dy-shortcut,
+    .settings-trigger,
+    .search-trigger
+  ):not(:where(.desk-surface *)) {
+  min-height: var(--control-height);
+  font-size: var(--control-font-size);
+  line-height: 20px;
+  padding-block: 5px;
+}
+
+:root :is(.shell, .welcome, .modal, .loading) :is(.icon-btn, .tag-list button):not(:where(.desk-surface *)) {
+  width: var(--control-height);
+  height: var(--control-height);
+  padding: 0;
+}
+.tag-list span:has(button) {
+  padding: 0 0 0 var(--space-2);
+  gap: 0;
+}
+.tag-list button {
+  align-items: center;
+  justify-content: center;
+}
+.tag-list button::after {
+  content: none;
+}
+
+:root
+  :is(.shell, .welcome, .modal, .loading)
+  svg.lucide:not(:where(.brand *, .desk-surface *, .check *, .dy-tick *)) {
+  width: var(--control-icon-size);
+  height: var(--control-icon-size);
+}
+
+/* Keep a segment and a neighbouring standalone action on the same baseline. */
+:root :is(.shell, .welcome, .modal, .loading) :is(.seg, .m-segments) {
+  padding: 0;
+  gap: 2px;
+  background: var(--surface);
+}
+:is(.shell, .modal) :is(.seg, .m-segments, .m-book-list, .sp-filter, .studio-pages) > button[aria-pressed] {
+  font-weight: 500;
+}
+/* Use inset borders so selection never changes a control's footprint. */
+:is(.shell, .modal) :is(.seg, .m-segments, .m-book-list, .sp-filter) > button[aria-pressed='true'],
+:is(.shell, .modal) :is(.icon-btn, .btn, .dy-shortcut)[aria-pressed='true'],
+.page-head .actions .btn.focus-toggle.active {
+  background: var(--soft);
+  border-color: transparent;
+  box-shadow: inset 0 0 0 1px var(--sage);
+  color: var(--accent-strong);
+}
+.page-toolbar :is(.date-nav, .period-picker) {
+  border: 0;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.preference-details > summary {
+  min-height: var(--control-height);
+}
+/* The adjacent account selector is taller than the transaction type controls. */
+.money-form .m-types {
+  align-self: center;
+}
+/* Wrap whole actions when the pending count needs extra space. */
+.card.m-toolbox:has(small) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.card.m-toolbox > button {
+  flex-direction: row;
+  justify-content: center;
+  flex: 1 0 auto;
+}
+.m-toolbox:has(small) > button {
+  border: 0;
+  background: var(--surface);
+  border-radius: var(--radius-sm);
+}
+.m-toolbox > button > svg {
+  flex: none;
+}
+.home .tasks .quick-add {
+  padding-block: var(--space-1);
+}

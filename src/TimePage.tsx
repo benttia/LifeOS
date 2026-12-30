@@ -1,13 +1,9 @@
-import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import {
-  AlarmClock,
   CalendarClock,
-  ChartNoAxesColumn,
   ChevronLeft,
   ChevronRight,
   CircleAlert,
-  ClipboardCheck,
-  Clock3,
   FolderOpen,
   ListFilter,
   PanelTop,
@@ -34,12 +30,9 @@ import {
 } from './model'
 import {
   allDay,
-  days,
   groups,
   isRunning,
   overlappingAgenda,
-  reschedule,
-  snapOffset,
   taskFor,
   timeReport,
   type Agenda,
@@ -49,8 +42,12 @@ import { hourHeight, positions, slotName, timeLabel, timelineHours, type TimedIt
 import { Modal, useAction } from './ui'
 import type { Editor } from './editors'
 import { useLife } from './life'
-import { reviewableAgenda } from './daily/rules'
-import { ScheduleBar, VerifyTime } from './spaces/Timing'
+import { Board, type BoardCard } from './Board'
+import { active, base, today } from './model'
+import { projectSchedule, virtualRecord } from './daily/schedule'
+import { scopeToSpace } from './daily/rules'
+import { startFocus } from './Focus'
+import { ScheduleBar, TaskChip, unslotted, useMoveTask } from './spaces/Timing'
 import './time.css'
 
 type TimeProps = {
@@ -67,7 +64,7 @@ type TimeProps = {
 }
 type Report = ReturnType<typeof timeReport>
 type Dimension = 'area_id' | 'project_id'
-type Details = { title: string; rows?: Segment[]; items?: Agenda[]; backfill?: boolean }
+type Details = { title: string; rows?: Segment[]; items?: Agenda[] }
 type Drill = (details: Details) => void
 
 const palette = ['#79916c', '#8298a9', '#c98d6c', '#bc8591', '#a291ae', '#689b91', '#ba9d59']
@@ -91,11 +88,11 @@ function category(record: Session, field: Dimension) {
   return record[field] || (field === 'area_id' ? '待分类' : '未指定项目')
 }
 function delta(report: Report) {
-  if (!report.planned) return '暂无本地计划'
-  if (!report.matched) return '本地计划待核对'
+  if (!report.planned) return '暂无任务计划'
+  if (!report.matched) return '尚无已执行的计划'
   const diff = report.deviation
-  if (!diff) return '与本地计划等长'
-  return (diff > 0 ? '多于' : '少于') + '本地计划 ' + duration(Math.abs(diff))
+  if (!diff) return '与任务计划等长'
+  return (diff > 0 ? '多于' : '少于') + '任务计划 ' + duration(Math.abs(diff))
 }
 function editorFor(item: TimedItem): Editor {
   return item.kind === 'session'
@@ -130,7 +127,6 @@ function Heading({
 function Entries({
   rows = [],
   items = [],
-  backfill,
   tasks,
   links,
   all,
@@ -138,7 +134,6 @@ function Entries({
 }: {
   rows?: Segment[]
   items?: Agenda[]
-  backfill?: boolean
   tasks: Task[]
   links: Link[]
   all: Agenda[]
@@ -155,21 +150,20 @@ function Entries({
       {visibleItems.map((item) => (
         <button
           key={item.id}
-          onClick={() => open(backfill ? { mode: 'time', type: 'exact', item } : editorFor(item))}
+          onClick={() => open(editorFor(item))}
           title={item.title}
-          aria-label={backfill ? undefined : '查看日程 · ' + item.title}
+          aria-label={'查看日程 · ' + item.title}
           style={tagStyle(item.area_id || '')}
         >
           <div>
             <strong>{item.title}</strong>
             <small>
-              {md(shanghai(Date.parse(item.start_at)))} · {item.kind === 'event' ? '日历安排' : '本地计划'} ·{' '}
+              {md(shanghai(Date.parse(item.start_at)))} · {item.kind === 'event' ? '日历安排' : '任务计划'} ·{' '}
               {item.area_id || '待分类'}
               {item.task_id && names.has(item.task_id) && ' · ' + names.get(item.task_id)}
             </small>
           </div>
           <span>{slotName(item)}</span>
-          {backfill && <span>补记</span>}
           <ChevronRight size={15} />
         </button>
       ))}
@@ -208,13 +202,13 @@ function Entries({
 
 type DayProps = TimeProps & { report: Report }
 function Timeline({ date, clock, report, save, open, running, tasks, links, items }: DayProps) {
-  const step = useLife().settings.timeSnap ?? 30
+  const move = useMoveTask()
+  const waiting = unslotted(tasks, items, date)
+  const [execution, execute] = useState<{ plan: Plan; start: string }>()
   const [list, setList] = useState(false)
   const [fullDay, setFullDay] = useState(false)
-  const [hover, setHover] = useState<{ kind: 'plan' | 'exact'; minute: number }>()
-  const [target, setTarget] = useState<number>()
-  const drag = useRef<{ plan: Plan; dy: number } | null>(null)
   const { error, run, busy } = useAction()
+  const [resize, setResize] = useState<{ id: string; end: string }>()
   const events = report.within.filter(allDay)
   const plans = report.within.filter((x) => !allDay(x))
   const exact = report.rows.filter((r) => r.record.start_at).map((r) => r.record)
@@ -230,113 +224,141 @@ function Timeline({ date, clock, report, save, open, running, tasks, links, item
   const nowMinute = minutes(iso(date, '00:00'), iso(clock.slice(0, 10), hm(clock)))
   const height = (last - first) * hourHeight
   const ticks = Array.from({ length: last - first + 1 }, (_, i) => first + i)
-  const snap = (node: HTMLElement, clientY: number, dy = 0) => {
-    const minute = first * 60 + (60 * (clientY - node.getBoundingClientRect().top - dy)) / hourHeight
-    return Math.max(first * 60, Math.min(last * 60 - step, snapOffset(minute, step)))
-  }
+  const taskOf = (plan: Plan) => tasks.find((t) => t.id === plan.task_id)
   function column(kind: 'plan' | 'exact', records: TimedItem[]) {
     const left = kind === 'plan'
-    const hint = left ? '添加计划' : '补记时间'
     return (
       <div
         className="t-track"
         aria-label={left ? '计划与日历' : '实际时间'}
-        onDragOver={(e) => {
-          if (!left || !drag.current) return
-          e.preventDefault()
-          e.dataTransfer.dropEffect = 'move'
-          setTarget(snap(e.currentTarget, e.clientY, drag.current.dy))
-        }}
-        onDrop={(e) => {
-          if (!left || !drag.current) return
-          e.preventDefault()
-          const { plan, dy } = drag.current
-          const offset = snap(e.currentTarget, e.clientY, dy)
-          drag.current = null
-          setTarget(undefined)
-          void run(() => save(reschedule(plan, date, offset, step)))
-        }}
+        onDragOver={(e) => move.drag(e, date, first, !left)}
+        onDrop={(e) => move.drag(e, date, first, !left, true, (plan, start) => execute({ plan, start }))}
       >
-        <button
-          className="t-blank"
-          aria-label={'在时间轴上' + hint}
-          onMouseMove={(e) => {
-            const minute = snap(e.currentTarget, e.clientY)
-            if (hover?.kind !== kind || hover.minute !== minute) setHover({ kind, minute })
-          }}
-          onMouseLeave={() => setHover(undefined)}
-          onClick={(e) =>
-            open({
-              mode: 'time',
-              type: kind,
-              at: e.detail ? timeLabel(snap(e.currentTarget, e.clientY)) : undefined,
-            })
-          }
-        >
-          {hover?.kind === kind && !drag.current && (
-            <span
-              aria-hidden="true"
-              style={{
-                top: Math.max(2, Math.min(height - 30, (hover.minute / 60 - first) * hourHeight - 30)),
-              }}
-            >
-              {timeLabel(hover.minute)} {hint}
-            </span>
-          )}
-        </button>
         {positions(records, date, first, clock, last).map(({ item, top, height: h, lane, lanes }) => {
           const label = slotName(item)
           const warning = problems.has(item.id)
-          const draggable = item.kind === 'plan' && !busy && item.start_at.slice(0, 10) === date
+          const draggable = item.kind === 'plan' && !move.busy && item.start_at.slice(0, 10) === date
           const live = item.kind === 'session' && isRunning(item)
+          const task = item.kind === 'plan' ? taskOf(item) : undefined
           return (
-            <button
-              key={item.id}
-              className={'t-event' + (warning ? ' t-anomaly' : '') + (live ? ' t-ticking' : '')}
-              style={{
-                ...tagStyle(item.area_id || ''),
-                top,
-                height: h - 1,
-                left: (lane / lanes) * 100 + '%',
-                width: 100 / lanes + '%',
-              }}
-              draggable={draggable}
-              onDragStart={(e) => {
-                if (item.kind !== 'plan' || !draggable) {
-                  e.preventDefault()
-                  return
+            <Fragment key={item.id}>
+              <button
+                data-action={(!!task && task.status !== 'completed') || undefined}
+                className={'t-event' + (warning ? ' t-anomaly' : '') + (live ? ' t-ticking' : '')}
+                style={{
+                  ...tagStyle(item.area_id || ''),
+                  top,
+                  height: h - 1,
+                  left: (lane / lanes) * 100 + '%',
+                  width: 100 / lanes + '%',
+                }}
+                draggable={draggable}
+                onDragStart={(e) => {
+                  if (draggable) move.begin(e, taskOf(item), item, true)
+                  else e.preventDefault()
+                }}
+                onDragEnd={move.clear}
+                onClick={() =>
+                  item.kind === 'session' && item.focusClock ? startFocus() : open(editorFor(item))
                 }
-                drag.current = { plan: item, dy: e.clientY - e.currentTarget.getBoundingClientRect().top }
-                e.dataTransfer.setData('text/plain', item.id)
-                e.dataTransfer.effectAllowed = 'move'
-              }}
-              onDragEnd={() => {
-                drag.current = null
-                setTarget(undefined)
-              }}
-              onClick={() => open(editorFor(item))}
-              title={
-                label +
-                ' · ' +
-                item.title +
-                ' · ' +
-                (item.area_id || '待分类') +
-                (draggable ? ' · 可拖动改期' : '')
-              }
-            >
-              <strong>
-                {item.kind === 'event' && <CalendarClock size={12} />}
-                {warning && <CircleAlert size={12} />}
-                {live && <Timer size={12} />}
-                {item.title}
-              </strong>
-              {h >= 37 && <small>{label}</small>}
-            </button>
+                title={
+                  label +
+                  ' · ' +
+                  item.title +
+                  ' · ' +
+                  (item.area_id || '待分类') +
+                  (draggable ? ' · 可拖动改期' : '')
+                }
+              >
+                <strong>
+                  {item.kind === 'event' && <CalendarClock size={12} />}
+                  {warning && <CircleAlert size={12} />}
+                  {live && <Timer size={12} />}
+                  {item.title}
+                </strong>
+                {h >= 37 && <small>{resize?.id === item.id ? '至 ' + hm(resize.end) : label}</small>}
+                {item.kind === 'session' &&
+                  item.end_at &&
+                  item.start_at &&
+                  !item.focusClock &&
+                  !busy &&
+                  item.end_at.slice(0, 10) === date && (
+                    <span
+                      className="t-duration-grip"
+                      title="拖动调整实际结束时间"
+                      onClick={(e) => e.stopPropagation()}
+                      onPointerDown={(e) => {
+                        e.stopPropagation()
+                        const origin = e.clientY
+                        const original = Date.parse(item.end_at!)
+                        const target = e.currentTarget
+                        let end = original
+                        target.setPointerCapture(e.pointerId)
+                        target.onpointermove = (ev) => {
+                          end = original + Math.round(((ev.clientY - origin) / hourHeight) * 12) * 300000
+                          end = Math.max(Date.parse(item.start_at!) + 60000, Math.min(end, Date.now()))
+                          setResize({ id: item.id, end: shanghai(end) })
+                        }
+                        target.onpointerup = () => {
+                          if (
+                            end !== original &&
+                            end <= Date.now() &&
+                            minutes(item.start_at!, shanghai(end)) > 0
+                          )
+                            void run(async () => {
+                              if (
+                                item.capture_mode === 'timer' &&
+                                minutes(item.start_at!, shanghai(end)) > 720
+                              )
+                                throw Error('计时记录不能超过 12 小时。')
+                              if (
+                                sessionsOverlap(
+                                  report.rows.map((r) => r.record),
+                                  item.plan_id,
+                                  item.start_at!,
+                                  shanghai(end),
+                                  item.id,
+                                )
+                              )
+                                throw Error('同一安排的时间不可重叠。')
+                              await save({
+                                ...item,
+                                end_at: shanghai(end),
+                                duration_minutes: minutes(item.start_at!, shanghai(end)),
+                                updated_at: shanghai(Date.now()),
+                              })
+                            })
+                        }
+                        target.onlostpointercapture = () => {
+                          target.onpointermove = null
+                          target.onpointerup = null
+                          setResize(undefined)
+                        }
+                      }}
+                    />
+                  )}
+              </button>
+              {task && item.kind === 'plan' && task.status !== 'completed' && (
+                <button
+                  className="t-play"
+                  aria-label={'开始专注 · ' + task.title}
+                  title="开始专注"
+                  style={{
+                    top: top + Math.max(0, (h - 28) / 2),
+                    height: Math.min(h - 1, 28),
+                    right: ((lanes - lane - 1) / lanes) * 100 + '%',
+                  }}
+                  onClick={() => startFocus(task, item)}
+                >
+                  <Timer size={14} />
+                </button>
+              )}
+            </Fragment>
           )
         })}
-        {left && target !== undefined && (
-          <span className="t-drop" style={{ top: (target / 60 - first) * hourHeight }}>
-            {timeLabel(target)}
+        {move.hover && move.hover.actual === !left && (
+          <span className="t-drop" style={{ top: (move.hover.minute / 60 - first) * hourHeight }}>
+            {timeLabel(move.hover.minute)}
           </span>
         )}
         {!left && nowMinute >= first * 60 && nowMinute < last * 60 && (
@@ -352,7 +374,11 @@ function Timeline({ date, clock, report, save, open, running, tasks, links, item
       <Heading
         icon={CalendarClock}
         title={date === clock.slice(0, 10) ? '今日时间轴' : '当日时间轴'}
-        hint={list ? '点击记录查看或修改' : '点击空白处添加，拖动计划按 ' + step + ' 分钟调整'}
+        hint={
+          list
+            ? '点击记录查看或修改'
+            : '拖动计划调整时间，拖到右栏记录实际执行。按 ' + move.step + ' 分钟吸附。'
+        }
       >
         <div className="row">
           {!list && (fullDay || focus.first > 0 || focus.last < 24) && (
@@ -360,7 +386,6 @@ function Timeline({ date, clock, report, save, open, running, tasks, links, item
               className="link"
               onClick={() => {
                 setFullDay(!fullDay)
-                setHover(undefined)
               }}
             >
               {fullDay ? '聚焦时段' : '显示全天'}
@@ -372,7 +397,19 @@ function Timeline({ date, clock, report, save, open, running, tasks, links, item
           </button>
         </div>
       </Heading>
+      {move.error}
       {error}
+      {waiting.length > 0 && (
+        <div className="row wrap t-waiting">
+          <small>待安排 {waiting.length} 项</small>
+          {waiting.map((t) => (
+            <TaskChip key={t.id} task={t} move={move} />
+          ))}
+        </div>
+      )}
+      {execution && (
+        <Execution {...execution} task={taskOf(execution.plan)} close={() => execute(undefined)} />
+      )}
       {list ? (
         <div className="t-scroller">
           <h3>计划与日历</h3>
@@ -419,15 +456,15 @@ function Distribution({
   drill,
   title,
   compact = false,
-  previous,
+  initial = 'area_id',
 }: {
-  previous?: ReactNode
+  initial?: Dimension
   rows: Segment[]
   drill: Drill
   title: string
   compact?: boolean
 }) {
-  const [field, setField] = useState<Dimension>('area_id')
+  const [field, setField] = useState<Dimension>(initial)
   const distribution = groups(rows, field)
   const sum = distribution.reduce((n, [, m]) => n + m, 0)
   function show(group: string) {
@@ -470,252 +507,490 @@ function Distribution({
           </div>
         </>
       ) : (
-        <div className="t-empty">补记实际时间后，可在这里查看投入分布。{previous}</div>
+        <div className="t-empty">执行任务后，这里会显示时间分布。</div>
       )}
     </div>
   )
 }
 
-function usePending(report: Report) {
-  const { records, clock } = useLife()
-  return report.missing.filter((a) => reviewableAgenda(a, records, clock))
-}
-
-function Review({
-  report,
-  missing,
-  open,
-  drill,
-  alerts,
-}: {
-  report: Report
-  missing: Agenda[]
-  open: TimeProps['open']
-  drill: Drill
-  alerts: Segment[]
-}) {
-  const collisions = overlappingAgenda(report.within)
-  const unassigned = report.rows.filter((r) => !r.record.area_id)
-  const needTags = report.within.filter((a) => !a.area_id)
+function sessionsOverlap(sessions: Session[], id: string | null, start: string, end: string, ignore = '') {
   return (
-    <section className="card t-check">
-      <Heading icon={ClipboardCheck} title="待确认时间" hint="检查已结束且尚未补记的安排">
-        <span className="t-counter">{missing.length} 段</span>
-      </Heading>
-      {alerts.length > 0 && (
-        <button className="t-problem" onClick={() => drill({ title: '时间异常', rows: alerts })}>
-          <CircleAlert size={15} />
-          {alerts.length} 条记录有重叠或超时，点击核对
-          <ChevronRight size={14} />
-        </button>
-      )}
-      {collisions.length > 0 && (
-        <button className="t-problem" onClick={() => drill({ title: '日程重叠', items: collisions })}>
-          <CalendarClock size={15} />
-          {collisions.length} 个安排时间重叠，点击查看
-          <ChevronRight size={14} />
-        </button>
-      )}
-      {missing.length > 0 ? (
-        <div className="t-pending">
-          {missing.map((a) => (
-            <button key={a.id} title={a.title} onClick={() => open({ mode: 'time', type: 'exact', item: a })}>
-              <div>
-                <strong>{a.title}</strong>
-                <small>
-                  {slotName(a)} · {a.kind === 'plan' ? '本地计划' : '日历安排'}
-                </small>
-              </div>
-              <span>补记</span>
-            </button>
-          ))}
-        </div>
-      ) : (
-        <p className="t-empty">目前没有需要补记的安排。</p>
-      )}
-      {unassigned.length + needTags.length > 0 && (
-        <button
-          className="t-untagged"
-          onClick={() => drill({ title: '待分类', items: needTags, rows: unassigned })}
-        >
-          <Tags size={14} />
-          待分类 · {needTags.length} 个安排，{unassigned.length} 条实际记录
-          <ChevronRight size={14} />
-        </button>
-      )}
-    </section>
+    !!id &&
+    sessions.some(
+      (s) =>
+        s.id !== ignore &&
+        !s.deleted_at &&
+        s.plan_id === id &&
+        s.start_at &&
+        Date.parse(s.start_at) < Date.parse(end) &&
+        (!s.end_at || Date.parse(s.end_at) > Date.parse(start)),
+    )
   )
 }
 
-function Trends({
+function Execution({
+  plan,
+  task,
+  start,
+  close,
+}: {
+  plan: Plan
+  task?: Task
+  start: string
+  close: () => void
+}) {
+  const { records, save, notify } = useLife()
+  const [actual, setActual] = useState(hm(start))
+  const estimate = shanghai(
+    Math.min(Date.now(), Date.parse(start) + Date.parse(plan.end_at) - Date.parse(plan.start_at)),
+  )
+  const [end, setEnd] = useState(hm(estimate))
+  const [nextDay, setNext] = useState(estimate.slice(0, 10) > start.slice(0, 10))
+  const { run, busy, error } = useAction()
+  const date = start.slice(0, 10)
+  const beginning = iso(date, actual)
+  const finish = iso(nextDay ? addDays(date, 1) : date, end)
+  const elapsed = minutes(beginning, finish)
+  const before = minutes(beginning, plan.start_at)
+  const future = Date.parse(beginning) > Date.now()
+  const sessions = records.filter((e): e is Session => e.kind === 'session')
+  const ongoing = sessions.some((s) => !s.deleted_at && (s.focusClock || isRunning(s)))
+  return (
+    <Modal title="确认实际执行" onClose={close}>
+      <form
+        className="fields"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void run(async () => {
+            if (!Number.isInteger(elapsed) || elapsed <= 0) throw Error('结束时间应晚于开始时间。')
+            if (Date.parse(finish) > Date.now()) throw Error('实际结束时间不能晚于现在。')
+            if (sessionsOverlap(sessions, plan.id, beginning, finish))
+              throw Error('同一计划已有重叠记录，请调整时间或检查右栏。')
+            await save({
+              ...base('session'),
+              title: plan.title,
+              project_id: plan.project_id,
+              task_id: plan.task_id,
+              plan_id: plan.id,
+              area_id: plan.area_id,
+              space_id: plan.space_id || null,
+              date,
+              start_at: beginning,
+              end_at: finish,
+              precision: 'exact',
+              duration_minutes: elapsed,
+              capture_mode: 'manual',
+              note: null,
+            })
+            notify('已记入 ' + duration(elapsed) + '，原计划已保留')
+            close()
+          })
+        }}
+      >
+        <strong className="t-plan-title">{plan.title}</strong>
+        <small>
+          {md(date)} · 计划 {slotName(plan)} ·{' '}
+          {before === 0 ? '准时' : (before > 0 ? '提前' : '推迟') + duration(Math.abs(before))}开始
+        </small>
+        <div className="t-execution">
+          <label>
+            实际开始
+            <input required type="time" value={actual} onChange={(e) => setActual(e.target.value)} />
+          </label>
+          <label>
+            实际结束
+            <input required type="time" value={end} onChange={(e) => setEnd(e.target.value)} />
+          </label>
+        </div>
+        <label className="checkline">
+          <input type="checkbox" checked={nextDay} onChange={(e) => setNext(e.target.checked)} />
+          次日结束
+        </label>
+        {future ? (
+          <p className="warning">实际开始时间不能晚于现在。</p>
+        ) : ongoing ? (
+          <small>当前已有专注，请先结束或检查已执行时段。</small>
+        ) : null}
+        {error}
+        <div className="row wrap">
+          <button className="btn primary" disabled={busy || future}>
+            确认实际时间{elapsed > 0 ? ' · ' + duration(elapsed) : ''}
+          </button>
+          {task && (
+            <button
+              type="button"
+              className="btn"
+              disabled={busy || future || ongoing || !actual}
+              onClick={() => {
+                close()
+                startFocus(task, plan, beginning)
+              }}
+            >
+              从此刻开始专注
+            </button>
+          )}
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+type Unit = 'day' | 'week' | 'month' | 'quarter' | 'year' | 'custom'
+const units: Record<Unit, string> = {
+  day: '日',
+  week: '周',
+  month: '月',
+  quarter: '季',
+  year: '年',
+  custom: '自定义',
+}
+function bounds(date: string, unit: Unit, custom: { start: string; end: string }) {
+  if (unit === 'custom') return { start: custom.start, end: addDays(custom.end, 1) }
+  if (unit === 'quarter' || unit === 'year') {
+    const start =
+      unit === 'year' ? date.slice(0, 4) + '-01-01' : moveMonth(date, -((+date.slice(5, 7) - 1) % 3))
+    return { start, end: moveMonth(start, unit === 'quarter' ? 3 : 12) }
+  }
+  return period(date, unit)
+}
+
+function Analytics({
   date,
   setDate,
   sessions,
-  items,
-  drill,
-  clock,
-  open,
-  tasks,
+  items: visible,
+  tasks: currentTasks,
   links,
-  unit,
-  setUnit,
-}: TimeProps & { drill: Drill; unit: 'week' | 'month'; setUnit: (unit: 'week' | 'month') => void }) {
-  const weekly = unit === 'week'
-  const range = period(date, unit)
+  initialMode,
+  open,
+}: TimeProps & { initialMode?: 'day' | 'week' | 'month' }) {
+  const [detail, drill] = useState<Details>()
+  const { records, spaceId } = useLife()
+  const [unit, change] = useState<Unit>(
+    initialMode === 'day' ? 'day' : initialMode === 'week' ? 'week' : 'month',
+  )
+  const [custom, setCustom] = useState({ start: date.slice(0, 7) + '-01', end: date })
+  const range = bounds(date, unit, custom)
+  const scope = useMemo(() => {
+    if (unit === 'week' || unit === 'day' || unit === 'month') return undefined
+    const raw = records.filter((e) => !virtualRecord(e))
+    const projection = projectSchedule(raw, date, { start: addDays(range.start, -1), end: range.end })
+    const visible = scopeToSpace(projection, spaceId)
+    const tasks = active(projection, 'task').filter(visible)
+    const plans = active(projection, 'plan').filter((p) => p.status !== 'cancelled' && visible(p))
+    return { tasks, plans }
+  }, [date, unit, records, spaceId, range.start, range.end])
+  const tasks = scope?.tasks || currentTasks
+  const items = useMemo(
+    () =>
+      scope
+        ? [...scope.plans, ...visible.filter((a) => a.kind === 'event')].sort(
+            (a, b) => Date.parse(a.start_at) - Date.parse(b.start_at),
+          )
+        : visible,
+    [scope, visible],
+  )
   const report = useMemo(() => timeReport(sessions, items, range), [sessions, items, range.start, range.end])
-  const missing = usePending(report)
-  const dayValues = useMemo(() => {
-    const selected = report.rows.map((r) => r.record)
-    return days(range).map((d) => {
-      const { actual, planned, calendar, rows } = timeReport(selected, report.within, period(d, 'day'))
-      return { d, actual, planned, calendar, parts: groups(rows, 'area_id') }
-    })
-  }, [report, range.start, range.end])
-  const max = Math.max(60, ...dayValues.flatMap((day) => [day.actual, day.planned, day.calendar]))
-  const last = addDays(range.end, -1)
-  const periodTitle = weekly
-    ? md(range.start) + ' – ' + md(last)
-    : date.slice(0, 4) + '年' + Number(date.slice(5, 7)) + '月'
-  const jump = (n: number) => setDate(weekly ? addDays(date, 7 * n) : moveMonth(date, n))
-  const label = weekly ? '周' : '月'
-  const stats = report.rows
-  const estimate = stats.filter((r) => r.record.precision === 'approximate')
-  return (
-    <section className="card t-report">
-      <Heading icon={ChartNoAxesColumn} title={label + '度时间分配'} hint="每天的实际投入与安排时长对照">
-        <div className="t-period">
-          <div className="seg">
-            <button aria-pressed={weekly} onClick={() => setUnit('week')}>
-              周
-            </button>
-            <button aria-pressed={!weekly} onClick={() => setUnit('month')}>
-              月
-            </button>
-          </div>
-          <button className="icon-btn" aria-label={'上一' + label} onClick={() => jump(-1)}>
-            <ChevronLeft size={16} />
-          </button>
-          <span>{periodTitle}</span>
-          <button className="icon-btn" aria-label={'下一' + label} onClick={() => jump(1)}>
-            <ChevronRight size={16} />
-          </button>
-        </div>
-      </Heading>
-      <div className="t-trend">
-        <div className="t-mini">
-          <button onClick={() => drill({ title: periodTitle + ' · 实际投入', rows: stats })}>
-            实际投入<strong>{duration(report.actual)}</strong>
-          </button>
-          <button onClick={() => drill({ title: periodTitle + ' · 估算', rows: estimate })}>
-            其中估算<strong>{duration(report.approx)}</strong>
-          </button>
-          <button
-            onClick={() =>
-              drill({
-                title: periodTitle + ' · 日历安排',
-                items: report.within.filter((a) => a.kind === 'event'),
-              })
-            }
+  const shift = (n: number) =>
+    setDate(
+      unit === 'day' || unit === 'week'
+        ? addDays(date, n * (unit === 'day' ? 1 : 7))
+        : moveMonth(date, n * (unit === 'year' ? 12 : unit === 'quarter' ? 3 : 1)),
+    )
+  const { rows, within, progress } = report
+  const focus = rows.filter((r) => r.record.focusRound)
+  const rounds = new Set(
+    focus
+      .filter(
+        (r) =>
+          r.record.focusCompleted &&
+          r.record.end_at &&
+          Date.parse(r.record.end_at) <= Date.parse(iso(range.end, '00:00')),
+      )
+      .map((r) => r.record.focusRound),
+  )
+  const planned = within.filter((a) => a.kind === 'plan')
+  const finished = planned.filter((a) => a.kind === 'plan' && a.status === 'completed').length
+  const problems = rows.filter((r) => r.overlap || r.invalid)
+  const conflicts = overlappingAgenda(within)
+  const groupMonth = Date.parse(range.end) - Date.parse(range.start) > 32 * 86400000
+  const trend = useMemo(() => {
+    const first = unit === 'day' ? period(date, 'week') : range
+    const samples: { start: string; end: string }[] = []
+    for (let d = first.start; d < first.end;) {
+      const next = groupMonth ? moveMonth(d, 1) : addDays(d, 1)
+      samples.push({ start: d, end: next < first.end ? next : first.end })
+      d = next
+    }
+    const selected = timeReport(sessions, items, first)
+    const sliced = selected.rows.map((r) => r.record)
+    return samples.map((period) => ({
+      ...period,
+      report: timeReport(sliced, selected.within, period),
+      label: groupMonth
+        ? +period.start.slice(5, 7) + '月'
+        : samples.length === 7
+          ? '周' + dayName(period.start).slice(-1)
+          : String(+period.start.slice(-2)),
+    }))
+  }, [sessions, items, range.start, range.end, unit, date, groupMonth])
+  const max = Math.max(60, ...trend.flatMap((p) => [p.report.planned, p.report.actual]))
+  const unplanned = rows.filter((r) => !r.record.plan_id)
+  const metrics: BoardCard[] = [
+    {
+      id: 'actual',
+      title: '实际投入',
+      w: 1,
+      content: (
+        <button className="t-measure" onClick={() => drill({ title: '实际投入', rows })}>
+          {duration(report.actual)}
+          <small>{rows.length} 段记录</small>
+        </button>
+      ),
+    },
+    {
+      id: 'planned',
+      title: '计划时长',
+      w: 1,
+      content: (
+        <button className="t-measure" onClick={() => drill({ title: '任务安排', items: planned })}>
+          {duration(report.planned)}
+          <small>{planned.length} 项计划</small>
+        </button>
+      ),
+    },
+    {
+      id: 'count',
+      title: '番茄专注',
+      w: 1,
+      content: (
+        <button className="t-measure" onClick={() => drill({ title: '番茄专注', rows: focus })}>
+          {rounds.size} 轮
+          <small>累计 {duration(focus.reduce((sum, r) => sum + r.minutes, 0))} · 不含休息</small>
+        </button>
+      ),
+    },
+    {
+      id: 'rate',
+      title: '计划完成率',
+      w: 1,
+      content: (
+        <button className="t-measure" onClick={() => drill({ title: '执行情况', items: planned })}>
+          {planned.length ? Math.round((100 * finished) / planned.length) + '%' : '—'}
+          <small>
+            已完成 {finished} / {planned.length}
+          </small>
+        </button>
+      ),
+    },
+    {
+      id: 'trend',
+      title: unit === 'day' ? '所在周投入趋势' : '投入趋势',
+      w: 2,
+      content: (
+        <div className="t-graph">
+          <div
+            className={'t-chart' + (!groupMonth && trend.length > 16 ? ' t-compact-trend' : '')}
+            data-scale={groupMonth ? 'month' : 'day'}
           >
-            日历安排<strong>{duration(report.calendar)}</strong>
-          </button>
-          <button
-            onClick={() =>
-              drill({
-                title: periodTitle + ' · 本地计划',
-                items: report.within.filter((a) => a.kind === 'plan'),
-              })
-            }
-          >
-            本地计划<strong>{duration(report.planned)}</strong>
-          </button>
-        </div>
-        <div className={'t-chart' + (weekly ? '' : ' t-month')}>
-          {dayValues.map(({ d, actual, planned, calendar, parts }, i) => {
-            const tooltip =
-              md(d) +
-              ' · 实际 ' +
-              duration(actual) +
-              ' · 本地计划 ' +
-              duration(planned) +
-              ' · 日历安排 ' +
-              duration(calendar)
-            return (
+            {trend.map(({ start, label, report: r }) => (
               <button
-                key={d}
-                onClick={() => setDate(d)}
-                title={tooltip}
-                aria-label={tooltip}
-                aria-pressed={date === d}
+                key={start}
+                aria-label={start + ' · 计划 ' + duration(r.planned) + ' · 实际 ' + duration(r.actual)}
+                title={start + ' · 计划 ' + duration(r.planned) + ' · 实际 ' + duration(r.actual)}
+                onClick={() => drill({ title: start + ' · 时间明细', items: r.within, rows: r.rows })}
               >
                 <span>
-                  {planned > 0 && (
-                    <i className="t-plan-line" style={{ bottom: (planned / max) * 100 + '%' }} />
+                  {!!r.planned && (
+                    <i className="t-plan-line" style={{ bottom: (100 * r.planned) / max + '%' }} />
                   )}
-                  {calendar > 0 && (
-                    <i className="t-cal-line" style={{ bottom: (calendar / max) * 100 + '%' }} />
-                  )}
-                  <b style={{ height: (actual / max) * 100 + '%' }}>
-                    {parts.map(([name, n]) => (
+                  <b style={{ height: (100 * r.actual) / max + '%' }}>
+                    {groups(r.rows, 'area_id').map(([name, n]) => (
                       <i key={name} style={{ background: color(name), flex: n }} />
                     ))}
                   </b>
                 </span>
-                <small>{weekly ? '周' + dayName(d).slice(-1) : i + 1}</small>
+                <small>{label}</small>
               </button>
-            )
-          })}
-        </div>
-        <div className="t-legend">
-          {report.planned > 0 && (
+            ))}
+          </div>
+          <div className="t-legend">
             <span>
               <i className="t-plan-line" />
-              本地计划
+              计划
             </span>
+            {groups(rows, 'area_id').map(([key]) => (
+              <span key={key}>
+                <i style={{ background: color(key) }} />
+                {key}
+              </span>
+            ))}
+          </div>
+        </div>
+      ),
+    },
+    {
+      id: 'areas',
+      title: '时间分布',
+      bare: true,
+      w: 2,
+      content: (
+        <section className="card">
+          <Distribution title="时间分布" rows={rows} drill={drill} />
+        </section>
+      ),
+    },
+    {
+      id: 'projects',
+      title: '项目投入排行',
+      bare: true,
+      w: 2,
+      content: (
+        <section className="card">
+          <Distribution title="项目投入排行" rows={rows} drill={drill} initial="project_id" />
+        </section>
+      ),
+    },
+    {
+      id: 'variance',
+      title: '计划与实际',
+      w: 2,
+      content: (
+        <div className="t-bias">
+          <p>{delta(report)}</p>
+          <button
+            className="link"
+            style={{ justifySelf: 'start' }}
+            onClick={() => drill({ title: '计划外投入', rows: unplanned })}
+          >
+            计划外投入 {duration(report.unplanned)}
+          </button>
+          <small>偏差仅比较已执行的任务计划。外部日历单列。</small>
+          {!!conflicts.length && (
+            <button className="link" onClick={() => drill({ title: '日程重叠', items: conflicts })}>
+              {conflicts.length} 项日程重叠
+            </button>
           )}
-          {report.calendar > 0 && (
-            <span>
-              <i className="t-cal-line" />
-              日历安排
-            </span>
+          {!!problems.length && (
+            <button className="link danger" onClick={() => drill({ title: '核对记录', rows: problems })}>
+              {problems.length} 条实际记录需核对
+            </button>
           )}
-          {groups(stats, 'area_id').map(([name]) => (
-            <span key={name} title={name}>
-              <i style={{ background: color(name) }} />
-              {name}
-            </span>
+          {progress
+            .filter((p) => p.recorded && p.item.kind === 'plan')
+            .slice(0, 6)
+            .map((p) => (
+              <div className="between" key={p.item.id}>
+                <span className="ellipsis" title={p.item.title}>
+                  {p.item.title}
+                </span>
+                <small>
+                  {duration(p.target)} → {duration(p.spent)}
+                </small>
+              </div>
+            ))}
+        </div>
+      ),
+    },
+    {
+      id: 'extra',
+      title: '计划外投入',
+      hidden: true,
+      content: (
+        <button className="t-measure" onClick={() => drill({ title: '计划外投入', rows: unplanned })}>
+          {duration(report.unplanned)}
+          <small>{unplanned.length} 段记录</small>
+        </button>
+      ),
+    },
+    {
+      id: 'apple',
+      title: '外部日历',
+      hidden: true,
+      content: (
+        <button
+          className="t-measure"
+          onClick={() => drill({ title: '外部日历', items: within.filter((a) => a.kind === 'event') })}
+        >
+          {duration(report.calendar)}
+          <small>仅供参考</small>
+        </button>
+      ),
+    },
+  ]
+  return (
+    <>
+      <Board id="time" cards={metrics}>
+        <div className="seg">
+          {(Object.keys(units) as Unit[]).map((k) => (
+            <button aria-pressed={unit === k} key={k} onClick={() => change(k)}>
+              {units[k]}
+            </button>
           ))}
         </div>
-      </div>
-      {!!missing.length && (
-        <details className="t-catchup" key={unit + range.start}>
-          <summary>待补记 {missing.length} 段 · 查看已结束的安排</summary>
-          <Entries items={missing} all={items} tasks={tasks} links={links} open={open} backfill />
-        </details>
+        {unit === 'custom' ? (
+          <div className="row wrap t-custom-range">
+            <input
+              type="date"
+              aria-label="起始日期"
+              value={custom.start}
+              max={custom.end}
+              min={moveMonth(custom.end, -120)}
+              onChange={(e) =>
+                e.target.value && e.target.validity.valid && setCustom({ ...custom, start: e.target.value })
+              }
+            />
+            至
+            <input
+              type="date"
+              aria-label="结束日期"
+              value={custom.end}
+              min={custom.start}
+              max={moveMonth(custom.start, 120)}
+              onChange={(e) =>
+                e.target.value && e.target.validity.valid && setCustom({ ...custom, end: e.target.value })
+              }
+            />
+          </div>
+        ) : (
+          <div className="t-period">
+            <button className="icon-btn" aria-label="上一周期" onClick={() => shift(-1)}>
+              <ChevronLeft />
+            </button>
+            <button className="link" title="回到当前周期" onClick={() => setDate(today())}>
+              {range.start}
+              {unit !== 'day' ? ' – ' + md(addDays(range.end, -1)) : ''}
+            </button>
+            <button className="icon-btn" aria-label="下一周期" onClick={() => shift(1)}>
+              <ChevronRight />
+            </button>
+          </div>
+        )}
+      </Board>
+      {detail && (
+        <Modal title={detail.title} onClose={() => drill(undefined)}>
+          <Entries
+            tasks={tasks}
+            links={links}
+            all={items}
+            rows={detail.rows}
+            items={detail.items}
+            open={(e) => {
+              drill(undefined)
+              if (e.mode === 'agenda' && e.item.kind === 'plan') {
+                const task = tasks.find((t) => t.id === e.item.task_id)
+                if (task) {
+                  if (!currentTasks.some((t) => t.id === task.id) && task.planned_date)
+                    setDate(task.planned_date)
+                  return open({ mode: 'task', task })
+                }
+              }
+              open(e)
+            }}
+          />
+        </Modal>
       )}
-      <div className="t-review-stats">
-        <Distribution title={label + '度投入'} rows={stats} drill={drill} compact />
-        <div className="t-bias">
-          <h3>计划与实际</h3>
-          <p>
-            {delta(report)}
-            {report.deviationRate !== null &&
-              ' · ' + (report.deviationRate > 0 ? '+' : '') + report.deviationRate + '%'}
-          </p>
-          <div>
-            计划兑现率 <b>{report.rate === null ? '—' : report.rate + '%'}</b>
-          </div>
-          <div>
-            计划外投入 <b>{duration(report.unplanned)}</b>
-          </div>
-          <small>兑现率按已记录的本地计划占比计算。偏差只对比已关联的计划，苹果日历单列。</small>
-        </div>
-      </div>
-      <small className="t-stamp">
-        数据截至 {last < clock.slice(0, 10) ? last + ' 24:00' : clock.slice(0, 16).replace('T', ' ')}
-        （上海时间）
-      </small>
-    </section>
+    </>
   )
 }
 
@@ -725,111 +1000,69 @@ export function TimePage(
     calendarStatus?: ReactNode
     browseDate: (day: string) => void
     returnDate?: string
+    board?: boolean
   },
 ) {
-  const { date, clock, sessions, items, tasks, links, open } = props
-  const [detail, setDetail] = useState<Details>()
-  const [mode, setMode] = useState<'day' | 'week' | 'month'>(props.initialMode ?? 'day')
-  const [unit, setUnit] = useState<'week' | 'month'>(props.initialMode === 'month' ? 'month' : 'week')
+  const [mode, setMode] = useState(props.initialMode ?? 'month')
+  const { date, items, tasks, sessions, open } = props
   const report = useMemo(() => timeReport(sessions, items, period(date, 'day')), [date, sessions, items])
-  const alerts = report.rows.filter((r) => r.invalid || r.overlap)
-  const missing = usePending(report)
-  const day = date === clock.slice(0, 10) ? '今日' : '当日'
-  const { actual, approx, planned, calendar } = report
-  const previous = useMemo(() => {
-    if (actual) return ''
-    let prior = ''
-    for (const s of sessions) {
-      if (s.deleted_at || isRunning(s)) continue
-      const end = s.end_at ? Date.parse(s.end_at) : NaN
-      if (s.start_at && !(end > Date.parse(s.start_at))) continue
-      if (!s.start_at && !(s.duration_minutes && s.duration_minutes > 0)) continue
-      const d = Number.isFinite(end) ? shanghai(end - 1).slice(0, 10) : s.date
-      if (d < date && d > prior) prior = d
+  const inspect: TimeProps['open'] = (editor) => {
+    if (editor.mode === 'time' && editor.session?.focusClock) return startFocus()
+    if (editor.mode === 'agenda' && editor.item.kind === 'plan') {
+      const task = tasks.find((t) => t.id === editor.item.task_id)
+      if (task) return open({ mode: 'task', task })
     }
-    return prior
-  }, [sessions, date, actual])
+    open(editor)
+  }
   return (
     <div className="time-page">
-      <ScheduleBar
-        {...props}
-        mode={mode}
-        setMode={(m) => {
-          setMode(m)
-          if (m !== 'day') setUnit(m)
-        }}
-      />
-      <div className="t-summary summary-strip">
-        <button onClick={() => setDetail({ title: day + '实际投入', rows: report.rows })}>
-          <span>
-            <Clock3 size={15} />
-            {day}已记录
-          </span>
-          <strong>{duration(actual)}</strong>
-          <small>{approx ? '其中估算 ' + duration(approx) : delta(report)}</small>
-        </button>
-        <button onClick={() => setDetail({ title: day + '安排', items: report.within })}>
-          <span>
-            <CalendarClock size={15} />
-            日历安排
-          </span>
-          <strong>{duration(calendar)}</strong>
-          <small>本地计划另计 {duration(planned)}</small>
-        </button>
-        <button onClick={() => setDetail({ title: '待确认时间', backfill: true })}>
-          <span>
-            <AlarmClock size={15} />
-            待确认时间
-          </span>
-          <strong>{missing.length} 段</strong>
-          <small>{alerts.length ? alerts.length + ' 条异常记录' : '已结束但未补记的安排'}</small>
-        </button>
-      </div>
-      {mode === 'day' && (
-        <div className="t-day">
-          <Timeline {...props} report={report} />
-          <div className="t-side">
-            <section className="card">
-              <Distribution
-                title={day + '时间去向'}
-                rows={report.rows}
-                drill={setDetail}
-                previous={
-                  previous && (
-                    <button className="link" onClick={() => props.browseDate(previous)}>
-                      查看上次记录 · {previous}
-                      <ChevronRight />
-                    </button>
-                  )
-                }
-              />
-              {props.returnDate && (
-                <button className="link" onClick={() => props.setDate(props.returnDate!)}>
-                  返回工作日 · {props.returnDate}
-                </button>
-              )}
-            </section>
-            <Review report={report} missing={missing} open={open} drill={setDetail} alerts={alerts} />
-          </div>
-        </div>
-      )}
-      <VerifyTime report={report} date={date} pending={missing} />
-      <Trends {...props} drill={setDetail} unit={unit} setUnit={setUnit} />
-      {detail && (
-        <Modal title={detail.title} onClose={() => setDetail(undefined)}>
-          <Entries
-            tasks={tasks}
-            links={links}
-            all={items}
-            backfill={detail.backfill}
-            rows={detail.backfill ? alerts : detail.rows}
-            items={detail.backfill ? missing : detail.items}
-            open={(editor) => {
-              setDetail(undefined)
-              open(editor)
-            }}
-          />
-        </Modal>
+      {props.board ? (
+        <Analytics {...props} open={inspect} />
+      ) : (
+        <>
+          <ScheduleBar {...props} mode={mode} setMode={setMode} />
+          {mode === 'day' && (
+            <>
+              <Timeline key={date} {...props} report={report} open={inspect} />
+              <section className="card stack t-executions">
+                <div className="between wrap">
+                  <h2>执行情况</h2>
+                  <small>
+                    计划 {duration(report.planned)} · 实际 {duration(report.actual)}
+                  </small>
+                </div>
+                {report.progress
+                  .filter((p) => p.item.kind === 'plan')
+                  .map((p) => {
+                    const plan = p.item as Plan
+                    const task = tasks.find((t) => t.id === plan.task_id)
+                    const first = report.rows.find((r) => r.record.plan_id === plan.id)
+                    const early = first?.record.start_at ? minutes(first.record.start_at, plan.start_at) : 0
+                    return (
+                      <div key={plan.id} className="between wrap t-task-progress">
+                        <button className="link" title={plan.title} onClick={() => inspect(editorFor(plan))}>
+                          {plan.title}
+                        </button>
+                        <small>
+                          {slotName(plan)}{' '}
+                          {early ? (early > 0 ? ' · 提前 ' : ' · 推迟 ') + duration(Math.abs(early)) : ''} ·{' '}
+                          {p.recorded ? '实际 ' + duration(p.spent) : '尚无记录'}
+                        </small>
+                        {task && task.status !== 'completed' && (
+                          <button className="link" onClick={() => startFocus(task, plan)}>
+                            开始专注
+                          </button>
+                        )}
+                      </div>
+                    )
+                  })}
+                {!report.progress.some((p) => p.item.kind === 'plan') && (
+                  <small>在项目中给任务安排时间，即可在这里执行。</small>
+                )}
+              </section>
+            </>
+          )}
+        </>
       )}
     </div>
   )

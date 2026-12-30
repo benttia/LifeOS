@@ -126,8 +126,8 @@ export function timeReport(sessions: Session[], items: Agenda[], range: Range) {
   const bounds = (a: string, b: string) => [Math.max(from, Date.parse(a)), Math.min(until, Date.parse(b))]
   // Round cumulative minutes relative to the original start. Independently
   // rounding two clipped halves would count a one-minute activity twice.
-  const clippedMinutes = (origin: string, left: number, right: number) => {
-    const start = Date.parse(origin)
+  const clippedMinutes = (origin: string, left: number, right: number, offset = 0) => {
+    const start = Date.parse(origin) - offset
     return Math.max(0, Math.round((right - start) / 60000) - Math.round((left - start) / 60000))
   }
   const blockMinutes = (a: Agenda) => {
@@ -168,7 +168,7 @@ export function timeReport(sessions: Session[], items: Agenda[], range: Range) {
         row.overlap = true
         if (owner) owner.overlap = true
       }
-      row.minutes = clippedMinutes(s.start_at, Math.max(frontier, l), r)
+      row.minutes = clippedMinutes(s.start_at, Math.max(frontier, l), r, s.focusOffsetMs)
       if (r > frontier) {
         frontier = r
         owner = row

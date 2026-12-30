@@ -1,0 +1,422 @@
+.vboard {
+  min-width: 0;
+  container-type: inline-size;
+}
+.vboard > .vboard-actions {
+  margin: 0 0 var(--space-2);
+}
+/* Keep save/undo within reach while moving the lower cards. */
+.vboard > .vb-edit-tools {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  background: var(--paper);
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 3px 8px rgb(32 50 42 / 6%);
+  gap: var(--space-2);
+}
+.vb-grid.editing > .vb-cell,
+.vb-grid.editing button {
+  scroll-margin-block: 62px 30px;
+}
+.vb-grid.editing .vb-content > :is(h2:first-child, .vb-heading),
+.vb-grid:not(.editing) > .vb-cell > :is(.vb-handle, .vb-compact-label) {
+  display: none;
+}
+@container (max-width: 650px) {
+  .vb-edit-tools :is(.vb-tools, .vb-history) {
+    gap: 4px;
+  }
+  .vb-edit-tools .btn {
+    padding-inline: 8px;
+  }
+  .vb-grid.editing > .vb-cell,
+  .vb-grid.editing button {
+    scroll-margin-top: 100px;
+  }
+}
+.vb-top-slot:empty {
+  display: none;
+}
+.vb-top-slot {
+  min-width: 0;
+  max-width: 100%;
+}
+.vb-top-slot .vboard-actions {
+  gap: var(--space-2);
+}
+@container pageHeading (min-width:781px) {
+  .heading-content:has(.vb-top-slot) {
+    column-gap: var(--space-3);
+  }
+}
+.vb-tools {
+  margin-inline-start: auto;
+  justify-content: flex-end;
+  max-width: 100%;
+}
+.vb-top-slot .vb-tools {
+  padding-inline-start: var(--space-3);
+  border-inline-start: 1px solid var(--line);
+}
+@container pageHeading (max-width: 966px) {
+  .vb-top-slot[data-page='home'] {
+    flex-basis: 100%;
+  }
+  .vb-top-slot .vb-tools {
+    border: 0;
+    padding: 0;
+  }
+}
+.vb-grid {
+  display: grid;
+  position: relative;
+  isolation: isolate;
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  grid-auto-rows: calc(var(--row-pitch) - var(--grid-gap));
+  gap: var(--grid-gap);
+  align-content: start;
+}
+.vb-grid > .vb-cell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  isolation: isolate;
+  margin: 0;
+  container: boardCell / inline-size;
+  border-radius: var(--radius-lg);
+}
+.vb-grid > .vb-cell.card {
+  padding: var(--space-4);
+}
+.vb-content {
+  flex: auto;
+  min-height: 0;
+  max-width: 100%;
+  overflow: auto;
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+}
+.vb-content > h2:first-child,
+.vb-content > .vb-heading {
+  margin: 0 0 var(--space-2);
+}
+.vb-grid:not(.editing) > .vb-cell:not([data-fixed]) > .vb-content {
+  flex: none;
+  overflow: visible;
+}
+/* Leave auto-height contents at their natural size, with the frame itself
+   extended to the last grid line. This also works when lists shrink. */
+.vb-grid:not(.editing) > .vb-cell.bare {
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.vb-grid:not(.editing) .bare > .vb-content > div[class^='slot-'] > :is(.card, .summary-strip) {
+  margin: 0;
+  border-color: transparent;
+  background: transparent;
+}
+.vb-cell.bare > .vb-content > div[class^='slot-'] {
+  min-width: 0;
+}
+.vb-grid:not(.editing) .vb-cell[data-fixed] > .vb-content > .card:only-child,
+.vb-grid:not(.editing) .bare[data-fixed] > .vb-content > div[class^='slot-'] > .card {
+  min-height: 100%;
+  margin: 0;
+}
+.home .vb-cell.bare .overview.summary-strip {
+  padding-block: var(--space-2);
+}
+.vb-grid.editing {
+  --grid-ink: color-mix(in srgb, var(--sage) 18%, transparent);
+  background-image:
+    linear-gradient(to right, var(--grid-ink) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-ink) 1px, transparent 1px);
+  background-size: calc((100% + var(--grid-gap)) / var(--cols)) var(--row-pitch);
+  background-position: 0 0;
+  background-color: color-mix(in srgb, var(--soft) 34%, transparent);
+  border-radius: var(--radius-lg);
+}
+.vb-grid.editing > .vb-cell {
+  padding: 0 0 var(--space-3);
+  background: var(--paper);
+  border: 1px solid var(--control-line);
+}
+.vb-grid.editing > .vb-cell.moving {
+  opacity: 0.5;
+}
+.vb-grid.editing .vb-content {
+  opacity: 0.76;
+  padding: var(--space-2) var(--space-3);
+  overflow: hidden;
+}
+.vb-grid.editing .vb-content .card {
+  padding: 0;
+  border-color: transparent;
+}
+.vb-ghost {
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+  border: 2px solid var(--sage);
+  background: color-mix(in srgb, var(--soft) 70%, transparent);
+  border-radius: var(--radius-lg);
+  padding: var(--space-2);
+}
+.vb-ghost strong {
+  display: inline-block;
+  max-width: 100%;
+  background: var(--sage);
+  color: white;
+  border-radius: var(--radius);
+  padding: 5px 10px;
+  font-size: var(--control-font-size);
+}
+.vb-handle {
+  cursor: grab;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  background: var(--soft);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  color: var(--accent-strong);
+  user-select: none;
+  touch-action: none;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+.vb-handle:active,
+.vb-handle .vb-grip:active {
+  cursor: grabbing;
+}
+.vb-handle .vb-grip {
+  cursor: grab;
+}
+.vb-handle b {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--control-font-size);
+}
+.vb-size {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--muted);
+  margin-inline-end: var(--space-1);
+}
+.vb-control-group {
+  display: flex;
+  gap: 2px;
+  margin-inline-start: auto;
+}
+.vb-handle button {
+  display: grid;
+  place-items: center;
+  width: var(--control-height);
+  height: var(--control-height);
+  flex: none;
+  padding: 0;
+  border-radius: var(--radius-sm);
+}
+.vb-handle svg {
+  width: var(--control-icon-size);
+  height: var(--control-icon-size);
+}
+.vb-handle button:hover:not(:disabled) {
+  background: var(--paper);
+}
+.vb-control-group button:last-child:hover {
+  color: var(--rose);
+}
+.vb-resize,
+.vb-edge {
+  position: absolute;
+  touch-action: none;
+  z-index: 1;
+}
+.vb-resize {
+  bottom: 0;
+  right: 0;
+  width: var(--control-height);
+  height: var(--control-height);
+  cursor: nwse-resize;
+  border-radius: 0 0 var(--radius-lg) 0;
+}
+.vb-resize::before {
+  content: '';
+  position: absolute;
+  inset: auto 4px 4px auto;
+  width: 16px;
+  height: 16px;
+  background: repeating-linear-gradient(135deg, transparent 0 3px, var(--sage) 3px 5px);
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+  border-bottom-right-radius: var(--radius-sm);
+}
+.vb-edge {
+  display: grid;
+  place-items: center;
+}
+.vb-east {
+  right: 0;
+  width: 12px;
+  top: 32px;
+  bottom: 24px;
+  cursor: ew-resize;
+}
+.vb-south {
+  bottom: -5px;
+  height: 12px;
+  left: 16px;
+  right: 32px;
+  cursor: ns-resize;
+}
+.vb-edge::after {
+  content: '';
+  border-radius: 4px;
+  background: var(--sage);
+}
+.vb-east::after {
+  width: 4px;
+  height: min(32px, 100%);
+}
+.vb-south::after {
+  height: 4px;
+  width: 32px;
+}
+.vb-edge:hover::after {
+  box-shadow: 0 0 0 3px var(--soft);
+}
+.vb-resize:focus-visible {
+  outline-offset: -2px;
+}
+.vboard[data-board='review'] .vb-content > strong {
+  margin: 0 8px;
+  font-size: 20px;
+  color: var(--sage);
+}
+.vboard[data-board='review'] .vb-content > svg {
+  color: var(--muted);
+}
+
+/* Leave native wheel, trackpad and keyboard scrolling intact. Keep normal
+   scrollbars in dialogs, the calendar editor and other non-board pages. */
+html:has(.page-content .vboard),
+.vboard .vb-content,
+.vboard .vb-content :not(dialog, dialog *) {
+  scrollbar-width: none;
+  scrollbar-gutter: auto;
+}
+html:has(.page-content .vboard)::-webkit-scrollbar,
+.vboard .vb-content::-webkit-scrollbar,
+.vboard .vb-content :not(dialog, dialog *)::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+.vb-content :focus-visible,
+.vb-grid :is(.vb-content, .task-list, .agenda-list):focus-visible {
+  outline-offset: -2px;
+}
+.vb-grid > .vb-cell.bare:has(> .vb-content:focus-visible) {
+  outline: 2px solid var(--sage);
+  outline-offset: 2px;
+  border-radius: var(--radius-lg);
+}
+.vb-grid > .vb-cell.bare > .vb-content:focus-visible {
+  outline: none;
+}
+.vb-content :is(.task-list, .agenda-list):focus-visible {
+  border-radius: var(--radius);
+}
+.vb-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
+  gap: var(--space-2);
+}
+.vb-choices .btn {
+  justify-content: start;
+  white-space: normal;
+  text-align: left;
+}
+.vb-choices .btn svg {
+  color: var(--sage);
+}
+.vb-footer {
+  justify-content: flex-end;
+}
+.vb-footer .btn {
+  min-width: 80px;
+}
+@container boardCell (max-width:320px) {
+  .vb-handle .vb-size {
+    display: none;
+  }
+  .vb-handle {
+    gap: 2px;
+    padding-inline: 4px;
+  }
+  .vb-handle .vb-control-group button:nth-child(-n + 2) {
+    display: none;
+  }
+}
+@container boardCell (max-width:265px) {
+  .vb-content > h2:first-child {
+    font-size: 15px;
+  }
+}
+
+.vb-compact-label {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  font-size: var(--control-font-size);
+  text-align: center;
+  margin-block: auto;
+}
+.vb-grid.editing .vb-compact-label + .vb-content,
+.vb-cell:has(> .vb-compact-label) .vb-size {
+  display: none;
+}
+.vb-cell:has(> .vb-compact-label) .vb-handle {
+  cursor: grab;
+}
+.vb-grid.editing .vb-cell[data-rows='3'] {
+  padding-bottom: 4px;
+}
+.vb-grid.editing .vb-cell[data-rows='3'] .vb-east {
+  top: 36px;
+  bottom: 12px;
+}
+.vb-grid.editing .vb-cell[data-rows='3'] .vb-south {
+  left: 32px;
+}
+.vb-grid.editing .vb-cell[data-rows='3'] .vb-resize {
+  bottom: 0;
+}
+.vb-grid.editing .vb-cell[data-rows='3'] .vb-handle {
+  z-index: 1;
+}
+.sp-root .vb-content button.between {
+  min-height: var(--control-height);
+  text-align: left;
+}
+.sp-root .vb-content button.between:hover {
+  color: var(--sage);
+  background: var(--soft);
+}
+
+.vb-grid:not(.editing) .vb-cell.bare > .vb-content {
+  border-radius: inherit;
+}
+.vb-settings .vb-dimensions {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.vb-settings select {
+  min-width: 0;
+}
+.vb-grid.editing .vb-cell.bare .vb-content > div[class^='slot-'] > .card > header:first-child {
+  display: none;
+}

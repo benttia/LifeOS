@@ -7,7 +7,7 @@ export const kindName: Record<Kind, string> = {
   goal: '目标',
   project: '项目',
   habit: '习惯',
-  journal: '日记',
+  journal: '笔记',
   feedback: '反馈',
   report: '报告',
   space: '工作区',

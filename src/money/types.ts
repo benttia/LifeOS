@@ -1,7 +1,10 @@
 import type { Transaction } from '../model'
 
 export type Channel = '微信' | '支付宝'
+export type Book = { id: string; title: string }
 export interface MoneyFields {
+  book_id?: string
+  funding_book_id?: string
   name?: string
   project_id?: string | null
   space_id?: string | null
@@ -34,6 +37,10 @@ export type Budget = { month: string; category: string; amount: number }
 export type Statement = { end: string; due: number; payments: string[]; checked: boolean; verified?: string }
 export type BalanceSnapshot = { date: string; owner: string; assets: number; liabilities: number }
 export type Finance = {
+  accountIds?: string[]
+  reviewedLedgerDates?: Record<string, string>
+  billingEnd?: number
+  dueDay?: number
   accounts?: Account[]
   defaultAccount?: string
   defaultCategory?: string
@@ -44,5 +51,8 @@ export type Finance = {
   snapshots?: BalanceSnapshot[]
 }
 export interface FinanceSettings {
+  activeBookId?: string
+  books?: Book[]
+  bookFinances?: Record<string, Finance>
   finance?: Finance
 }

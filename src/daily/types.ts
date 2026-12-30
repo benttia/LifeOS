@@ -41,6 +41,9 @@ export interface Project extends NamedRecord {
   archived: boolean
   note: string
   milestones: Milestone[]
+  tags?: string[]
+  origin_id?: string
+  formerTitles?: string[]
 }
 export interface HabitLog {
   result: 'completed' | 'missed' | 'partial'
@@ -70,8 +73,47 @@ export interface Journal extends NamedRecord {
   tags: string[]
   status: 'draft' | 'completed'
 }
-export type Repeat = 'none' | 'daily' | 'weekday' | 'weekly' | 'monthly'
+export type Repeat = 'none' | 'daily' | 'weekday' | 'weekly' | 'monthly' | 'yearly' | 'weekdays' | 'interval'
+export type Stop = 'never' | 'until' | 'days' | 'planned' | 'completed'
+export type Reminder = { anchor: 'start' | 'due'; minutes: number }
+export type SeriesRule = {
+  key?: string
+  monthDay?: number
+  completionFrom?: string
+  anchor: string
+  repeat: Repeat
+  weekdays: number[]
+  interval: number
+  stop: Stop
+  until?: string
+  count: number
+  before?: string
+  template: Pick<
+    import('../model').Task,
+    | 'title'
+    | 'project_id'
+    | 'project_ref'
+    | 'area_id'
+    | 'space_id'
+    | 'priority'
+    | 'goal_id'
+    | 'note'
+    | 'subtasks'
+    | 'start_time'
+    | 'planned_minutes'
+    | 'remind'
+    | 'due_date'
+  >
+}
 export interface TaskFields {
+  project_ref?: string
+  start_time?: string | null
+  planned_minutes?: number
+  remind?: Reminder
+  series?: SeriesRule
+  series_id?: string
+  occurrence?: string
+  legacy_habit?: string
   space_id?: string | null
   core_rank?: number | null
   goal_id?: string | null

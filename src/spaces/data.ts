@@ -9,7 +9,7 @@ export const modules: Record<ModuleKey, string> = {
   time: '时间',
   money: '支出',
   habits: '习惯',
-  journal: '日记',
+  journal: '记事本',
 }
 export const variants: Record<
   Variant,

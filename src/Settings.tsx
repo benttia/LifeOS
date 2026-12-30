@@ -249,13 +249,14 @@ export function SettingsPage({
   notify: (msg: string) => void
 }) {
   const { busy, run, error } = useAction()
+  const { isLocked, unlockItem } = useLife()
   const { status, calendars, refresh, pending, restricted, last } = calendar
   const profile = settings.profile || {
     name: '',
     birthday: '',
     shortcuts: true,
     theme: 'sage',
-    reminderPush: false,
+    reminderPush: true,
   }
   function set(patch: Partial<Settings>) {
     change({ ...settings, ...patch })
@@ -312,15 +313,15 @@ export function SettingsPage({
               checked={profile.shortcuts}
               onChange={(e) => set({ profile: { ...profile, shortcuts: e.target.checked } })}
             />
-            启用快捷键　⌘K 搜索　⌘B 记账　⌘J 日记
+            启用快捷键　⌘K 搜索　⌘B 记账　⌘J 记事本
           </label>
           <label className="checkline">
             <input
               type="checkbox"
-              checked={!!profile.reminderPush}
+              checked={profile.reminderPush !== false}
               onChange={(e) => set({ profile: { ...profile, reminderPush: e.target.checked } })}
             />
-            应用运行时，通过系统通知提醒补记时间
+            提醒与通知 · 任务到期和番茄专注使用系统通知
           </label>
         </Block>
         <Block title="生活领域" summary={settings.areas.length + ' 个时间分类'} icon={<Layers />}>
@@ -343,7 +344,13 @@ export function SettingsPage({
           summary={settings.accounts.length + ' 个账户 · 收支分类与账单日'}
           icon={<Wallet />}
         >
-          <Tags label="账户" accounts values={settings.accounts} update={(accounts) => set({ accounts })} />
+          {isLocked('book:personal') ? (
+            <button className="link" disabled={unsaved} onClick={() => unlockItem('book:personal')}>
+              解锁个人账本来编辑账户
+            </button>
+          ) : (
+            <Tags label="账户" accounts values={settings.accounts} update={(accounts) => set({ accounts })} />
+          )}
           <Tags
             label="支出分类"
             values={settings.expenseCategories}
@@ -449,24 +456,6 @@ export function SettingsPage({
                   </button>
                 </div>
               ))}
-          <div className="between setting-sub">
-            <label className="row">
-              <input
-                type="checkbox"
-                checked={!!settings.reminder}
-                onChange={(e) => set({ reminder: e.target.checked ? '22:00' : '' })}
-              />
-              应用内补记提醒
-            </label>
-            {settings.reminder && (
-              <input
-                aria-label="提醒时间"
-                type="time"
-                value={settings.reminder}
-                onChange={(e) => set({ reminder: e.target.value })}
-              />
-            )}
-          </div>
         </Block>
         <Block title="本地资料库" icon={<Database />}>
           <code>{lib.snapshot!.root}</code>
@@ -490,6 +479,18 @@ export function SettingsPage({
               >
                 <ArchiveRestore />
                 查看备份
+              </button>
+              <button
+                className="btn"
+                disabled={busy || unsaved}
+                onClick={() =>
+                  run(async () => {
+                    const path = await command<string | null>('recover_copy')
+                    if (path) notify('已恢复到 ' + path + '，可选择该文件夹打开。')
+                  })
+                }
+              >
+                恢复到空文件夹
               </button>
               <button
                 className="btn"

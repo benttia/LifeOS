@@ -9,13 +9,11 @@ import {
   LayoutDashboard,
   Leaf,
   ListChecks,
-  LockKeyhole,
   Menu,
-  MessageSquarePlus,
   PanelsTopLeft,
   Search,
   Settings2,
-  Sprout,
+  NotebookPen,
   Wallet,
   type LucideIcon,
 } from 'lucide-react'
@@ -23,46 +21,49 @@ import { type Page, useLife } from './life'
 import { type Library, desktop } from './library'
 import { addDays, moveMonth, period, today } from './model'
 import { type Space, spaceIcons } from './spaces'
-import { useAccess } from './system/Access'
 import { days } from './time'
 import { calendarActivity } from './daily/calendarActivity'
 import { Modal } from './ui'
+import { UpdateBadge } from './system/Updates'
 import './navigation.css'
 
 export const pageNames: Record<Page, string> = {
   home: '今日工作台',
-  tasks: '任务管理',
-  projects: '全部项目',
-  time: '时间管理',
-  money: '金钱管理',
-  family: '家庭资产',
+  tasks: '任务看板',
+  projects: '项目管理',
+  time: '时间安排',
+  timeBoard: '时间去向',
+  privacy: '隐私与密码',
+  money: '财务看板',
+  family: '记账与流水',
   goals: '目标管理',
   habits: '习惯追踪',
-  journal: '日记与复盘',
+  journal: '记事本',
   reports: '综合报告',
   settings: '偏好与数据',
   spaces: '工作区管理',
   assistant: 'AI 账户与助手',
-  system: '帮助与反馈',
+  system: '关于 LifeOS',
   space: '我的工作区',
 }
 
 type Section = { title: string; icon: LucideIcon; pages: Page[] }
 const primary: Section[] = [
   { title: pageNames.home, icon: LayoutDashboard, pages: ['home'] },
-  { title: '任务与项目', icon: ListChecks, pages: ['tasks', 'projects'] },
-  { title: pageNames.time, icon: Clock3, pages: ['time'] },
+  { title: '项目与任务', icon: ListChecks, pages: ['tasks', 'projects'] },
+  { title: '时间管理', icon: Clock3, pages: ['timeBoard', 'time'] },
   { title: '财务管理', icon: Wallet, pages: ['money', 'family'] },
-  { title: '成长与复盘', icon: Sprout, pages: ['goals', 'habits', 'journal', 'reports'] },
+  { title: '记事本', icon: NotebookPen, pages: ['journal'] },
 ]
 const preferences: Section = {
   title: '全局设置',
   icon: Settings2,
-  pages: ['settings', 'spaces', 'assistant', 'system'],
+  pages: ['settings', 'spaces', 'privacy', 'assistant', 'system'],
 }
 
 const workspace: Section = { title: pageNames.space, icon: PanelsTopLeft, pages: ['space'] }
 export function sectionFor(page: Page): Section {
+  if (page === 'reports') return { title: '综合复盘', icon: LayoutDashboard, pages: ['reports'] }
   if (page === 'space') return workspace
   return primary.find((section) => section.pages.includes(page)) ?? preferences
 }
@@ -173,13 +174,10 @@ type SidebarProps = {
   lib: Library
   spaces: Space[]
   onSearch: () => void
-  onFeedback: () => void
-  hasFeedback: boolean
   selectDay: (day: string) => void
 }
-export function Sidebar({ page, lib, spaces, onSearch, onFeedback, hasFeedback, selectDay }: SidebarProps) {
+export function Sidebar({ page, lib, spaces, onSearch, selectDay }: SidebarProps) {
   const { date, spaceId, navigate, settings } = useLife()
-  const access = useAccess()
   const [drawer, showDrawer] = useState(false)
   const [calendar, showCalendar] = useState(false)
   const [collapsed, collapse] = useState(false)
@@ -262,16 +260,6 @@ export function Sidebar({ page, lib, spaces, onSearch, onFeedback, hasFeedback, 
             <Menu />
           </button>
           <Brand />
-          {access.state.enabled && (
-            <button
-              className="icon-btn"
-              title="锁定 LifeOS · ⌘L"
-              aria-label="锁定 LifeOS"
-              onClick={access.lock}
-            >
-              <LockKeyhole />
-            </button>
-          )}
         </div>
         <button
           className="search-trigger"
@@ -296,6 +284,7 @@ export function Sidebar({ page, lib, spaces, onSearch, onFeedback, hasFeedback, 
               <Settings2 />
               全局设置
             </button>
+            <UpdateBadge />
             <button
               className="icon-btn"
               title="日历速览"
@@ -304,15 +293,6 @@ export function Sidebar({ page, lib, spaces, onSearch, onFeedback, hasFeedback, 
               onClick={() => showCalendar(true)}
             >
               <CalendarDays />
-            </button>
-            <button
-              className="icon-btn"
-              aria-label="快速反馈"
-              title={hasFeedback ? '继续填写反馈' : '快速反馈'}
-              onClick={onFeedback}
-            >
-              <MessageSquarePlus />
-              {hasFeedback && <i className="feedback-dot" aria-label="草稿" />}
             </button>
           </div>
           <div className="side-foot">

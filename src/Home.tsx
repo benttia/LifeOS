@@ -9,7 +9,6 @@ import {
   Pin,
   ChevronRight,
   CircleDashed,
-  Clock3,
   CornerDownLeft,
   ListChecks,
   NotebookPen,
@@ -38,13 +37,15 @@ import {
   type Session,
 } from './model'
 import { FamilyCard, MoneySummary } from './money'
-import { FocusCard, HabitCard, ClosingCard } from './daily'
+import { ProjectSummary, RepeatSummary } from './daily/TaskBoard'
+import { FocusCard } from './Focus'
 import { CardLayout, hasTaskPriorities } from './system/home'
+import { CardMenu } from './desktop'
 import { todayRows } from './desktop/cards'
 import type { MoneyProps } from './money/editor'
 import { allDay, groups, taskTime, timeReport, type Agenda } from './time'
 import { useAction } from './ui'
-import { agendaVisible, pinnedTasks, reviewableAgenda, spaceVisible, taskRank } from './daily/rules'
+import { agendaVisible, pinnedTasks, spaceVisible, taskRank } from './daily/rules'
 import {
   taskGroups,
   taskPageSize,
@@ -227,7 +228,7 @@ export function Home({
   running,
   clock,
 }: Props) {
-  const { records, busy: saving, settings } = useLife()
+  const { records, busy: saving, settings, startFocus } = useLife()
   const combined = hasTaskPriorities(settings)
   const [filter, setFilter] = useState<{ date: string; view: TaskView; limit?: number }>()
   const [move, setMove] = useState<{ before: Task; to: string; fromView: string }>()
@@ -267,8 +268,8 @@ export function Home({
       setMove(undefined)
     })
   const day = timeReport(sessions, items, period(date, 'day'))
-  const pending = new Set(day.missing.filter((a) => reviewableAgenda(a, records, clock)))
-  const schedule = [...day.within].sort((a, b) => Number(pending.has(b)) - Number(pending.has(a)))
+
+  const schedule = day.within
   const current = date === today()
   const groupsByDate = taskGroups(records, tasks, date, today())
   const { prior } = groupsByDate
@@ -302,7 +303,6 @@ export function Home({
     .join(' · ')
   const time = () => navigate('time')
   const calendarLinked = !!money.settings.calendarIds.length
-  const openTime = (t: Task) => open({ mode: 'time', type: 'approximate', task: t })
   const title = current ? '今日' : '当日'
   const next = current
     ? day.within.find(
@@ -319,6 +319,7 @@ export function Home({
     const related = items.find((i) => i.task_id === t.id)
     const spent = taskTime(t, day.rows, items, links)
     const detail = [
+      related ? hm(related.start_at) : t.start_time,
       t.due_date && deadlineIds.has(t.id)
         ? t.due_date === date
           ? '今天截止'
@@ -334,7 +335,7 @@ export function Home({
       t.area_id,
       t.project_id,
       spent > 0 ? '已记 ' + duration(spent) : null,
-      related ? (related.title === t.title ? '已关联日程' : '关联 · ' + related.title) : null,
+      related && related.title !== t.title ? '关联 · ' + related.title : null,
     ]
       .filter(Boolean)
       .join(' · ')
@@ -380,20 +381,12 @@ export function Home({
                 <CalendarArrowUp />
               </button>
             )}
-            <button
-              className="icon-btn"
-              aria-label={'补记耗时 · ' + t.title}
-              title="补记耗时"
-              onClick={() => openTime(t)}
-            >
-              <Clock3 />
-            </button>
             {!running && !done && (
               <button
                 className="icon-btn"
-                aria-label={'开始计时 · ' + t.title}
-                title="现在开始计时"
-                onClick={() => open({ mode: 'time', type: 'timer', task: t })}
+                aria-label={'开始专注 · ' + t.title}
+                title="现在开始专注"
+                onClick={() => startFocus(t, related?.kind === 'plan' ? related : undefined)}
               >
                 <Timer />
               </button>
@@ -407,9 +400,9 @@ export function Home({
     <div className="home">
       <CardLayout
         parts={{
-          focus: <FocusCard goalsOnly={combined} />,
-          habits: <HabitCard />,
-          closing: <ClosingCard />,
+          focus: <ProjectSummary />,
+          habits: <RepeatSummary />,
+          pomodoro: <FocusCard />,
           family: <FamilyCard />,
           overview: (
             <div className="overview summary-strip">
@@ -466,7 +459,7 @@ export function Home({
                       ? '含估算 ' + duration(day.approx)
                       : ''
                 }
-                action={time}
+                action={() => navigate('timeBoard')}
               />
             </div>
           ),
@@ -476,51 +469,55 @@ export function Home({
                 <h2>
                   <ListChecks />
                   {view ? labels[view] + ' · ' + listed.length : title + '事项'}
+                  {!view && listed.length > 5 && <small className="home-count">{listed.length}</small>}
                 </h2>
-                {view ? (
-                  <div className="row wrap">
-                    {!!listed.length && (
-                      <button
-                        className="link"
-                        disabled={busy}
-                        onClick={() => navigate('tasks', '', taskViewFocus(view))}
-                      >
-                        批量整理
-                      </button>
-                    )}
-                    <button className="link" onClick={() => setFilter(undefined)}>
-                      返回当日
-                      <ChevronRight />
-                    </button>
-                  </div>
-                ) : prior.length || deadlines.length ? (
-                  <div className="row wrap">
-                    {(['due', 'late'] as const).map(
-                      (key) =>
-                        current &&
-                        groupsByDate[key].length > 0 && (
-                          <button
-                            className={'badge task-alert ' + key}
-                            key={key}
-                            onClick={() => setFilter({ date, view: key })}
-                          >
-                            {labels[key]} {groupsByDate[key].length}
-                          </button>
-                        ),
-                    )}
-                    {prior.length > 0 && (
-                      <button className="link" onClick={() => setFilter({ date, view: 'prior' })}>
-                        以前未完成 · {prior.length}
+                <div className="home-card-actions row">
+                  {view ? (
+                    <div className="row wrap">
+                      {!!listed.length && (
+                        <button
+                          className="link"
+                          disabled={busy}
+                          onClick={() => navigate('tasks', '', taskViewFocus(view))}
+                        >
+                          批量整理
+                        </button>
+                      )}
+                      <button className="link" onClick={() => setFilter(undefined)}>
+                        返回当日
                         <ChevronRight />
                       </button>
-                    )}
-                  </div>
-                ) : (
-                  <button className="link" onClick={() => navigate('tasks')}>
-                    管理任务
-                    <ChevronRight />
-                  </button>
-                )}
+                    </div>
+                  ) : prior.length || deadlines.length ? (
+                    <div className="row wrap">
+                      {(['due', 'late'] as const).map(
+                        (key) =>
+                          current &&
+                          groupsByDate[key].length > 0 && (
+                            <button
+                              className={'badge task-alert ' + key}
+                              key={key}
+                              onClick={() => setFilter({ date, view: key })}
+                            >
+                              {labels[key]} {groupsByDate[key].length}
+                            </button>
+                          ),
+                      )}
+                      {prior.length > 0 && (
+                        <button className="link" onClick={() => setFilter({ date, view: 'prior' })}>
+                          以前未完成 · {prior.length}
+                          <ChevronRight />
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <button className="link" onClick={() => navigate('tasks')}>
+                      管理任务
+                      <ChevronRight />
+                    </button>
+                  )}
+                  <CardMenu slot="tasks" />
+                </div>
               </header>
               <form
                 className="quick-add"
@@ -547,6 +544,7 @@ export function Home({
                 <button
                   className="icon-btn"
                   aria-label="添加事项"
+                  title="添加事项（回车）"
                   type="submit"
                   disabled={busy || !input.trim()}
                 >
@@ -608,7 +606,12 @@ export function Home({
                   {history ? '没有遗留事项' : '输入标题，按回车就能记下。'}
                 </div>
               )}
-              <div className="task-list" key={date + (view || '')}>
+              <div
+                className="task-list"
+                role="group"
+                aria-label={title + '事项列表'}
+                key={date + (view || '')}
+              >
                 {priority.length > 0 && (
                   <div className="priority-tasks" role="group" aria-label="核心任务">
                     {priority.map(taskRow)}
@@ -633,12 +636,14 @@ export function Home({
               <header className="between">
                 <h2>
                   <CalendarDays />
-                  {title}日程
+                  {title}日程{schedule.length > 3 && <small className="home-count">{schedule.length}</small>}
                 </h2>
-                <button className="link" onClick={() => open({ mode: 'time', type: 'plan' })}>
-                  <Plus />
-                  添加计划
-                </button>
+                <div className="home-card-actions row">
+                  <button className="link" onClick={() => navigate('time')}>
+                    时间安排
+                  </button>
+                  <CardMenu slot="agenda" />
+                </div>
               </header>
               {day.within.length === 0 ? (
                 <div className="quiet">
@@ -646,7 +651,7 @@ export function Home({
                   这一天没有日程安排
                 </div>
               ) : (
-                <div className="agenda-list">
+                <div className="agenda-list" role="group" aria-label={title + '日程列表'}>
                   {schedule.map((a) => {
                     const actual = day.progress.find((p) => p.item.id === a.id && p.recorded)
                     const start = shanghai(Date.parse(a.start_at)),
@@ -661,7 +666,11 @@ export function Home({
                     return (
                       <button
                         key={a.id}
-                        onClick={() => open({ mode: 'agenda', item: a })}
+                        onClick={() => {
+                          const task = tasks.find((t) => t.id === a.task_id)
+                          if (task) open({ mode: 'task', task })
+                          else navigate('time')
+                        }}
                         title={a.title}
                         className={'agenda-line ' + (clock >= start && clock < end ? 'ongoing' : '')}
                       >
@@ -672,7 +681,6 @@ export function Home({
                             {a === next && (
                               <span className="next-up">{clock >= start ? '进行中' : '接下来'} · </span>
                             )}
-                            {pending.has(a) && <span className="agenda-unlogged">待补记 · </span>}
                             {actual && actual.spent > 0 ? '已记 ' + duration(actual.spent) + ' · ' : ''}
                             {cal?.title || '本地计划'} · {a.area_id || '待分类'}
                             {a.task_id ? ' · 已关联' : ''}
@@ -704,10 +712,13 @@ export function Home({
                   <AlignLeft />
                   时间去向
                 </h2>
-                <button className="link" onClick={time}>
-                  查看明细
-                  <ChevronRight />
-                </button>
+                <div className="home-card-actions row">
+                  <button className="link" onClick={() => navigate('timeBoard')}>
+                    查看明细
+                    <ChevronRight />
+                  </button>
+                  <CardMenu slot="activity" />
+                </div>
               </header>
               {grouped.length ? (
                 <div className="time-share">

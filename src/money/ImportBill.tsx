@@ -8,10 +8,22 @@ import { occurredDay, refunded, totals, types, yuan } from './finance'
 import { PurchasePicker, purchaseOptions } from './PurchasePicker'
 import { displayAccount, enabled } from './household'
 import type { Channel } from './types'
+import { BookPicker, useBookRoot, useBookScope } from './BookScope'
+import { currentBook, bookName } from './books'
 
 const pageSize = 12
-export function ImportBill({ close, done }: { close: () => void; done: (ids: Set<string>) => void }) {
-  const { settings, records, save, notify, spaceId } = useLife()
+export function ImportBill({
+  close,
+  done,
+}: {
+  close: () => void
+  done: (ids: Set<string>, book: string) => void
+}) {
+  const life = useLife()
+  const root = useBookRoot()
+  const [book, chooseBook] = useState(() => currentBook(life.settings))
+  const [changeTo, askChange] = useState('')
+  const { settings, records, save, notify, spaceId } = useBookScope(book)
   const existing = useMemo(() => active(records, 'transaction'), [records])
   const accounts = enabled(settings)
   const defaultAccount = settings.finance?.defaultAccount
@@ -82,8 +94,15 @@ export function ImportBill({ close, done }: { close: () => void; done: (ids: Set
     }
     if (!incoming.length) throw Error('请先选择要导入的流水。')
     await save(...incoming)
-    done(new Set(incoming.map((t) => t.id)))
-    notify('已写入 ' + incoming.length + ' 笔，跳过 ' + (rows.length - incoming.length) + ' 笔')
+    done(new Set(incoming.map((t) => t.id)), book)
+    notify(
+      bookName(settings, book) +
+        '已写入 ' +
+        incoming.length +
+        ' 笔，跳过 ' +
+        (rows.length - incoming.length) +
+        ' 笔',
+    )
   }
 
   function update(row: ImportRow, patch: Partial<Transaction>, selected = row.selected) {
@@ -100,6 +119,14 @@ export function ImportBill({ close, done }: { close: () => void; done: (ids: Set
       ),
     )
   }
+  if (root.isLocked('book:' + book))
+    return (
+      <Modal title="账本已锁定" onClose={close}>
+        <button className="btn" onClick={close}>
+          关闭导入
+        </button>
+      </Modal>
+    )
   return (
     <Modal
       title="导入账单"
@@ -108,6 +135,44 @@ export function ImportBill({ close, done }: { close: () => void; done: (ids: Set
       }}
     >
       <div className="stack m-import">
+        <BookPicker
+          label="导入账本"
+          id={book}
+          disabled={action.busy}
+          select={(id) => {
+            if (book === id) return
+            if (rows.length) {
+              askChange(id)
+              return
+            }
+            chooseBook(id)
+            setRows([])
+            setFilename('')
+          }}
+        />
+        {changeTo && (
+          <Modal title="更改导入账本" onClose={() => askChange('')}>
+            <div className="stack">
+              <p>切换到{bookName(settings, changeTo)}会清空预览和修改，需要重新选择账单文件。</p>
+              <div className="m-form-actions">
+                <button className="btn" onClick={() => askChange('')}>
+                  保留预览
+                </button>
+                <button
+                  className="btn primary"
+                  onClick={() => {
+                    chooseBook(changeTo)
+                    askChange('')
+                    setRows([])
+                    setFilename('')
+                  }}
+                >
+                  切换账本
+                </button>
+              </div>
+            </div>
+          </Modal>
+        )}
         <div className="m-toolbar">
           <div className="m-segments">
             {channels.map((c) => (

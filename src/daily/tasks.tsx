@@ -27,8 +27,8 @@ import {
   spaceVisible,
   taskRank,
 } from './rules'
-import { Checklist, DailyEmpty, Deadline, GoalField, SearchBox, useLocate, useRevealCreated } from './shared'
-import type { TaskFields } from './types'
+import { DailyEmpty, Deadline, SearchBox, useLocate, useRevealCreated } from './shared'
+import { TaskBoard } from './TaskBoard'
 import {
   completedOrder,
   taskGroups,
@@ -39,91 +39,6 @@ import {
   taskSchedule,
 } from './taskViews'
 
-export function TaskDetails({
-  fields,
-  update,
-  day,
-}: {
-  fields: TaskFields
-  update: (f: TaskFields) => void
-  day: string
-}) {
-  const change = (v: TaskFields) => update({ ...fields, ...v })
-  return (
-    <div className="dy-task-fields fields">
-      <div className="form-grid">
-        <label>
-          优先级
-          <select
-            value={fields.priority || 'normal'}
-            onChange={(e) => change({ priority: e.target.value as TaskFields['priority'] })}
-          >
-            {Object.entries(priorities).map(([id, name]) => (
-              <option key={id} value={id}>
-                {name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          截止日期
-          <input
-            type="date"
-            value={fields.due_date || ''}
-            onChange={(e) => change({ due_date: e.target.value || null })}
-          />
-        </label>
-        <GoalField value={fields.goal_id} onChange={(goal_id) => change({ goal_id })} />
-        <label>
-          重复规则
-          <select
-            value={fields.repeat || 'none'}
-            onChange={(e) => change({ repeat: e.target.value as TaskFields['repeat'] })}
-          >
-            {Object.entries(repeatNames).map(([id, name]) => (
-              <option key={id} value={id}>
-                {name}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      {fields.repeat && fields.repeat !== 'none' && (
-        <small className="muted">完成后按原计划生成下一项，截止日期一并顺延。重新打开不会再生成一项。</small>
-      )}
-      <label className="dy-checkbox">
-        <input
-          type="checkbox"
-          checked={!!day && !!fields.core_rank}
-          disabled={!day}
-          onChange={(e) => change({ core_rank: e.target.checked ? 1 : null })}
-        />
-        设为当日核心任务（最多 3 件）
-      </label>
-      <Checklist name="子任务" rows={fields.subtasks || []} onChange={(subtasks) => change({ subtasks })} />
-    </div>
-  )
-}
-export function taskExtras(t?: Task): TaskFields {
-  return {
-    priority: t?.priority,
-    due_date: t?.due_date,
-    repeat: t?.repeat,
-    core_rank: t?.core_rank,
-    subtasks: t?.subtasks,
-    goal_id: t?.goal_id,
-  }
-}
-export function validatedExtras(t: Task, fields: TaskFields, day: string, records: Entry[], space: string) {
-  if (fields.subtasks?.some((s) => !s.title.trim())) throw Error('请填写子任务名称。')
-  const keepPin = t.core_rank && day === t.planned_date && space === (t.space_id || '')
-  if (!keepPin && day && fields.core_rank && !spaceVisible(records, space, 'tasks'))
-    throw Error('请先启用所属工作区的任务功能。')
-  const core_rank =
-    day && fields.core_rank ? (keepPin ? t.core_rank : taskRank(records, t.id, day, fields.core_rank)) : null
-  if (day && fields.core_rank && !core_rank) throw Error('这一天已有 3 件核心任务，请先取消一件的置顶。')
-  return { ...fields, core_rank, monthly_day: t.planned_date === day ? t.monthly_day : undefined }
-}
 export function accumulated(records: Entry[], items: Agenda[]) {
   const sessions = active(records, 'session')
   const links = active(records, 'link')
@@ -175,7 +90,7 @@ function TaskLine({
   selected: boolean
   onSelect: () => void
 }) {
-  const { records, save, open, notify, busy, spaceId, navigate } = useLife()
+  const { records, save, open, notify, busy, spaceId, navigate, startFocus } = useLife()
   const owner = t.space_id ? active(records, 'space').find((s) => s.id === t.space_id) : undefined
   const linked = owner?.enabled && isStudio(owner) ? owner : undefined
   const related = linked?.entries?.filter((n) => !n.deleted_at && workEntries(n).includes(t.id))
@@ -196,6 +111,7 @@ function TaskLine({
   const detail = [
     owner && !owner.enabled ? owner.title + '（已停用）' : null,
     t.status === 'in_progress' ? '进行中' : null,
+    t.start_time,
     t.area_id,
     t.project_id,
     goalTitle,
@@ -257,15 +173,15 @@ function TaskLine({
             {showTime && (
               <button
                 className="icon-btn"
-                title="补记耗时"
-                aria-label={'补记耗时 · ' + t.title}
-                onClick={() => open({ mode: 'time', type: 'approximate', task: t })}
+                title="开始专注"
+                aria-label={'开始专注 · ' + t.title}
+                onClick={() => startFocus(t)}
               >
                 <Clock3 />
               </button>
             )}
             <button
-              className="icon-btn"
+              className="icon-btn task-trash"
               title="移动到回收站"
               aria-label={'移至回收站 · ' + t.title}
               disabled={busy}
@@ -355,6 +271,7 @@ export function TasksPage({
   updateDraft: (key: string, text: string) => void
 }) {
   const { date, setDate, spaceId, records, items, open, save, notify, focusId, busy } = useLife()
+  const [list, showList] = useState(!!focusId)
   const trackCreated = useRevealCreated('tasks')
   const [view, setView] = useState<string>(() => {
     const record = records.find((r) => r.id === focusId)
@@ -416,6 +333,7 @@ export function TasksPage({
         deadline && deadline.slice(0, 4) === current.slice(0, 4) ? md(deadline) : '',
         t.completed_at?.slice(0, 10),
         t.note,
+        t.start_time,
         t.area_id,
         t.project_id,
         goalTitles.get(t.goal_id || ''),
@@ -514,8 +432,15 @@ export function TasksPage({
       setBulk([])
     })
   }
+  if (!list) return <TaskBoard show={() => showList(true)} />
   return (
-    <div className="dy stack dy-page-layout">
+    <div className="dy stack dy-page-layout task-list-page">
+      <div className="between task-list-heading">
+        <button className="link" onClick={() => showList(false)}>
+          <ChevronLeft /> 返回任务看板
+        </button>
+        <h2>任务清单</h2>
+      </div>
       <PageToolbar
         start={
           <>

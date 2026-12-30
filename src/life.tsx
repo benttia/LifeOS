@@ -1,3 +1,5 @@
+import type { PrivacyControls } from './system/Access'
+import type { startFocus } from './Focus'
 import { createContext, useContext } from 'react'
 import type { Entry, Save, Settings, Session, Transaction } from './model'
 import type { Agenda } from './time'
@@ -7,6 +9,8 @@ import { desktop, command } from './library'
 export type Page =
   | 'home'
   | 'time'
+  | 'timeBoard'
+  | 'privacy'
   | 'money'
   | 'settings'
   | 'goals'
@@ -21,7 +25,8 @@ export type Page =
   | 'assistant'
   | 'system'
 export type MoneyEdit = { mode: 'money'; record?: Transaction; refund?: boolean }
-export type Context = {
+export type Context = PrivacyControls & {
+  startFocus: typeof startFocus
   records: Entry[]
   save: Save
   settings: Settings

@@ -116,7 +116,8 @@ export function NativeWidgetBridge({
       if (route === 'studio') {
         const s = studios(records)[0]
         jump(s ? 'space' : 'spaces', s?.id || '', '')
-      } else if (route === 'time' || route === 'habits') jump(route, '', '')
+      } else if (route === 'time') jump('time', '', '')
+      else if (route === 'habits') jump('tasks', '', '')
       else jump('tasks', '', '@tasks:' + route)
     }
     const listener = getCurrentWindow().listen('widget-destination', () => void open().catch(() => {}))

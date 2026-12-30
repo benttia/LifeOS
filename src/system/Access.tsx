@@ -1,352 +1,386 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Fingerprint, LockKeyhole, ShieldCheck } from 'lucide-react'
-import { command, desktop, reason } from '../library'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { Library } from '../library'
+import { active, now, type Settings, type Save } from '../model'
+import { useLife } from '../life'
 import { Modal, useAction } from '../ui'
+import { listBooks } from '../money/books'
+import {
+  ancestors,
+  decode,
+  encode,
+  folders,
+  provision,
+  rewrite,
+  verify,
+  visibleRows,
+  type Opened,
+} from '../privacy'
 
-type LockState = { enabled: boolean; idle: number; biometric: boolean }
-type Action = 'create' | 'change' | 'unlock' | 'reveal' | 'reset'
-type Access = {
-  locked: boolean
-  state: LockState
-  lock: () => void
-  configure: () => void
-  revealed: boolean
-  reveal: () => void
-  hide: () => void
-}
-const AccessContext = createContext<Access | null>(null)
-export const useAccess = () => useContext(AccessContext)!
-const access = (action: string, parameters = {}) => command<LockState>('app_access', { action, parameters })
-const labels = {
-  create: '设置应用密码',
-  change: '管理应用密码',
-  unlock: '解锁 LifeOS',
-  reveal: '查看家庭资产',
-  reset: '重设应用密码',
-}
+export const useAccess = () => ({ locked: false })
+type Dialog = { action: 'create' | 'change' | 'unlock' | 'toggle'; id: string; done?: () => void }
+type Unlocked = { key: CryptoKey; scope: Set<string>; opened: Opened; salt: string }
+export function usePrivacy(lib: Library, def: Settings) {
+  const raw = lib.snapshot!
+  const prefs = active(raw.records, 'settings')[0] || def
+  const policy = prefs.protection
+  const [session, setSession] = useState<Unlocked>()
+  // After an external reload or restore, stale cleartext cannot be used to
+  // reconstruct an updated encrypted ledger configuration.
+  const current = useMemo(() => {
+    if (!session || !policy || session.salt !== policy.salt) return
+    for (const id of session.scope) {
+      if (!policy.locks.includes(id)) return
+      if (
+        id.startsWith('book:') &&
+        (!policy.configs[id] || session.opened.get(id)?.iv !== policy.configs[id].iv)
+      )
+        return
+    }
+    for (const row of raw.records) {
+      const box = row.sealed
+      if (box && box.keys.every((k) => session.scope.has(k)) && session.opened.get(row.id)?.iv !== box.iv)
+        return
+    }
+    return session
+  }, [session, policy, raw])
 
-function AccessForm({
-  action,
-  state,
-  finish,
-  cancel,
-  reset,
-  working,
-}: {
-  working: (busy: boolean) => void
-  action: Action
-  state: LockState
-  finish: (s: LockState) => void
-  cancel?: () => void
-  reset: () => void
-}) {
-  const [password, setPassword] = useState('')
-  const [next, setNext] = useState('')
-  const [again, confirm] = useState('')
-  const [idle, setIdle] = useState(state.idle)
-  const [biometric, setBiometric] = useState(state.biometric)
-  const [remove, setRemove] = useState(false)
-  const { run, busy, error } = useAction()
-  const enter = action === 'reveal' || action === 'unlock'
-  const check = (button: 'submit' | 'touch') =>
-    run(async () => {
-      const op = button === 'touch' ? 'biometric' : enter ? 'verify' : remove ? 'remove' : action
-      if (!enter && !remove && next !== again) throw Error('两次输入的新密码不一致')
-      working(true)
-      try {
-        finish(await access(op, { password, next, idle, biometric }))
-      } finally {
-        working(false)
-      }
-    })
-  return (
-    <form
-      className="fields gate-form"
-      onSubmit={(e) => {
-        e.preventDefault()
-        void check('submit')
-      }}
-    >
-      <div className="gate-symbol">
-        <LockKeyhole size={23} />
-      </div>
-      {action === 'reveal' && <p>使用 LifeOS 应用密码查看家庭金额。离开此页或切换窗口后自动隐藏。</p>}
-      {action === 'reset' && <div className="hint">通过这台 Mac 的系统身份验证后可重设应用密码。</div>}
-      {(enter || action === 'change') && (
-        <label>
-          应用密码
-          <input
-            aria-label="应用密码"
-            data-focus
-            type="password"
-            autoComplete="current-password"
-            required
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-        </label>
-      )}
-      {!enter && !remove && (
-        <>
-          <label>
-            新应用密码
-            <input
-              aria-label="新应用密码"
-              type="password"
-              required
-              autoComplete="new-password"
-              minLength={6}
-              maxLength={128}
-              placeholder="至少 6 位"
-              value={next}
-              onChange={(e) => setNext(e.target.value)}
-            />
-          </label>
-          <label>
-            确认应用密码
-            <input
-              aria-label="确认应用密码"
-              type="password"
-              required
-              autoComplete="new-password"
-              value={again}
-              onChange={(e) => confirm(e.target.value)}
-            />
-          </label>
-          <label>
-            闲置后自动锁定
-            <select value={idle} onChange={(e) => setIdle(+e.target.value)}>
-              {[1, 5, 15, 30, 60, 0].map((n) => (
-                <option key={n} value={n}>
-                  {n ? n + ' 分钟' : '不自动锁定'}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="checkline">
-            <input type="checkbox" checked={biometric} onChange={(e) => setBiometric(e.target.checked)} />
-            允许使用这台 Mac 的 Touch ID 解锁
-          </label>
-          <small className="muted">
-            应用锁仅控制 LifeOS 界面。资料库、备份和导出的文件保持明文，仍可从访达或 Obsidian 打开。
-          </small>
-        </>
-      )}
-      {action === 'change' && (
-        <label className="checkline">
-          <input type="checkbox" checked={remove} onChange={(e) => setRemove(e.target.checked)} />
-          关闭应用锁，家庭金额将保持隐藏
-        </label>
-      )}
-      {error}
-      <button className={'btn ' + (remove ? 'destructive' : 'primary')} disabled={busy}>
-        {busy ? '验证中…' : enter ? '解锁' : remove ? '确认关闭应用锁' : '保存密码并解锁'}
-      </button>
-      {enter && state.biometric && (
-        <button type="button" className="btn" disabled={busy} onClick={() => void check('touch')}>
-          <Fingerprint />
-          使用 Touch ID
-        </button>
-      )}
-      <div className="between">
-        {action === 'unlock' && (
-          <button type="button" className="link" disabled={busy} onClick={reset}>
-            忘记密码，使用 Mac 验证
-          </button>
-        )}
-        {cancel && (
-          <button type="button" className="link" disabled={busy} onClick={cancel}>
-            取消
-          </button>
-        )}
-      </div>
-    </form>
+  const [dialog, ask] = useState<Dialog>()
+  const [epoch, reset] = useState(0)
+  const [revealed, show] = useState(false)
+  const [password, pass] = useState(''),
+    [replacement, replace] = useState(''),
+    [confirm, repeat] = useState('')
+  const { busy, error, run } = useAction()
+  const [failure, fail] = useState('')
+  const saving = useRef(false)
+  useEffect(() => {
+    if (session && !current && !saving.current && !lib.busy) {
+      setSession(undefined)
+      reset((v) => v + 1)
+      show(false)
+      close()
+      window.dispatchEvent(new Event('lifeos:lock'))
+    }
+  }, [session, current, lib.busy])
+  const cache = current?.opened
+  const snapshot = useMemo(
+    () => ({ ...raw, records: visibleRows(raw.records, cache || new Map()) }),
+    [raw, cache],
   )
-}
-export function AppGate({ children }: { children: ReactNode }) {
-  const [state, set] = useState<LockState>()
-  const [ready, setReady] = useState(false)
-  const [failed, setFailure] = useState('')
-  const [action, show] = useState<Action>()
-  const [revealed, unmask] = useState(false)
-  const [reasonText, notify] = useState('')
-  const intent = useRef(false)
-  const last = useRef(Date.now())
-  const token = useRef(0)
-  const working = useRef(false)
-  const hide = () => unmask(false)
-  function lock() {
-    if (!state?.enabled) return
-    token.current++
-    intent.current = false
-    hide()
-    show('unlock')
+  const hasLock = (id: string) => !!policy?.locks.includes(id)
+  const isLocked = (id: string) => hasLock(id) && !current?.scope.has(id)
+  const close = () => {
+    ask(undefined)
+    pass('')
+    replace('')
+    repeat('')
+    fail('')
+  }
+  const unlockItem = (id: string, done?: () => void) => {
+    if (!isLocked(id)) {
+      done?.()
+      return
+    }
+    ask({ id, action: 'unlock', done })
+  }
+  const lockItem = (_id?: string) => {
+    if (!current || saving.current || lib.busy) return
+    setSession(undefined)
+    reset((v) => v + 1)
+    show(false)
+    close()
     window.dispatchEvent(new Event('lifeos:lock'))
   }
   useEffect(() => {
-    if (!desktop) {
-      set({ enabled: false, idle: 0, biometric: false })
-      setReady(true)
-      return
-    }
-    access('state')
-      .then((s) => {
-        set(s)
-        if (s.enabled) show('unlock')
-        else setReady(true)
-      })
-      .catch((e) => setFailure(reason(e)))
-  }, [])
-  useEffect(() => {
-    if (!state?.enabled) return
-    const canLock = action !== 'unlock' && action !== 'reset'
-    const check = () => {
-      if (state.idle && canLock && Date.now() - last.current >= state.idle * 60_000) lock()
-    }
+    if (!current || !policy) return
+    let last = Date.now()
     const touch = () => {
-      check()
-      last.current = Date.now()
+      last = Date.now()
     }
-    const sleep = () => {
-      if (document.hidden) {
-        hide()
-        if (canLock) lock()
-      }
+    const tick = () => {
+      if (Date.now() - last >= policy.idle * 60000) lockItem()
     }
-    const timer = setInterval(check, 5000)
-    const events = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'lifeos:desktop-active']
-    events.forEach((e) => window.addEventListener(e, touch, { passive: true }))
-    window.addEventListener('blur', hide)
-    window.addEventListener('focus', check)
-    document.addEventListener('visibilitychange', sleep)
+    const check = () => {
+      tick()
+      touch()
+    }
+    const events = ['pointerdown', 'keydown', 'input', 'wheel']
+    events.forEach((e) => document.addEventListener(e, check, true))
+    const t = setInterval(tick, 1000)
     return () => {
-      clearInterval(timer)
-      events.forEach((e) => window.removeEventListener(e, touch))
-      window.removeEventListener('blur', hide)
-      window.removeEventListener('focus', check)
-      document.removeEventListener('visibilitychange', sleep)
+      clearInterval(t)
+      events.forEach((e) => document.removeEventListener(e, check, true))
     }
-  }, [state, action])
-  if (failed)
-    return (
-      <div className="loading">
-        <LockKeyhole />
-        <p role="alert">{failed}</p>
-        <button className="btn" onClick={() => location.reload()}>
-          重试
-        </button>
-      </div>
-    )
-  if (!state) return <div className="loading">正在打开 LifeOS…</div>
-  const locked = action === 'unlock' || action === 'reset'
-  const request = (finance: boolean) => {
-    if (!desktop) {
-      notify('应用锁与家庭金额仅在桌面版可用。')
-      return
-    }
-    intent.current = finance
-    show(state.enabled ? (finance ? 'reveal' : 'change') : 'create')
-  }
-  const serial = token.current
-  const finish = (s: LockState) => {
-    if (serial !== token.current) {
-      // The app may have locked during a pending password change. Never let
-      // a stale verification expose the previous screen.
-      if (action === 'change') {
-        set(s)
-        if (!s.enabled) show(undefined)
+  }, [current, policy?.idle, lib.busy])
+  const save: Save = async (...edits) => {
+    if (!policy) return lib.save(...edits)
+    if (saving.current) throw Error('上一项更改正在保存。')
+    saving.current = true
+    try {
+      const settings = { ...(active(edits, 'settings')[0] || prefs), protection: policy }
+      for (const edit of edits) {
+        const old = raw.records.find((r) => r.id === edit.id)
+        if (old?.sealed && !old.sealed.keys.every((k) => current?.scope.has(k)))
+          throw Error('请先解锁再操作。')
       }
-      return
-    }
-    last.current = Date.now()
-    set(s)
-    if (s.enabled && document.hidden) {
-      show('unlock')
-      intent.current = false
-      return
-    }
-    show(undefined)
-    setReady(true)
-    unmask(s.enabled && intent.current && document.hasFocus())
-    intent.current = false
-  }
-  const cancel = () => {
-    if (working.current || action === 'unlock') return
-    token.current++
-    if (action === 'reset') {
-      show('unlock')
-      return
-    }
-    if (!locked) {
-      intent.current = false
-      show(undefined)
+      const { out, cache } = await encode(edits, settings, current?.key, current?.scope || new Set())
+      await lib.save(...out)
+      if (current && cache.size) setSession({ ...current, opened: new Map([...current.opened, ...cache]) })
+    } finally {
+      saving.current = false
     }
   }
-  return (
-    <AccessContext.Provider
-      value={{
-        state,
-        locked,
-        lock,
-        configure: () => request(false),
-        revealed,
-        reveal: () => request(true),
-        hide,
-      }}
-    >
-      {ready && (
-        <div className={locked ? 'gate-closed' : undefined} inert={locked}>
-          {children}
-        </div>
-      )}
-      {action && (
-        <Modal key={action} title={labels[action]} onClose={cancel} closeLabel={locked ? '保持锁定' : '关闭'}>
-          <AccessForm
-            working={(v) => {
-              working.current = v
-            }}
-            action={action}
-            state={state}
-            cancel={action === 'unlock' ? undefined : cancel}
-            reset={() => show('reset')}
-            finish={finish}
-          />
-        </Modal>
-      )}
-      {reasonText && (
-        <Modal title="桌面功能" onClose={() => notify('')}>
-          {reasonText}
-        </Modal>
-      )}
-    </AccessContext.Provider>
+  async function submit(d: Dialog) {
+    fail('')
+    const prior = policy ? await verify(password, policy) : undefined
+    if (d.action === 'unlock' && prior && policy) {
+      const scope = new Set(current?.scope)
+      scope.add(d.id)
+      // A protected note can also inherit a folder or source ledger lock.
+      // One password entry is sufficient for this selection.
+      if (d.id.startsWith('note:')) {
+        const row = raw.records.find((r) => r.id === d.id.slice(5))
+        row?.sealed?.keys.forEach((k) => scope.add(k))
+      }
+      if (d.id.startsWith('folder:'))
+        ancestors(prefs, d.id.slice(7))
+          .filter(hasLock)
+          .forEach((k) => scope.add(k))
+      const opened = await decode(raw.records, prior, scope)
+      setSession({ key: prior, scope, opened, salt: policy.salt })
+      close()
+      if (d.done) window.setTimeout(d.done, 0)
+      return
+    }
+    const create = !policy || d.action === 'change'
+    if (create && replacement !== confirm) throw Error('两次输入的二级密码不一致。')
+    const { key, protection } = create
+      ? await provision(replacement, policy)
+      : { key: prior!, protection: { ...policy! } }
+    if (d.id)
+      protection.locks = hasLock(d.id)
+        ? protection.locks.filter((k) => k !== d.id)
+        : [...protection.locks, d.id]
+    const out = await rewrite(raw.records, prefs, prior, key, protection)
+    await lib.save(...out)
+    setSession(undefined)
+    reset((v) => v + 1)
+    close()
+  }
+  const toggleProtection = (id: string) => ask({ id, action: 'toggle' })
+  const setIdle = (idle: number) =>
+    run(async () => {
+      if (policy) await lib.save({ ...prefs, updated_at: now(), protection: { ...policy, idle } })
+    })
+  const lockableNotes = raw.records.flatMap((r) =>
+    r.kind === 'journal' && !r.deleted_at
+      ? [{ id: r.id, folder: r.folder_id || 'daily', date: r.date, gate: r.sealed?.keys.find(isLocked) }]
+      : [],
   )
+  const protectionControls = {
+    hasLock,
+    isLocked,
+    unlockItem,
+    lockItem,
+    toggleProtection,
+    lockableNotes,
+    configurePassword: () => ask({ id: '', action: policy ? 'change' : 'create' }),
+    setIdle,
+    revealed,
+    reveal: () => show(true),
+    hide: () => show(false),
+  }
+  const editing = dialog && (!policy || dialog.action === 'change')
+  const title = !policy
+    ? '设置二级密码'
+    : dialog?.action === 'unlock'
+      ? '输入二级密码'
+      : dialog?.action === 'change'
+        ? '修改二级密码'
+        : hasLock(dialog?.id || '')
+          ? '取消保护'
+          : '启用保护'
+  return {
+    library: { ...lib, snapshot, save },
+    protectionControls,
+    epoch,
+    modal: dialog && (
+      <Modal
+        title={title}
+        onClose={() => {
+          if (!busy) close()
+        }}
+      >
+        <form
+          className="fields"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void run(async () => {
+              try {
+                await submit(dialog)
+              } catch (e) {
+                fail(e instanceof Error ? e.message : String(e))
+              }
+            })
+          }}
+        >
+          {policy && (
+            <label>
+              当前二级密码
+              <input
+                data-focus
+                type="password"
+                autoComplete="current-password"
+                required
+                value={password}
+                onChange={(e) => pass(e.target.value)}
+              />
+            </label>
+          )}
+          {editing && (
+            <>
+              <label>
+                新二级密码
+                <input
+                  data-focus={!policy || undefined}
+                  type="password"
+                  autoComplete="new-password"
+                  minLength={8}
+                  required
+                  value={replacement}
+                  onChange={(e) => replace(e.target.value)}
+                />
+              </label>
+              <label>
+                再次输入
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  required
+                  value={confirm}
+                  onChange={(e) => repeat(e.target.value)}
+                />
+              </label>
+              <p className="hint">
+                所有受保护内容共用此密码。请妥善保存，遗失后无法恢复加密内容。旧快照仍需原密码。
+              </p>
+            </>
+          )}
+          {dialog.action === 'toggle' && !hasLock(dialog.id) && (
+            <p className="muted">
+              加密当前内容及后续更改。原有备份及外部副本不变，请妥善保管。
+              {dialog.id.startsWith('book:') ? '包含金额的综合报告也会受到保护。' : ''}
+            </p>
+          )}
+          {failure && (
+            <p role="alert" className="warning">
+              {failure}
+            </p>
+          )}
+          {error}
+          <button className="btn primary" disabled={busy}>
+            {busy ? '处理中…' : dialog.action === 'unlock' ? '解锁' : '确认'}
+          </button>
+        </form>
+      </Modal>
+    ),
+  }
 }
+export type PrivacyControls = ReturnType<typeof usePrivacy>['protectionControls']
+
 export function LockControls() {
-  const { state, configure, lock } = useAccess()
-  return (
-    <section className="card stack">
-      <h2>
-        <ShieldCheck />
-        应用锁与隐私
-      </h2>
-      <p>
-        家庭净资产默认隐藏，查看时验证应用密码。应用锁不会加密本地资料。
-        {state.enabled
-          ? state.idle
-            ? '闲置 ' + state.idle + ' 分钟自动锁定。'
-            : '已关闭闲置锁定。'
-          : '当前未设置密码。'}
-      </p>
-      <div className="row wrap">
-        <button className="btn" onClick={configure}>
-          {state.enabled ? '管理应用密码' : '设置应用密码'}
-        </button>
-        {state.enabled && (
-          <button className="btn" onClick={lock}>
-            立即锁定
+  const {
+    settings,
+    records,
+    hasLock,
+    isLocked,
+    unlockItem,
+    lockItem,
+    toggleProtection,
+    configurePassword,
+    setIdle,
+    lockableNotes,
+  } = useLife()
+  const p = settings.protection
+  const [q, search] = useState('')
+  const notes = new Map(active(records, 'journal').map((n) => [n.id, n]))
+  function line(id: string, title: string, parent?: string) {
+    return (
+      <div key={id} className="between privacy-item">
+        <label className="checkline">
+          <input
+            type="checkbox"
+            disabled={!!parent && !hasLock(id)}
+            checked={hasLock(id) || !!parent}
+            onChange={() => toggleProtection(id)}
+          />
+          {title}
+          {parent && ' · 继承保护'}
+        </label>
+        {hasLock(id) && (
+          <button className="link" onClick={() => (isLocked(id) ? unlockItem(id) : lockItem(id))}>
+            {isLocked(id) ? '解锁' : '重新锁定'}
           </button>
         )}
       </div>
-    </section>
+    )
+  }
+  return (
+    <div className="stack">
+      <div className="between">
+        <strong>统一二级密码</strong>
+        <button className="btn" onClick={configurePassword}>
+          {p ? '修改密码' : '设置密码'}
+        </button>
+      </div>
+      <p className="muted">LifeOS 打开时无需密码。勾选要保护的内容，锁定后不在搜索或工作台显示正文与金额。</p>
+      {p && (
+        <label className="between privacy-idle">
+          无操作后自动锁定
+          <select value={p.idle} onChange={(e) => setIdle(+e.target.value)}>
+            {[1, 5, 15, 30, 60].map((v) => (
+              <option value={v} key={v}>
+                {v} 分钟
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <div className="privacy-groups">
+        <section>
+          <h3>账本</h3>
+          {listBooks(settings).map((b) => line('book:' + b.id, b.title))}
+        </section>
+        <section>
+          <h3>笔记本</h3>
+          {folders(settings).map((f) =>
+            line('folder:' + f.id, f.title, ancestors(settings, f.id).slice(1).find(hasLock)),
+          )}
+        </section>
+      </div>
+      <section className="privacy-notes">
+        <h3>单篇笔记</h3>
+        <input
+          aria-label="搜索笔记标题或日期"
+          placeholder="搜索笔记标题或日期"
+          value={q}
+          onChange={(e) => search(e.target.value)}
+        />
+        {lockableNotes.map((n) => {
+          const j = notes.get(n.id)
+          const name = n.date + ' · ' + (j?.title || '加密笔记')
+          return (
+            name.includes(q) &&
+            line(
+              'note:' + n.id,
+              name,
+              ancestors(settings, n.folder).find(hasLock) ||
+                (n.gate?.startsWith('book:') ? n.gate : undefined),
+            )
+          )
+        })}
+        <p className="muted">{q ? '没有匹配的笔记' : '还没有笔记'}</p>
+      </section>
+    </div>
   )
 }

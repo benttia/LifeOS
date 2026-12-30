@@ -39,6 +39,74 @@ fn checked(path: PathBuf) -> Result<PathBuf> {
     Ok(path)
 }
 
+// The updater owns these non-blocking locks from the final backup until it
+// commits or aborts. Keep the paths and source revisions independent of the UI.
+pub struct UpdateBackup {
+    data: PathBuf,
+    paths: Vec<PathBuf>,
+    vaults: Vec<(Vault, fs::File, Option<String>)>,
+}
+
+fn update_paths(data: &Path) -> Result<Vec<PathBuf>> {
+    let demo = data.join(DEMO);
+    let mut paths = vec![];
+    if let Some(current) = remembered(&data.join("library.json"))? {
+        paths.push(checked(current)?);
+    }
+    if paths.first() == Some(&demo) {
+        if let Some(previous) = remembered(&data.join("before-demo.json"))?.filter(|p| p != &demo) {
+            paths.push(checked(previous)?);
+        }
+    }
+    // A first visit to the example library need not have a return pointer.
+    if paths.is_empty() || paths.as_slice() == [demo] {
+        let local = data.join("LifeOS Vault");
+        if local.try_exists().map_err(err)? {
+            paths.push(checked(local)?);
+        }
+    }
+    Ok(paths)
+}
+
+pub fn prepare_update(data: &Path, active: Option<&Vault>) -> Result<UpdateBackup> {
+    fs::create_dir_all(data).map_err(err)?;
+    let data = data.canonicalize().map_err(err)?;
+    let paths = update_paths(&data)?;
+    let selected = active.map(|v| v.directory(false)).transpose()?;
+    if selected.is_some() && selected.as_ref() != paths.first() {
+        return Err("当前资料库已切换，请重新打开 LifeOS 后再更新".into());
+    }
+    let mut vaults = Vec::new();
+    for path in &paths {
+        let opened;
+        let vault = match active.filter(|_| selected.as_ref() == Some(path)) {
+            Some(vault) => vault,
+            None => {
+                opened = Vault::open(path.clone(), data.clone())?;
+                &opened
+            }
+        };
+        vaults.push(vault.stage_update()?);
+    }
+    Ok(UpdateBackup {
+        data,
+        paths,
+        vaults,
+    })
+}
+
+impl UpdateBackup {
+    pub fn verify(&self) -> Result<()> {
+        if update_paths(&self.data)? != self.paths {
+            return Err("备份后切换了资料库，请重新检查更新".into());
+        }
+        for (vault, _lock, checkpoint) in &self.vaults {
+            vault.verify_staged_update(checkpoint.as_deref())?;
+        }
+        Ok(())
+    }
+}
+
 pub fn open(
     data: &Path,
     active: &mut Option<Vault>,

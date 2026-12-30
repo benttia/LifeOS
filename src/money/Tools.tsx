@@ -34,6 +34,8 @@ export function Defaults({ close }: { close: () => void }) {
       : settings.expenseCategories[0] || '',
   )
   const [channel, setChannel] = useState(prefs?.defaultChannel || '')
+  const [billingEnd, setBillingEnd] = useState(settings.billingEnd)
+  const [dueDay, setDueDay] = useState(settings.dueDay)
   const action = useAction()
   return (
     <Modal title="记账默认值" onClose={close}>
@@ -43,11 +45,14 @@ export function Defaults({ close }: { close: () => void }) {
           e.preventDefault()
           void action.run(async () => {
             await save(
-              withFinance(settings, {
-                defaultAccount: account,
-                defaultCategory: category,
-                defaultChannel: channel,
-              }),
+              withFinance(
+                { ...settings, billingEnd, dueDay },
+                {
+                  defaultAccount: account,
+                  defaultCategory: category,
+                  defaultChannel: channel,
+                },
+              ),
             )
             close()
             notify('默认值已保存')
@@ -80,6 +85,28 @@ export function Defaults({ close }: { close: () => void }) {
             <option>支付宝</option>
           </select>
         </label>
+        <div className="m-form-grid">
+          <label>
+            信用卡账单日
+            <select value={billingEnd} onChange={(e) => setBillingEnd(Number(e.target.value))}>
+              {Array.from({ length: 28 }, (_, i) => (
+                <option value={i + 1} key={i}>
+                  {i + 1} 日
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            信用卡还款日
+            <select value={dueDay} onChange={(e) => setDueDay(Number(e.target.value))}>
+              {Array.from({ length: 31 }, (_, i) => (
+                <option value={i + 1} key={i}>
+                  {i + 1} 日
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
         {action.error}
         <div className="m-form-actions">
           <button className="btn" type="button" onClick={close}>

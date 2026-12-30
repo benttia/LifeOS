@@ -42,7 +42,7 @@ export function timelineHours(records: TimedItem[], date: string, clock: string)
   return { first: startHour, last: startHour + count }
 }
 
-export const hourHeight = 26
+export const hourHeight = 48
 const minBlock = 20
 
 type Position = {

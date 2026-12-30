@@ -2,6 +2,7 @@ import { unzipSync } from 'fflate'
 import { base, type Settings, type Transaction } from '../model'
 import { occurredDay, posted, toMinor, types } from './finance'
 import { displayAccount } from './household'
+import { bookName } from './books'
 import type { Channel } from './types'
 
 const maxBytes = 16 * 1024 * 1024
@@ -318,6 +319,7 @@ export function prepareImport(rows: ImportRow[], existing: Transaction[], spaceI
         ...tx,
         name,
         account_id: source.account_id,
+        ...(source.funding_book_id ? { funding_book_id: source.funding_book_id } : {}),
         category_id: source.category_id,
         project_id: source.project_id,
         space_id: source.space_id,
@@ -336,7 +338,9 @@ export function csvLedger(list: Transaction[], settings: Settings) {
     r.name,
     r.category_id,
     (r.amount_minor / 100).toFixed(2),
-    displayAccount(settings, r.account_id),
+    r.funding_book_id
+      ? bookName(settings, r.funding_book_id) + '代付'
+      : displayAccount(settings, r.account_id),
     r.target_account_id && displayAccount(settings, r.target_account_id),
     r.channel_id,
     r.merchant,

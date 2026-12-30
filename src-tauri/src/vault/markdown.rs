@@ -91,7 +91,7 @@ impl Shard {
             meta["title"] = json!(format!("{month} {title}"));
         }
         if let Self::Journal(day) = self {
-            meta["date"] = json!(day);
+            meta["date"] = json!(&day[..10]);
             meta["title"] = json!(format!("{day} 日记"));
         }
         let body = format!("\n# {}\n\n", meta["title"].as_str().unwrap_or(title));
@@ -114,7 +114,7 @@ impl Shard {
             "lifeos.journal/v1" => {
                 let d = text(meta, "date")?;
                 day(d)?;
-                Self::Journal(d.into())
+                Self::Journal(journal_key(d, &meta["records"][0])?)
             }
             "lifeos.spaces/v1" => Self::Spaces,
             "lifeos.reviews/v1" => Self::Reviews,
@@ -180,6 +180,15 @@ fn month(v: &Value, field: &str) -> Result<String> {
 }
 
 // Every path is derived from an exhaustive kind match and a parsed date.
+// V1 day files keep their exact path. Standalone notes use a stable,
+// filesystem-safe suffix so two entries can share the same civil day.
+fn journal_key(date: &str, row: &Value) -> Result<String> {
+    if row["note_file"] == true {
+        Ok(format!("{date}-{}", hash(text(row, "id")?)))
+    } else {
+        Ok(date.to_owned())
+    }
+}
 fn locate(v: &Value) -> Result<Shard> {
     let id = text(v, "id")?;
     if id.len() > 2048 || id.chars().any(char::is_control) {
@@ -227,7 +236,7 @@ fn locate(v: &Value) -> Result<Shard> {
                 if !v["tags"].is_array() {
                     return Err("缺少日记标签".into());
                 }
-                Ok(Shard::Journal(d.into()))
+                Ok(Shard::Journal(journal_key(d, v)?))
             } else {
                 text(v, "title")?;
                 Ok(Shard::Reviews)
@@ -318,6 +327,16 @@ fn locate(v: &Value) -> Result<Shard> {
                 return Err("估算记录请填写正整数分钟，并留空起止时间".into());
             }
             Ok(Shard::Time(date[..7].to_owned()))
+        }
+        "transaction" if v["sealed"].is_object() => {
+            text(&v["sealed"], "data")?;
+            text(&v["sealed"], "iv")?;
+            if v["sealed"]["keys"].as_array().is_none_or(|a| a.is_empty())
+                || v.get("amount_minor").is_some()
+            {
+                return Err("加密流水格式不正确".into());
+            }
+            Ok(Shard::Transactions(month(v, "occurred_at")?))
         }
         "transaction" => {
             if !matches!(text(v, "status")?, "posted" | "voided") {

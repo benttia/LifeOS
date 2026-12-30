@@ -1,3 +1,5 @@
+import { bookName, bookOf, currentBook, settingsForBook } from '../money/books'
+import { projectSchedule, virtualRecord } from '../daily/schedule'
 import { PageToolbar } from '../PageLayout'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -14,9 +16,10 @@ import {
   PencilLine,
   Wallet,
 } from 'lucide-react'
-import { active, addDays, base, dayName, duration, hm, moveMonth, newTask, now } from '../model'
+import { active, addDays, base, dayName, duration, moveMonth, newTask, now } from '../model'
 import { useLife, exportText } from '../life'
-import { reviewableAgenda } from '../daily/rules'
+import { Board } from '../Board'
+import { makeNote } from '../Notes'
 import { yuan } from '../money/finance'
 import { reviewState } from '../money/audit'
 import { useAction, Modal } from '../ui'
@@ -153,7 +156,22 @@ export function ReportsPage({
   plans: Record<string, ReviewPlan>
   onPlanChange: (month: string, plan?: ReviewPlan) => void
 }) {
-  const { records, settings, save, notify, date: workday, open, focusId, clock } = useLife()
+  const {
+    records: input,
+    settings: root,
+    save,
+    notify,
+    date: workday,
+    open,
+    focusId,
+    clock,
+    navigate,
+    isLocked,
+    unlockItem,
+  } = useLife()
+  const ledger = currentBook(root)
+  const settings = useMemo(() => settingsForBook(root, ledger), [root, ledger])
+  const locked = isLocked('book:' + ledger)
   const [view, setView] = useState<ReportView>(initial ?? { unit: 'week', anchor: workday, offset: 0 })
   const { unit, anchor, offset, scroll } = view
   const date = reportDate(anchor, unit, offset)
@@ -183,6 +201,22 @@ export function ReportsPage({
   const [selected, select] = useState(focusId)
   const { busy, run, error } = useAction()
   const range = reportPeriod(date, unit)
+  const records = useMemo(() => {
+    const raw = input
+      .filter(
+        (r) =>
+          !virtualRecord(r) &&
+          (r.kind !== 'transaction' || bookOf(r) === ledger) &&
+          (r.kind !== 'report' || (r.report_book_id || 'personal') === ledger) &&
+          (!r.report_book_id || r.report_book_id === ledger),
+      )
+      .map((r) => (r.kind === 'settings' ? settings : r))
+    const previous = reportPeriod(addDays(range.start, -1), unit)
+    return projectSchedule(raw, date, {
+      start: unit === 'month' ? moveMonth(range.start, -2) : previous.start,
+      end: range.end,
+    })
+  }, [input, settings, date, ledger, unit, range.start, range.end])
   const current = useMemo(() => digest(records, reportPeriod(date, unit)), [records, unit, date])
   const prev = useMemo(
     () => digest(records, reportPeriod(addDays(reportPeriod(date, unit).start, -1), unit)),
@@ -197,7 +231,11 @@ export function ReportsPage({
       ),
     [records],
   )
-  const pick = rows.find((r) => r.id === selected)
+  // A global-search result from a different unlocked ledger is opened as
+  // its saved snapshot, without changing which ledger is being reviewed.
+  const pick =
+    rows.find((r) => r.id === selected) ||
+    (selected && selected === focusId ? active(input, 'report').find((r) => r.id === selected) : undefined)
   const title = units[unit] + '报 · ' + rangeName(range)
   const today = clock.slice(0, 10)
   const stamp = useMemo(() => now(), [current, today])
@@ -216,7 +254,18 @@ export function ReportsPage({
   const month = unit === 'month' ? overview : undefined
   const [planPanel, setPlanPanel] = useState<{ key: string; open: boolean }>()
   const annual = unit === 'year'
-  const years = useMemo(() => (annual ? recordYears(records, today) : []), [annual, records, today])
+  const years = useMemo(
+    () =>
+      annual
+        ? recordYears(
+            records.filter(
+              (r) => !virtualRecord(r) && !(r.kind === 'task' && r.legacy_habit && r.status !== 'completed'),
+            ),
+            today,
+          )
+        : [],
+    [annual, records, today],
+  )
   const longPeriod = annual || unit === 'quarter'
   const reviewUnit = longPeriod ? unit : 'month'
   const editable = longPeriod || unit === 'month'
@@ -228,7 +277,7 @@ export function ReportsPage({
         : undefined,
     [longPeriod, annual, records, current.range.start, rows, settings.reviewedLedgerDates, today],
   )
-  const planKey = longPeriod ? unit + '-' + range.start : range.start
+  const planKey = ledger + '/' + (longPeriod ? unit + '-' + range.start : range.start)
   const planLabel = annual ? '明年' : longPeriod ? '下季' : '下月'
   const firstDay = range.end
   const lastDay = addDays(moveMonth(firstDay, annual ? 12 : longPeriod ? 3 : 1), -1)
@@ -253,18 +302,24 @@ export function ReportsPage({
   const updatePlan = (patch: Partial<ReviewPlan>) => onPlanChange(planKey, { ...plan, ...patch })
   const carried = samePlan ? saved : note ? { text: note } : undefined
   const body = (followUp = carried) =>
+    '账本 · ' +
+    bookName(settings, ledger) +
+    '\n\n' +
     reportBody(
       current,
       stamp,
       month,
       parts ? reviewBody(parts, current, prev, today, reflection) : undefined,
-    ) + planBody(followUp, reviewUnit)
+    ) +
+    planBody(followUp, reviewUnit)
   const diff = (v: number, w: number, f: (n: number) => string) =>
     !incomplete && v !== w && <small>{(v > w ? '较上期多 ' : '较上期少 ') + f(Math.abs(v - w))}</small>
-  if (annual && view.comparison && years.length >= 2) {
+  if (!locked && annual && view.comparison && years.length >= 2) {
     const { year, base } = view.comparison
     return (
       <YearComparison
+        records={records}
+        settings={settings}
         reports={rows}
         years={years}
         choice={
@@ -290,6 +345,21 @@ export function ReportsPage({
   }
   return (
     <div className="stack sys-page">
+      <div className="row wrap">
+        <button className="link" onClick={() => navigate('home')}>
+          ‹ 今日工作台
+        </button>
+        <span className="badge">财务范围 · {bookName(settings, ledger)}</span>
+        {locked ? (
+          <button className="link" onClick={() => unlockItem('book:' + ledger)}>
+            解锁账本以查看收支并保存完整复盘
+          </button>
+        ) : (
+          <button className="link" onClick={() => navigate('money')}>
+            切换账本
+          </button>
+        )}
+      </div>
       <PageToolbar
         start={
           <>
@@ -337,12 +407,26 @@ export function ReportsPage({
               disabled={busy}
               onClick={() =>
                 run(async () => {
+                  if (locked) throw Error('请先解锁账本再导出完整报告。')
                   await exportText('LifeOS-' + units[unit] + '报-' + range.start + '.md', body())
                 })
               }
             >
               <Download />
               导出
+            </button>
+            <button
+              className="btn"
+              disabled={busy || locked}
+              onClick={() =>
+                run(async () => {
+                  const n = { ...makeNote(date, '', 'general', title, body()), report_book_id: ledger }
+                  await save(n)
+                  navigate('journal', '', n.id)
+                })
+              }
+            >
+              生成复盘笔记
             </button>
             {editable && (
               <button
@@ -369,7 +453,7 @@ export function ReportsPage({
             )}
             <button
               className="btn primary"
-              disabled={busy}
+              disabled={busy || locked}
               onClick={() =>
                 run(async () => {
                   if (createTask && (!plan.day || plan.day < firstDay || plan.day > lastDay)) {
@@ -395,6 +479,7 @@ export function ReportsPage({
                     : undefined
                   const r = {
                     ...base('report'),
+                    report_book_id: ledger,
                     title,
                     date,
                     body: body(followUp),
@@ -498,44 +583,84 @@ export function ReportsPage({
         </section>
       )}
       {error}
-      <div className="summary-strip metrics">
-        <div>
-          <Clock3 />
-          <span>实际投入</span>
-          <strong>{hasTime ? duration(current.time.actual) : '未记录'}</strong>
-          {hasTime &&
-            prev.time.rows.some((r) => !r.invalid) &&
-            diff(current.time.actual, prev.time.actual, duration)}
-        </div>
-        <div>
-          <CalendarCheck />
-          <span>完成事项</span>
-          <strong>{hasReportData(current) ? current.done + ' / ' + current.task.length : '未安排'}</strong>
-          {prev.task.length > 0 && current.task.length > 0 && diff(current.done, prev.done, (n) => n + ' 件')}
-        </div>
-        <div>
-          <Wallet />
-          <span>净支出</span>
-          <strong>{hasMoney ? yuan(current.ledger.net) : '未记账'}</strong>
-          {hasMoney && prev.ledger.count > 0 && diff(current.ledger.net, prev.ledger.net, yuan)}
-        </div>
-        <div>
-          <BookOpen />
-          <span>已完成日记</span>
-          <strong>{current.written} 篇</strong>
-          {current.drafts > 0 && <small>另有 {current.drafts} 篇草稿</small>}
-          {prev.journals.length > 0 &&
-            current.journals.length > 0 &&
-            diff(current.written, prev.written, (n) => n + ' 篇')}
-        </div>
-      </div>
+      <Board
+        id="review"
+        cards={[
+          {
+            id: 'duration',
+            title: '实际投入',
+            w: 1,
+            content: (
+              <>
+                <Clock3 />
+                <strong>{hasTime ? duration(current.time.actual) : '未记录'}</strong>
+                {hasTime &&
+                  prev.time.rows.some((r) => !r.invalid) &&
+                  diff(current.time.actual, prev.time.actual, duration)}
+              </>
+            ),
+          },
+          {
+            id: 'done',
+            title: '完成事项',
+            w: 1,
+            content: (
+              <>
+                <CalendarCheck />
+                <strong>
+                  {hasReportData(current) ? current.done + ' / ' + current.task.length : '未安排'}
+                </strong>
+                {prev.task.length > 0 &&
+                  current.task.length > 0 &&
+                  diff(current.done, prev.done, (n) => n + ' 件')}
+              </>
+            ),
+          },
+          {
+            id: 'net',
+            title: '净支出',
+            w: 1,
+            content: (
+              <>
+                <Wallet />
+                <strong>{locked ? '已锁定' : hasMoney ? yuan(current.ledger.net) : '未记账'}</strong>
+                {hasMoney && prev.ledger.count > 0 && diff(current.ledger.net, prev.ledger.net, yuan)}
+              </>
+            ),
+          },
+          {
+            id: 'notes',
+            title: '已完成笔记',
+            w: 1,
+            content: (
+              <>
+                <BookOpen />
+                <strong>{current.written} 篇</strong>
+                {current.drafts > 0 && <small>另有 {current.drafts} 篇草稿</small>}
+              </>
+            ),
+          },
+          {
+            id: 'work',
+            title: '按项目查看投入',
+            hidden: true,
+            content: <Bars rows={current.projects} format={duration} />,
+          },
+          {
+            id: 'split',
+            title: '按分类查看支出',
+            hidden: true,
+            content: <Bars rows={current.categories.map((c) => [c.name, c.amount])} format={yuan} />,
+          },
+        ]}
+      />
       {parts && (
         <PeriodReview
           parts={parts}
           yearActions={
             annual && years.length > 0 ? (
               <>
-                {years.length > 1 && (
+                {!locked && years.length > 1 && (
                   <button
                     className="link"
                     onClick={() => {
@@ -617,6 +742,7 @@ export function ReportsPage({
       )}
       {month && (
         <MonthReview
+          records={records}
           current={current}
           prev={prev}
           rows={rows}
@@ -665,21 +791,6 @@ export function ReportsPage({
           )}
           {!hasTime && !current.time.planned && <small>这段时间还没有计划或用时记录</small>}
           <Bars rows={byProject ? current.projects : current.areas} format={duration} />
-          {unit === 'day' &&
-            current.time.missing
-              .filter((item) => reviewableAgenda(item, records, clock))
-              .map((item) => (
-                <button
-                  className="between sys-line"
-                  key={item.id}
-                  onClick={() => open({ mode: 'time', type: 'exact', item })}
-                >
-                  <span className="ellipsis">
-                    {hm(item.start_at)} · {item.title}
-                  </span>
-                  <b className="link">补记时间</b>
-                </button>
-              ))}
           {unit !== 'quarter' && (
             <button className="link" onClick={() => visit('time')}>
               {annual ? '查看 ' + Number(date.slice(5, 7)) + ' 月时间记录' : '查看时间记录'}

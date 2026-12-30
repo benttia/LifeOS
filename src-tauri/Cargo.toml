@@ -1,6 +1,6 @@
 [package]
 name = "lifeos"
-version = "1.10.0"
+version = "2.1.0"
 edition = "2021"
 default-run = "lifeos"
 
@@ -20,6 +20,8 @@ sha2 = "0.10"
 chrono = "0.4"
 tempfile = "3"
 walkdir = "2"
+tauri-plugin-updater = "2"
+semver = "1"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

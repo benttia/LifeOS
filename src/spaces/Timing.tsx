@@ -1,325 +1,34 @@
-import { PageToolbar } from '../PageLayout'
-import { useMemo, useState, type CSSProperties, type ReactNode } from 'react'
-import {
-  ArrowLeftRight,
-  CalendarDays,
-  ChevronLeft,
-  ChevronRight,
-  Pause,
-  Play,
-  Plus,
-  SlidersHorizontal,
-  Trash2,
-} from 'lucide-react'
+import { useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react'
+import { ChevronLeft, ChevronRight, SlidersHorizontal } from 'lucide-react'
 import {
   active,
   addDays,
   dayName,
   duration,
+  hm,
+  iso,
   md,
+  minutes,
   moveMonth,
   now,
   period,
+  revise,
   shanghai,
-  type Entry,
+  today,
+  type Task,
   type Plan,
-  type Session,
 } from '../model'
-import { days, newTimer, timeReport, type Agenda } from '../time'
-import { slotName } from '../time-layout'
-import { reviewableAgenda } from '../daily/rules'
+import { agendaIn, allDay, days, reschedule, snapOffset, timeReport, type Agenda } from '../time'
+import { hourHeight, positions, slotName, timeLabel } from '../time-layout'
+import { scheduleTask } from '../daily/schedule'
 import { useLife } from '../life'
 import { Modal, useAction } from '../ui'
-import { applyTemplate, pauseSession, resumePaused, templateFromDay } from './scheduling'
-import type { PlanTemplate } from './types'
+import { PageToolbar } from '../PageLayout'
+export { FocusCard as TimerTools } from '../Focus'
 
-export function TimerTools() {
-  const { settings, save, records, running, notify } = useLife()
-  const [switching, setSwitch] = useState(false)
-  const [title, setTitle] = useState('')
-  const [taskId, setTask] = useState('')
-  const { run, busy, error } = useAction()
-  const paused = settings.pausedTimer
-  if (!running && !paused) return null
-  const tasks = active(records, 'task').filter((t) => !['completed', 'cancelled'].includes(t.status))
-  async function change(action: 'pause' | 'switch' | 'resume' | 'clear') {
-    const edits: Entry[] = []
-    let next = paused
-    if (action === 'switch' || action === 'pause') {
-      if (!running) throw Error('没有正在进行的计时。')
-      const { stopped, pausedTimer } = pauseSession(running)
-      edits.push(stopped)
-      if (action === 'pause') {
-        if (paused) throw Error('请先处理上次暂停的计时。')
-        next = pausedTimer
-      } else {
-        if (!title.trim()) throw Error('请设置新计时的名称。')
-        const task = tasks.find((t) => t.id === taskId)
-        edits.push({
-          ...newTimer(title.trim(), task?.area_id || null, task?.project_id || null, task?.id || null, null),
-          space_id: task?.space_id ?? null,
-        })
-      }
-    } else {
-      if (action === 'resume' && paused) {
-        if (running) throw Error('请先完成当前计时。')
-        edits.push(resumePaused(paused))
-      }
-      next = null
-    }
-    if (paused !== next) edits.push({ ...settings, updated_at: now(), pausedTimer: next })
-    await save(...edits)
-    setSwitch(false)
-    setTitle('')
-    setTask('')
-    notify(
-      {
-        pause: '已暂停，已用时间按整分钟保存',
-        switch: '已切换计时',
-        resume: '已恢复计时，暂停时段不计入',
-        clear: '已结束暂停，保留之前的计时',
-      }[action],
-    )
-  }
-  return (
-    <div className="sp-timer">
-      {running && (
-        <>
-          {!paused && (
-            <button className="link" disabled={busy} onClick={() => run(() => change('pause'))}>
-              <Pause />
-              暂停计时
-            </button>
-          )}
-          <button className="link" disabled={busy} onClick={() => setSwitch(true)}>
-            <ArrowLeftRight />
-            切换计时
-          </button>
-        </>
-      )}
-      {paused && (
-        <>
-          <span className="ellipsis">已暂停 · {paused.title}</span>
-          {!running && (
-            <button className="link" disabled={busy} onClick={() => run(() => change('resume'))}>
-              <Play />
-              继续计时
-            </button>
-          )}
-          <button className="link" disabled={busy} onClick={() => run(() => change('clear'))}>
-            结束暂停
-          </button>
-        </>
-      )}
-      {!switching && error}
-      {switching && running && (
-        <Modal title="切换计时" onClose={() => setSwitch(false)}>
-          <form
-            className="fields"
-            onSubmit={(e) => {
-              e.preventDefault()
-              void run(() => change('switch'))
-            }}
-          >
-            <p>保存“{running.title}”已计时的整分钟，同时开启下一段计时。不足一分钟的片段不计入。</p>
-            <label>
-              下一件事
-              <input
-                required
-                data-focus
-                value={title}
-                maxLength={120}
-                onChange={(e) => setTitle(e.target.value)}
-              />
-            </label>
-            <label>
-              关联任务
-              <select
-                value={taskId}
-                onChange={(e) => {
-                  setTask(e.target.value)
-                  setTitle(tasks.find((t) => t.id === e.target.value)?.title ?? title)
-                }}
-              >
-                <option value="">不关联</option>
-                {tasks.map((t) => (
-                  <option value={t.id} key={t.id}>
-                    {t.title}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {error}
-            <button className="btn primary" disabled={busy}>
-              确认切换
-            </button>
-          </form>
-        </Modal>
-      )}
-    </div>
-  )
-}
-
-type ScheduleProps = { items: Agenda[]; sessions: Session[]; date: string; setDate: (d: string) => void }
-type Mode = 'day' | 'week' | 'month'
-export function ScheduleBar({
-  calendarStatus,
-  mode,
-  setMode,
-  items,
-  date,
-  setDate,
-  sessions,
-}: ScheduleProps & { calendarStatus?: ReactNode; mode: Mode; setMode: (m: Mode) => void }) {
-  const [edit, setEdit] = useState<'template' | 'settings'>()
-  const { open, settings } = useLife()
-  const range = period(date, mode)
-  const capacity = (settings.dailyCapacity ?? 8) * 60
-  const schedule = useMemo(
-    () =>
-      mode === 'day'
-        ? []
-        : days(range).map((d) => {
-            const { within, planned, calendar } = timeReport(sessions, items, period(d, 'day'))
-            return { d, within, minutes: planned + calendar }
-          }),
-    [mode, range.start, range.end, sessions, items],
-  )
-  const selected = schedule.find((day) => day.d === date)
-  const shift = (n: number) => setDate(mode === 'week' ? addDays(date, n * 7) : moveMonth(date, n))
-  return (
-    <>
-      <PageToolbar
-        start={
-          <div className="seg">
-            {(['day', 'week', 'month'] as const).map((key, i) => (
-              <button aria-pressed={key === mode} key={key} onClick={() => setMode(key)}>
-                {['日程', '周排程', '月排程'][i]}
-              </button>
-            ))}
-          </div>
-        }
-        end={
-          <div className="row wrap schedule-tools">
-            {calendarStatus}
-            <button className="link" onClick={() => setEdit('template')}>
-              <CalendarDays />
-              计划模板
-            </button>
-            <button className="link" onClick={() => setEdit('settings')}>
-              <SlidersHorizontal />
-              排程偏好
-            </button>
-          </div>
-        }
-      />
-      {selected && (
-        <section className="card stack sp-planner">
-          <div className="between">
-            <h2>
-              {mode === 'month'
-                ? date.slice(0, 4) + '年' + Number(date.slice(5, 7)) + '月'
-                : md(range.start) + ' – ' + md(addDays(range.end, -1))}
-            </h2>
-            <div className="row">
-              <button className="icon-btn" aria-label="上个周期" onClick={() => shift(-1)}>
-                <ChevronLeft />
-              </button>
-              <button className="icon-btn" aria-label="下个周期" onClick={() => shift(1)}>
-                <ChevronRight />
-              </button>
-            </div>
-          </div>
-          <div className={'t-planner ' + mode}>
-            <div>
-              <div aria-hidden="true" className="t-weekdays">
-                {[...'一二三四五六日'].map((d) => (
-                  <small key={d}>周{d}</small>
-                ))}
-              </div>
-              <div
-                className="t-dates"
-                style={{ '--day-start': new Date(range.start).getUTCDay() || 7 } as CSSProperties}
-              >
-                {schedule.map(({ d, within, minutes }) => {
-                  const over = minutes > capacity
-                  const summary = within.length
-                    ? within.length + ' 项 · ' + duration(minutes) + (over ? ' · 超量' : '')
-                    : '暂无安排'
-                  return (
-                    <button
-                      key={d}
-                      className="sp-day"
-                      aria-pressed={d === date}
-                      aria-label={'查看 ' + d + ' ' + dayName(d) + ' · ' + summary}
-                      title={summary}
-                      data-over={over}
-                      onClick={() => setDate(d)}
-                    >
-                      <span>{+d.slice(8)}</span>
-                      {within.length === 1 && !over ? (
-                        <i aria-hidden="true" />
-                      ) : (
-                        within.length > 0 && <small>{over ? '超量' : within.length + ' 项'}</small>
-                      )}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-            <section className="t-selected" aria-label="所选日期的安排">
-              <div className="between wrap">
-                <h3>
-                  {md(date)} · {dayName(date)}
-                </h3>
-                <button
-                  className="link"
-                  aria-label={'在' + date + '新建计划'}
-                  onClick={() => open({ mode: 'time', type: 'plan', at: '09:00' })}
-                >
-                  <Plus />
-                  新建计划
-                </button>
-              </div>
-              {selected.within.length > 0 ? (
-                <>
-                  <small
-                    className={selected.minutes > capacity ? 'danger' : ''}
-                    title="日历和本地计划的总时长，全天安排不计时"
-                  >
-                    {selected.within.length} 项 · {selected.minutes ? duration(selected.minutes) : '全天'}
-                    {selected.minutes > capacity && ' · 超量 ' + duration(selected.minutes - capacity)}
-                  </small>
-                  <div className="t-slots" key={date}>
-                    {selected.within.map((a) => (
-                      <button
-                        key={a.id}
-                        className="sp-plan"
-                        data-calendar={a.kind === 'event'}
-                        onClick={() => open({ mode: 'agenda', item: a })}
-                        title={slotName(a) + ' ' + a.title}
-                      >
-                        <small>{slotName(a)}</small>
-                        <span className="ellipsis">{a.title}</span>
-                      </button>
-                    ))}
-                  </div>
-                </>
-              ) : (
-                <p className="t-empty">这一天还没有安排</p>
-              )}
-            </section>
-          </div>
-        </section>
-      )}
-      {edit === 'settings' && <ScheduleSettings close={() => setEdit(undefined)} />}
-      {edit === 'template' && <Templates date={date} items={items} close={() => setEdit(undefined)} />}
-    </>
-  )
-}
 function ScheduleSettings({ close }: { close: () => void }) {
   const { settings, calendarNames, save, notify } = useLife()
-  const [step, snap] = useState(settings.timeSnap ?? 30)
+  const [step, snap] = useState(settings.timeSnap ?? 15)
   const [capacity, setCapacity] = useState(settings.dailyCapacity ?? 8)
   const [purposes, mark] = useState(settings.calendarPurposes ?? {})
   const { run, busy, error } = useAction()
@@ -380,7 +89,7 @@ function ScheduleSettings({ close }: { close: () => void }) {
                 </select>
               </label>
             ))}
-            <small>用途只作标注。仅供参考的日历无需补记，其他日历的实际时间由你确认后记录。</small>
+            <small>用途只作标注。外部日历只作日程参考，实际用时来自任务执行。</small>
           </>
         )}
         {error}
@@ -391,235 +100,470 @@ function ScheduleSettings({ close }: { close: () => void }) {
     </Modal>
   )
 }
-function Templates({ date, items, close }: { date: string; items: Agenda[]; close: () => void }) {
-  const { spaceId, settings, save, notify, setDate } = useLife()
-  const [name, setName] = useState('')
-  const [target, setTarget] = useState(date)
+
+type Mode = 'day' | 'week' | 'month'
+type Props = {
+  items: Agenda[]
+  tasks: Task[]
+  date: string
+  setDate: (day: string) => void
+  calendarStatus?: ReactNode
+  mode: Mode
+  setMode: (mode: Mode) => void
+}
+type Drag = { task?: Task; plan?: Plan; dy: number }
+export function useMoveTask() {
+  const { notify, save, settings } = useLife()
   const { run, error, busy } = useAction()
-  const all = settings.planTemplates ?? []
-  const visible = all.filter((t) => (t.space_id ?? '') === spaceId)
-  const write = (planTemplates: PlanTemplate[]) => save({ ...settings, updated_at: now(), planTemplates })
-  function create() {
-    return run(async () => {
-      const template = templateFromDay(name, date, items, spaceId)
-      if (visible.some((t) => t.title === template.title)) throw Error('请为模板设置其他名称。')
-      await write([...all, template])
-      setName('')
-      setTarget(addDays(date, 1))
-      notify('当天的本地计划已存为模板')
+  const payload = useRef<Drag | null>(null)
+  const [hover, setHover] = useState<{ day: string; minute: number; actual: boolean }>()
+  const step = settings.timeSnap || 15
+  function clear() {
+    payload.current = null
+    setHover(undefined)
+  }
+  function begin(e: DragEvent<HTMLElement>, task?: Task, plan?: Plan, keepOffset = false) {
+    if (busy || (!task && !plan)) {
+      e.preventDefault()
+      return
+    }
+    payload.current = {
+      task,
+      plan,
+      dy: keepOffset ? e.clientY - e.currentTarget.getBoundingClientRect().top : 0,
+    }
+    e.dataTransfer.setData('text/plain', task?.id || plan!.id)
+    e.dataTransfer.effectAllowed = 'move'
+  }
+  function drag(
+    e: DragEvent<HTMLElement>,
+    day: string,
+    first?: number,
+    actual = false,
+    drop = false,
+    onActual?: (p: Plan, start: string) => void,
+  ) {
+    if (!payload.current || (actual && !payload.current.plan)) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'move'
+    const { task, plan, dy } = payload.current
+    const baseTime =
+      first === undefined
+        ? undefined
+        : snapOffset(
+            first * 60 + ((e.clientY - e.currentTarget.getBoundingClientRect().top - dy) * 60) / hourHeight,
+            step,
+          )
+    if (!drop) {
+      setHover({ day, minute: baseTime ?? 0, actual })
+      return
+    }
+    clear()
+    const slot =
+      baseTime === undefined
+        ? plan
+          ? hm(shanghai(Date.parse(plan.start_at)))
+          : task?.start_time
+        : timeLabel(baseTime)
+    if (actual && plan && slot) {
+      onActual?.(plan, iso(day, slot))
+      return
+    }
+    void run(async () => {
+      if (task && slot) {
+        await save(
+          ...scheduleTask(
+            task,
+            plan,
+            iso(day, slot),
+            plan ? minutes(plan.start_at, plan.end_at) : task.planned_minutes || 30,
+          ),
+        )
+      } else if (task) {
+        await save(revise(task, { planned_date: day, status: 'planned' }))
+      } else if (plan) {
+        // A legacy unlinked plan can be repositioned but never silently becomes a new task.
+        await save(
+          baseTime === undefined
+            ? {
+                ...plan,
+                start_at: iso(day, slot!),
+                end_at: shanghai(
+                  Date.parse(iso(day, slot!)) + Date.parse(plan.end_at) - Date.parse(plan.start_at),
+                ),
+                updated_at: now(),
+              }
+            : reschedule(plan, day, baseTime, step),
+        )
+      }
+      notify('已安排到 ' + md(day) + (slot ? ' ' + slot : '') + (task?.series_id ? '，仅调整本次' : ''))
     })
   }
-  return (
-    <Modal title="计划模板" onClose={close}>
-      <div className="stack">
-        <p>保存 {date} 开始的所有本地计划。套用时保留时刻、时长、领域及项目，不复制事项或实际记录。</p>
-        <form
-          className="fields"
-          onSubmit={(e) => {
-            e.preventDefault()
-            void create()
-          }}
-        >
-          <label>
-            模板名称
-            <input
-              required
-              data-focus
-              maxLength={60}
-              value={name}
-              placeholder="例如 自习日"
-              onChange={(e) => setName(e.target.value)}
-            />
-          </label>
-          <button className="btn" disabled={busy}>
-            保存为模板
-          </button>
-        </form>
-        {error}
-        {visible.length > 0 && (
-          <div className="fields">
-            <label>
-              套用到
-              <input type="date" value={target} onChange={(e) => setTarget(e.target.value)} />
-            </label>
-            {visible.map((t) => (
-              <div key={t.id} className="between">
-                <div>
-                  <b>{t.title}</b>
-                  <p>
-                    <small>{t.slots.map((s) => s.at + ' ' + s.title).join(' · ')}</small>
-                  </p>
-                </div>
-                <div className="row">
-                  <button
-                    className="btn primary"
-                    disabled={busy || !target}
-                    onClick={() =>
-                      run(async () => {
-                        const edits = applyTemplate(t, target, items)
-                        await save(...edits)
-                        close()
-                        setDate(target)
-                        notify('已添加 ' + edits.length + ' 项计划')
-                      })
-                    }
-                  >
-                    套用
-                  </button>
-                  <button
-                    className="icon-btn danger"
-                    disabled={busy}
-                    aria-label={'移除模板' + t.title}
-                    onClick={() => run(() => write(all.filter((a) => a.id !== t.id)))}
-                  >
-                    <Trash2 />
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    </Modal>
+  return { begin, clear, drag, hover, busy, error, step }
+}
+
+export function unslotted(tasks: Task[], items: Agenda[], day: string) {
+  const linked = new Set(items.filter((a) => a.kind === 'plan').map((a) => a.task_id))
+  return tasks.filter(
+    (t) => t.planned_date === day && !linked.has(t.id) && !t.deleted_at && t.status !== 'cancelled',
   )
 }
-export function VerifyTime({
-  report,
-  date,
-  pending,
-}: {
-  report: ReturnType<typeof timeReport>
-  date: string
-  pending: Agenda[]
-}) {
-  const { records, save, spaceId, settings, notify, open, running, clock } = useLife()
-  const due = new Set(pending.map((a) => a.id))
-  const { run, error, busy } = useAction()
-  const cancelled = active(records, 'plan').filter(
-    (p) =>
-      p.status === 'cancelled' &&
-      (!spaceId || p.space_id === spaceId) &&
-      shanghai(Date.parse(p.start_at)).slice(0, 10) === date,
+export function TaskChip({ task, move }: { task: Task; move: ReturnType<typeof useMoveTask> }) {
+  const { open } = useLife()
+  return (
+    <button
+      className="t-chip ellipsis"
+      title={task.title}
+      draggable={task.status !== 'completed'}
+      onClick={() => open({ mode: 'task', task })}
+      onDragStart={(e) => move.begin(e, task)}
+      onDragEnd={move.clear}
+    >
+      {task.status === 'completed' ? '✓ ' : ''}
+      {task.title}
+    </button>
   )
-  const limit = (settings.dailyCapacity ?? 8) * 60
-  const excess = report.planned + report.calendar - limit
-  const linkTargets = report.progress.filter(
-    ({ item }) => item.task_id && item.id !== running?.plan_id && reviewableAgenda(item, records, clock),
-  )
-  const suggestions = report.rows.filter(
-    (r) =>
-      !r.invalid &&
-      !r.record.plan_id &&
-      r.record.task_id &&
-      linkTargets.some((p) => p.item.task_id === r.record.task_id),
-  )
-  function status(a: Agenda, spent: number, difference: number | null) {
-    const timing = running?.plan_id === a.id
-    if (difference === null) {
-      if (timing) return '计时中'
-      if (a.kind === 'event' && a.purpose === '仅供参考') return '仅供参考'
-      return Date.parse(a.end_at) > Date.parse(clock) ? '尚未结束' : '未记录'
+}
+
+export function ScheduleBar({ calendarStatus, mode, setMode, items, date, setDate, tasks }: Props) {
+  const [editing, edit] = useState(false)
+  const [full, setFull] = useState(false)
+  const { settings, records, spaceId, clock, open } = useLife()
+  const move = useMoveTask()
+  const range = period(date, mode)
+  const monthly = mode === 'month'
+  const capacity = (settings.dailyCapacity ?? 8) * 60
+  const byId = new Map(tasks.map((t) => [t.id, t]))
+  const columns = useMemo(() => {
+    const projects = active(records, 'project').filter(
+      (p) => !p.archived && p.deadline && (!spaceId || p.space_id === spaceId),
+    )
+    const window = agendaIn(items, range)
+    const pending = new Map<string, Task[]>()
+    const linked = new Set(items.filter((a) => a.kind === 'plan').map((a) => a.task_id))
+    for (const task of tasks) {
+      const d = task.planned_date
+      if (
+        !d ||
+        d < range.start ||
+        d >= range.end ||
+        linked.has(task.id) ||
+        task.deleted_at ||
+        task.status === 'cancelled'
+      )
+        continue
+      const list = pending.get(d) || []
+      list.push(task)
+      pending.set(d, list)
     }
-    const delta =
-      difference === 0 ? '相符' : (difference > 0 ? '多 ' : '少 ') + duration(Math.abs(difference))
-    return (timing ? '计时中 · ' : '') + '实记 ' + duration(spent) + ' · ' + delta
+    return days(range).map((day) => {
+      const { within, planned, calendar } = timeReport([], window, period(day, 'day'))
+      const waiting = pending.get(day) || []
+      const deadlines = projects.filter((p) => p.deadline === day).map((p) => p.title)
+      const all = within.length + waiting.length
+      const done =
+        within.filter((a) => a.kind === 'plan' && a.status === 'completed').length +
+        waiting.filter((t) => t.status === 'completed').length
+      return { day, within, waiting, deadlines, all, done, load: planned + calendar }
+    })
+  }, [range.start, range.end, items, records, tasks, spaceId])
+  const times = columns.flatMap((d) => d.within.filter((a) => !allDay(a)))
+  const first = full
+    ? 0
+    : Math.min(
+        7,
+        ...times.map((t) =>
+          t.start_at.slice(0, 10) !== t.end_at.slice(0, 10)
+            ? 0
+            : +hm(shanghai(Date.parse(t.start_at))).slice(0, 2),
+        ),
+      )
+  const last = full
+    ? 24
+    : Math.max(
+        21,
+        ...times.map((t) =>
+          t.start_at.slice(0, 10) !== t.end_at.slice(0, 10)
+            ? 24
+            : Math.min(24, Number(hm(shanghai(Date.parse(t.end_at))).slice(0, 2)) + 1),
+        ),
+      )
+  const shift = (n: number) =>
+    setDate(monthly ? moveMonth(date, n) : addDays(date, n * (mode === 'week' ? 7 : 1)))
+  const periodLabel = monthly
+    ? date.slice(0, 4) + '年' + Number(date.slice(5, 7)) + '月'
+    : mode === 'week'
+      ? md(range.start) + ' – ' + md(addDays(range.end, -1))
+      : md(date) + ' · ' + dayName(date)
+  function drill(day: string) {
+    setDate(day)
+    setMode(monthly ? 'week' : 'day')
   }
-  function toggle(plan: Plan) {
-    return run(() =>
-      save({ ...plan, updated_at: now(), status: plan.status === 'cancelled' ? 'planned' : 'cancelled' }),
+  function label(day: string) {
+    return (
+      <button
+        className="t-datehead"
+        aria-label={'查看 ' + day + ' ' + dayName(day)}
+        onClick={(event) => {
+          event.stopPropagation()
+          drill(day)
+        }}
+      >
+        <span>
+          {mode === 'week' ? '周' + dayName(day).slice(-1) + ' ' : ''}
+          {Number(day.slice(-2))}
+        </span>
+      </button>
     )
   }
-  if (!report.progress.length && !cancelled.length && !report.unplanned) return null
   return (
-    <section className="card stack sp-verify">
-      <div className="between wrap">
-        <h2>逐项核对</h2>
-        <small>计划外投入 {duration(report.unplanned)}</small>
-      </div>
-      {excess > 0 && <p className="warning">安排比每日上限多 {duration(excess)}，可考虑调整或改期。</p>}
-      {suggestions.map(({ record: r, minutes }) => (
-        <div key={r.id} className="hint">
-          <p>
-            “{r.title}”已有 {duration(minutes)}，目前只关联了事项。请选择对应日程，避免重复补记。
-          </p>
-          <div className="row wrap">
-            {linkTargets
-              .filter((p) => p.item.task_id === r.task_id)
-              .map(({ item: a }) => (
-                <button
-                  className="link"
-                  disabled={busy}
-                  key={a.id}
-                  onClick={() =>
-                    run(async () => {
-                      await save({ ...r, plan_id: a.id, updated_at: now() })
-                      notify('已关联原有时间记录')
-                    })
-                  }
-                >
-                  关联 {slotName(a)} · {a.title}
-                </button>
-              ))}
+    <>
+      <PageToolbar
+        start={
+          <div className="seg">
+            {(['month', 'week', 'day'] as Mode[]).map((u, i) => (
+              <button key={u} aria-pressed={mode === u} onClick={() => setMode(u)}>
+                {['月日历', '周日历', '日时间轴'][i]}
+              </button>
+            ))}
           </div>
-        </div>
-      ))}
-      {error}
-      <div>
-        {report.progress.map(({ item: a, target, spent, difference }) => (
-          <div className="between wrap" key={a.id}>
-            <button className="sp-check-label" onClick={() => open({ mode: 'agenda', item: a })}>
-              <b>{a.title}</b>
-              <small>
-                {slotName(a)} · {a.kind === 'event' ? a.purpose || '日历安排' : '本地计划'} ·{' '}
-                {duration(target)}
-              </small>
-            </button>
-            <div className="row wrap">
-              <span>{status(a, spent, difference)}</span>
-              {due.has(a.id) && (
-                <button className="link" onClick={() => open({ mode: 'time', type: 'exact', item: a })}>
-                  录入实际
-                </button>
-              )}
-              {a.kind === 'plan' && (
-                <button
-                  className="link danger"
-                  disabled={busy}
-                  aria-label={'取消计划 ' + a.title}
-                  onClick={() => toggle(a)}
-                >
-                  取消计划
-                </button>
-              )}
-            </div>
-          </div>
-        ))}
-        {cancelled.map((p) => (
-          <div key={p.id} className="between wrap">
-            <span className="muted">{p.title} · 已取消</span>
-            <button className="link" disabled={busy} onClick={() => toggle(p)}>
-              恢复计划
+        }
+        end={
+          <div className="row wrap schedule-tools">
+            {calendarStatus}
+            <button className="link" onClick={() => edit(true)}>
+              <SlidersHorizontal />
+              排程偏好
             </button>
           </div>
-        ))}
-        {report.rows
-          .filter((r) => !r.invalid && !r.record.plan_id)
-          .map(({ record: s, minutes }) => (
-            <div className="between wrap" key={s.id}>
-              <span>
-                计划外 · {s.title} · {duration(minutes)}
-              </span>
-              <button
-                className="link"
-                onClick={() =>
-                  open({ mode: 'time', type: s.precision === 'exact' ? 'exact' : 'approximate', session: s })
-                }
-              >
-                核对投入
+        }
+      />
+      {mode !== 'day' && (
+        <section className="card t-calendar">
+          <div className="between wrap">
+            <div className="row">
+              <button className="icon-btn" aria-label="上个周期" onClick={() => shift(-1)}>
+                <ChevronLeft />
+              </button>
+              <h2>{periodLabel}</h2>
+              <button className="icon-btn" aria-label="下个周期" onClick={() => shift(1)}>
+                <ChevronRight />
+              </button>
+              <button className="link" onClick={() => setDate(today())}>
+                今天
               </button>
             </div>
-          ))}
-      </div>
-    </section>
+            <small>
+              {monthly ? '点日期查看当周 · 拖动任务可改期' : '点日期进入时间轴 · 拖动任务调整排期'}
+            </small>
+            {!monthly && (
+              <button className="link" onClick={() => setFull(!full)}>
+                {full ? '聚焦时段' : '显示全天'}
+              </button>
+            )}
+          </div>
+          {move.error}
+          {monthly ? (
+            <div className="t-month-grid">
+              {[...'一二三四五六日'].map((d) => (
+                <small key={d}>周{d}</small>
+              ))}
+              {Array.from({ length: (new Date(range.start).getUTCDay() || 7) - 1 }, (_, i) => (
+                <div key={'before' + i} className="t-fill" aria-hidden="true">
+                  {Number(addDays(range.start, i - (new Date(range.start).getUTCDay() || 7) + 1).slice(-2))}
+                </div>
+              ))}
+              {columns.map(({ day, within, waiting, load, all, done, deadlines }) => {
+                const over = load > capacity
+                const slots = [...within, ...waiting]
+                return (
+                  <div
+                    className={
+                      't-calendar-day' +
+                      (day === date ? ' selected' : '') +
+                      (day === today() ? ' today' : '') +
+                      (move.hover?.day === day ? ' over' : '')
+                    }
+                    key={day}
+                    data-day={day}
+                    onDragOver={(e) => move.drag(e, day)}
+                    onDrop={(e) => move.drag(e, day, undefined, false, true)}
+                    onClick={() => drill(day)}
+                  >
+                    <div className="between">
+                      {label(day)}
+                      {all > 0 && (
+                        <small
+                          className={over ? 't-overloaded' : ''}
+                          title={done + ' / ' + all + ' 已完成 · ' + duration(load)}
+                        >
+                          {over ? '超量' : load ? duration(load) : all + ' 项'}
+                        </small>
+                      )}
+                    </div>
+                    {deadlines.length > 0 && (
+                      <span className="t-due ellipsis" title={deadlines.join('、')}>
+                        截止 · {deadlines.join('、')}
+                      </span>
+                    )}
+                    {slots.slice(0, deadlines.length ? 1 : 2).map((a) => {
+                      const task =
+                        a.kind === 'task' ? a : a.kind === 'event' ? undefined : byId.get(a.task_id || '')
+                      const plan = a.kind === 'plan' ? a : undefined
+                      const done = task?.status === 'completed' || plan?.status === 'completed'
+                      return (
+                        <button
+                          key={a.id}
+                          draggable={!done && a.kind !== 'event'}
+                          className={
+                            't-calendar-item ellipsis' +
+                            (done ? ' done' : '') +
+                            (a.kind === 'event' ? ' apple' : '')
+                          }
+                          title={a.kind === 'task' ? a.title : slotName(a) + ' · ' + a.title}
+                          onDragStart={(e) => move.begin(e, task, plan)}
+                          onDragEnd={move.clear}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            if (task) open({ mode: 'task', task })
+                            else if (a.kind !== 'task') open({ mode: 'agenda', item: a })
+                          }}
+                        >
+                          {done ? (
+                            '✓ '
+                          ) : a.kind === 'task' || allDay(a) ? (
+                            ''
+                          ) : (
+                            <span className="t-month-time">{hm(shanghai(Date.parse(a.start_at))) + ' '}</span>
+                          )}
+                          {a.title}
+                        </button>
+                      )
+                    })}
+                    {all > (deadlines.length ? 1 : 2) && (
+                      <button
+                        className="t-more"
+                        aria-label={'查看 ' + day + ' 全部 ' + all + ' 项'}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          setDate(day)
+                          setMode('day')
+                        }}
+                      >
+                        另有 {all - (deadlines.length ? 1 : 2)} 项
+                      </button>
+                    )}
+                  </div>
+                )
+              })}
+              {Array.from({ length: (8 - new Date(range.end).getUTCDay()) % 7 }, (_, i) => (
+                <div key={'after' + i} className="t-fill" aria-hidden="true">
+                  {i + 1}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="t-week-scroll">
+              <div className="t-week-grid" style={{ '--hour': hourHeight + 'px' } as CSSProperties}>
+                <small>{columns.some((d) => d.waiting.length) ? '待安排' : '时间'}</small>
+                {columns.map(({ day, within, waiting, deadlines, load }) => (
+                  <div key={day} className={'t-week-head' + (day === today() ? ' today' : '')}>
+                    {label(day)}
+                    {(load > capacity ||
+                      deadlines.length > 0 ||
+                      within.some(allDay) ||
+                      waiting.length > 0) && (
+                      <div className="t-week-queue" aria-label={day + ' 待安排与全天事项'}>
+                        {load > capacity && (
+                          <small className="t-overloaded">超量 {duration(load - capacity)}</small>
+                        )}
+                        {deadlines.map((title) => (
+                          <span key={title} title={title} className="t-due ellipsis">
+                            截止 · {title}
+                          </span>
+                        ))}
+                        {within.filter(allDay).map((a) => (
+                          <button
+                            className="t-chip ellipsis"
+                            title={a.title}
+                            key={a.id}
+                            onClick={() => open({ mode: 'agenda', item: a })}
+                          >
+                            {a.title}
+                          </button>
+                        ))}
+                        {waiting.map((t) => (
+                          <TaskChip task={t} key={t.id} move={move} />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+                <div className="t-hours" style={{ height: hourHeight * (last - first) }}>
+                  {Array.from({ length: last - first + 1 }, (_, i) => (
+                    <small style={{ top: i * hourHeight }} key={i}>
+                      {String(first + i).padStart(2, '0')}
+                    </small>
+                  ))}
+                </div>
+                {columns.map(({ day, within }) => (
+                  <div
+                    key={day}
+                    className="t-track"
+                    aria-label={day + ' 日程'}
+                    data-day={day}
+                    onDragOver={(e) => move.drag(e, day, first)}
+                    onDrop={(e) => move.drag(e, day, first, false, true)}
+                  >
+                    {positions(within, day, first, clock, last).map(({ item, top, height, lane, lanes }) => {
+                      if (item.kind === 'session') return null
+                      const task = byId.get(item.task_id || '')
+                      const complete =
+                        task?.status === 'completed' || (item.kind === 'plan' && item.status === 'completed')
+                      return (
+                        <button
+                          className={
+                            't-event' + (complete ? ' done' : '') + (item.kind === 'event' ? ' apple' : '')
+                          }
+                          key={item.id}
+                          data-overlap={lanes > 1 || undefined}
+                          title={slotName(item) + ' · ' + item.title}
+                          style={{
+                            top,
+                            height: height - 1,
+                            left: (lane * 100) / lanes + '%',
+                            width: 100 / lanes + '%',
+                          }}
+                          draggable={!complete && item.kind === 'plan' && item.start_at.slice(0, 10) === day}
+                          onDragStart={(e) =>
+                            move.begin(e, task, item.kind === 'plan' ? item : undefined, true)
+                          }
+                          onDragEnd={move.clear}
+                          onClick={() =>
+                            task ? open({ mode: 'task', task }) : open({ mode: 'agenda', item })
+                          }
+                        >
+                          <strong>
+                            {complete ? '✓ ' : ''}
+                            {item.title}
+                          </strong>
+                          {height >= 36 && <small>{slotName(item)}</small>}
+                        </button>
+                      )
+                    })}
+                    {move.hover?.day === day && (
+                      <span className="t-drop" style={{ top: (move.hover.minute / 60 - first) * hourHeight }}>
+                        {timeLabel(move.hover.minute)}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+      {editing && <ScheduleSettings close={() => edit(false)} />}
+    </>
   )
 }

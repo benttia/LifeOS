@@ -1,0 +1,225 @@
+/* Use the remaining window height, including when a return link or a
+   warning appears above the editor. Only the notebook panes scroll. */
+.shell:not([hidden]):has(> .workspace > .page-content[data-page='journal']) {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+.workspace:has(> .page-content[data-page='journal']) {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  padding-bottom: var(--head-gap);
+}
+.page-content[data-page='journal'] {
+  flex: 1;
+  width: 100%;
+  min-height: 370px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.nb-shell {
+  display: grid;
+  grid-template-columns: minmax(152px, 17%) minmax(210px, 24%) minmax(0, 1fr);
+  min-height: 0;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+.nb-shell.expand {
+  grid-template-columns: minmax(0, 1fr);
+}
+.nb-shelf,
+.nb-list,
+.nb-write {
+  overflow: auto;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  padding: 16px 12px;
+  gap: 8px;
+}
+.nb-shelf,
+.nb-list {
+  border-right: 1px solid var(--line);
+}
+.nb-shelf {
+  background: var(--surface);
+}
+.nb-shelf > button,
+.nb-entry {
+  display: flex;
+  gap: 7px;
+  padding: 9px;
+  border-radius: var(--radius);
+  text-align: left;
+  align-items: center;
+  flex-shrink: 0;
+}
+.nb-shelf hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  width: 100%;
+}
+.nb-sub {
+  display: grid;
+  justify-items: start;
+  margin-top: auto;
+  padding: 8px;
+  gap: 10px;
+}
+.nb-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+.nb-shell button[aria-pressed='true'],
+.nb-shell .nb-entry:hover,
+.nb-shelf > button:hover,
+.nb-tools button:hover {
+  background: var(--soft);
+  color: var(--accent-strong);
+}
+.nb-write {
+  padding: 18px 24px;
+}
+.nb-write .nb-title {
+  font-size: 23px;
+  line-height: 1.5;
+  font-weight: 650;
+  border: 0;
+  height: auto;
+  padding: 6px 0;
+  background: transparent;
+}
+.nb-tools {
+  border-block: 1px solid var(--line);
+  padding: 5px 0;
+}
+.nb-tools button {
+  min-height: 30px;
+  border-radius: var(--radius-sm);
+  padding: 4px 6px;
+  font-size: 13px;
+}
+.nb-paper {
+  display: flex;
+  gap: 14px;
+  flex: 1;
+  min-height: 160px;
+}
+.nb-paper textarea,
+.nb-paper article {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  border: 0;
+  font-size: 16px;
+  line-height: 1.95;
+  background: transparent;
+  resize: none;
+  overflow-wrap: anywhere;
+  padding: 10px 4px;
+}
+.nb-paper article p,
+.nb-paper article h1,
+.nb-paper article h2 {
+  margin: 0 0 0.85em;
+}
+.nb-paper article td,
+.nb-paper article th {
+  border: 1px solid var(--line);
+  padding: 4px 10px;
+}
+.nb-paper article blockquote {
+  border-left: 3px solid var(--sage);
+  padding-left: 12px;
+}
+.nb-extra.fields {
+  align-items: end;
+  padding: 12px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.nb-extra > .row {
+  grid-column: 1/-1;
+}
+.nb-empty {
+  align-self: center;
+  text-align: center;
+  color: var(--muted);
+  display: grid;
+  gap: 12px;
+  justify-items: center;
+}
+@media (max-width: 1050px) {
+  .nb-shell:not(.expand) {
+    grid-template-columns: 170px minmax(0, 1fr);
+    grid-template-rows: 42% 58%;
+  }
+  .nb-list {
+    grid-area: 2/1;
+    border-top: 1px solid var(--line);
+  }
+  .nb-shell:not(.expand) > :is(.nb-write, .nb-empty) {
+    grid-area: 1/2/3/3;
+  }
+  .nb-write {
+    padding: 12px;
+  }
+  .nb-shelf,
+  .nb-list {
+    padding: 10px 8px;
+  }
+}
+.nb-list > input:not([hidden]) {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 8px 10px;
+  background: var(--surface);
+  min-height: 36px;
+}
+.nb-paper textarea:focus {
+  box-shadow: none;
+}
+.nb-paper textarea + article {
+  border-left: 1px solid var(--line);
+  padding-left: 16px;
+}
+.nb-empty p {
+  font-size: 13px;
+}
+.nb-sub .link {
+  text-align: left;
+}
+.nb-list > *,
+.nb-write > :not(.nb-paper) {
+  flex-shrink: 0;
+}
+.nb-entry small {
+  color: var(--muted);
+}
+.nb-extra.fields :is(input, select) {
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.nb-extra > .row {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  gap: 12px;
+}
+.nb-extra .danger {
+  margin-inline-start: auto;
+}
+.nb-more {
+  min-height: 30px;
+}
+.nb-more[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}

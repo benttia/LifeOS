@@ -14,6 +14,14 @@
 /scripts/*
 !/scripts/widget-macos.sh
 !/scripts/release-macos.sh
+!/scripts/github-dmg.sh
+!/scripts/updater-release.py
+!/scripts/updater-release.rs
+!/.github/
+/.github/*
+!/.github/workflows/
+/.github/workflows/*
+!/.github/workflows/release.yml
 
 # Local workspace, credentials and build output
 node_modules/

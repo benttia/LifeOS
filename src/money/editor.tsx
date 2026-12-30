@@ -2,6 +2,8 @@ import { useMemo, useRef, useState, type FormEvent } from 'react'
 import { ArrowRightLeft, Check, CircleAlert, ReceiptText, RotateCcw, Trash2 } from 'lucide-react'
 import { active, base, iso, now, today, type Save, type Settings, type Transaction } from '../model'
 import { useLife } from '../life'
+import { BookPicker, useBookRoot, useBookScope } from './BookScope'
+import { bookName, bookOf, currentBook, fundingBook, settingsForBook } from './books'
 import { displayAccount, enabled, nextDate, templateFrom, withFinance } from './household'
 import type { Template } from './types'
 import { Modal } from '../ui'
@@ -30,7 +32,43 @@ type Confirmation = 'duplicate' | 'void' | null
 const options = (list: string[], fallback?: string | null) =>
   Array.from(new Set(fallback ? [...list, fallback] : list)).filter(Boolean)
 
-export function MoneyEditor({
+export function MoneyEditor(props: EditorProps) {
+  const root = useBookRoot()
+  const [book, selectBook] = useState(() =>
+    props.record
+      ? bookOf(props.record)
+      : props.template
+        ? bookOf(props.template.fields)
+        : currentBook(root.settings),
+  )
+  const life = useBookScope(book)
+  const key = 'book:' + book
+  const fixed = !!(props.record || props.template)
+  if (root.isLocked(key))
+    return (
+      <Modal title="账本已锁定" onClose={props.onClose}>
+        <div className="fields">
+          <BookPicker id={book} select={selectBook} disabled={fixed} />
+          <button className="btn primary" onClick={() => root.unlockItem(key)}>
+            解锁账本
+          </button>
+        </div>
+      </Modal>
+    )
+  return (
+    <LedgerEditor
+      {...props}
+      settings={life.settings}
+      records={active(life.records, 'transaction')}
+      onSave={life.save}
+      book={book}
+      selectBook={selectBook}
+      fixed={fixed}
+    />
+  )
+}
+
+function LedgerEditor({
   settings,
   record,
   refund,
@@ -39,24 +77,32 @@ export function MoneyEditor({
   onSave,
   template,
   initialDay,
-}: EditorProps) {
+  records,
+  book,
+  selectBook,
+  fixed,
+}: EditorProps & { book: string; selectBook: (id: string) => void; fixed: boolean }) {
   const life = useLife()
-  const records = useMemo(() => active(life.records, 'transaction'), [life.records])
+  const root = useBookRoot()
   const current = refund ? undefined : record
   const preset = current || template?.fields
   const prefs = settings.finance
-  const accounts = options(options(enabled(settings), current?.account_id), current?.target_account_id)
-  const accountName = (id: string) => displayAccount(settings, id)
+  const [type, setType] = useState<Kind>(refund ? 'refund' : (preset?.type ?? 'expense'))
+  const [funding, setFunding] = useState(preset ? fundingBook(preset) : book)
+  const sourceBook = type === 'expense' ? funding : book
+  const sourceSettings = settingsForBook(root.settings, sourceBook)
+  const fundingLocked = root.isLocked('book:' + sourceBook)
+  const accounts = options(options(enabled(sourceSettings), current?.account_id), current?.target_account_id)
+  const accountName = (id: string) => displayAccount(sourceSettings, id)
   const defaultAccount =
-    prefs?.defaultAccount && accounts.includes(prefs.defaultAccount)
-      ? prefs.defaultAccount
+    sourceSettings.finance?.defaultAccount && accounts.includes(sourceSettings.finance.defaultAccount)
+      ? sourceSettings.finance.defaultAccount
       : accounts[0] || ''
   const defaultCategory =
     prefs?.defaultCategory && settings.expenseCategories.includes(prefs.defaultCategory)
       ? prefs.defaultCategory
       : settings.expenseCategories[0] || ''
   const [seed] = useState(() => current ?? base('transaction'))
-  const [type, setType] = useState<Kind>(refund ? 'refund' : (preset?.type ?? 'expense'))
   const [day, setDay] = useState(current ? occurredDay(current) : template?.next || initialDay || today())
   const [name, setName] = useState(preset?.name || (refund && record?.name ? record.name + '退款' : ''))
   const [amount, setAmount] = useState(preset ? (preset.amount_minor / 100).toFixed(2) : '')
@@ -90,6 +136,8 @@ export function MoneyEditor({
   const [discard, setDiscard] = useState(false)
   const [showReturns, expandReturns] = useState(false)
   const formValues = JSON.stringify([
+    book,
+    funding,
     type,
     day,
     name,
@@ -158,6 +206,20 @@ export function MoneyEditor({
     setError('')
   }
 
+  function switchBook(id: string, onlyFunding = false) {
+    const next = settingsForBook(root.settings, id)
+    const available = enabled(next)
+    const first = available.find((a) => a === next.finance?.defaultAccount) || available[0] || ''
+    reset()
+    choices.current = {}
+    if (!onlyFunding) {
+      selectBook(id)
+      setSource('')
+      setTarget(available.find((a) => a !== first) || '')
+    }
+    setFunding(id)
+    setAccount(first)
+  }
   function chooseType(next: Kind) {
     if (type === next) return
     reset()
@@ -165,6 +227,14 @@ export function MoneyEditor({
     // silently replace the account selected for an expense or income.
     choices.current[type] = { account, target, category, channel }
     setType(next)
+    if (funding !== book) {
+      switchBook(book, true)
+      setCategory(next === 'income' ? settings.incomeCategories[0] || '' : defaultCategory)
+      setTarget(
+        enabled(settings).find((a) => a !== (settings.finance?.defaultAccount || enabled(settings)[0])) || '',
+      )
+      return
+    }
     const previous = choices.current[next]
     if (previous) {
       setAccount(previous.account)
@@ -204,6 +274,8 @@ export function MoneyEditor({
       if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return setError('请选择交易日期。')
       draft = {
         ...seed,
+        book_id: book,
+        funding_book_id: isRefund ? original?.funding_book_id : sourceBook === book ? undefined : sourceBook,
         type,
         currency: 'CNY',
         status: 'posted',
@@ -228,6 +300,9 @@ export function MoneyEditor({
         note: note.trim() || null,
       }
     }
+    if (returns.length && fundingBook(draft) !== fundingBook(current!))
+      return setError('已关联退款，无法更换付款账本。')
+    if (root.isLocked('book:' + fundingBook(draft))) return setError('付款账本已锁定，请先解锁。')
     const issue = validationError(records, draft)
     if (issue) {
       setConfirm(null)
@@ -284,6 +359,7 @@ export function MoneyEditor({
     >
       <form className="money-form" onSubmit={save} onChange={reset} noValidate>
         <fieldset disabled={saving || confirm === 'void'}>
+          <BookPicker id={book} select={switchBook} disabled={fixed} />
           <div className="m-segments m-types" aria-label="交易类型">
             {(Object.keys(types) as Kind[]).map((key) => (
               <button key={key} type="button" aria-pressed={type === key} onClick={() => chooseType(key)}>
@@ -357,8 +433,10 @@ export function MoneyEditor({
               {original && (
                 <div className="m-hint">
                   <ReceiptText size={15} />
-                  {accountName(original.account_id)} · {original.category_id || '待分类'}，还可退{' '}
-                  {yuan(available)}
+                  {fundingBook(original) === book
+                    ? accountName(original.account_id)
+                    : bookName(root.settings, fundingBook(original)) + '代付'}{' '}
+                  · {original.category_id || '待分类'}，还可退 {yuan(available)}
                 </div>
               )}
             </>
@@ -394,19 +472,37 @@ export function MoneyEditor({
                     </select>
                   </label>
                 )}
+                {type === 'expense' && (
+                  <BookPicker
+                    id={funding}
+                    select={(id) => switchBook(id, true)}
+                    disabled={!!returns.length}
+                    label="付款账本"
+                  />
+                )}
                 <label>
                   {isTransfer ? '转入账户' : '账户'}
                   <select
                     value={isTransfer ? target : account}
+                    disabled={fundingLocked}
                     onChange={(e) => (isTransfer ? setTarget : setAccount)(e.target.value)}
                   >
                     {accounts.map((id) => (
                       <option value={id} key={id} disabled={isTransfer && id === account}>
-                        {accountName(id)}
+                        {fundingLocked ? '付款账本已锁定' : accountName(id)}
                       </option>
                     ))}
                   </select>
                 </label>
+                {fundingLocked && (
+                  <button
+                    type="button"
+                    className="link"
+                    onClick={() => root.unlockItem('book:' + sourceBook)}
+                  >
+                    解锁付款账本
+                  </button>
+                )}
                 <label>
                   支付渠道
                   <select value={channel} onChange={(e) => setChannel(e.target.value)}>

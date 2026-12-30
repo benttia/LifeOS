@@ -18,7 +18,7 @@ export type HostMessage = { label: string } & (
   | { event: 'move' | 'resize'; data: Geometry }
   | { event: 'choose'; data: Request & { id: string } }
   | { event: 'closed' }
-  | { event: 'ready'; data?: { refresh?: boolean } }
+  | { event: 'ready'; data?: { refresh?: boolean; probe?: string; dirty?: boolean } }
 )
 export const listenHost = (handler: (message: HostMessage) => void) =>
   getCurrentWindow().listen<HostMessage>('desktop-host', ({ payload }) => handler(payload))
@@ -63,5 +63,13 @@ export function DesktopWindow() {
       bridge('choose', label, { ...request, id }).catch((e) => finish(reason(e)))
     })
   }
-  return <Surface state={state} send={send} />
+  return (
+    <Surface
+      state={state}
+      send={send}
+      onHold={(probe, dirty) =>
+        void bridge('ready', getCurrentWindow().label, { probe, dirty }).catch(() => {})
+      }
+    />
+  )
 }

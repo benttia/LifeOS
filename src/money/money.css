@@ -198,6 +198,9 @@ button.m-stat:is(:hover, :focus-visible) :is(span, strong) {
   min-width: 0;
   scroll-margin: var(--space-4);
 }
+.m-ledger {
+  container: ledger / inline-size;
+}
 .card.m-toolbox {
   display: grid;
   grid-auto-columns: minmax(0, 1fr);
@@ -360,11 +363,15 @@ button.m-stat:is(:hover, :focus-visible) :is(span, strong) {
   flex: 1;
   min-width: min(204px, 100%);
 }
-.m-filters > select {
+.m-filters > select,
+.m-refinements > select {
   width: 112px;
 }
 .m-refinements {
-  flex-basis: 100%;
+  display: contents;
+}
+.m-filters > button {
+  order: 2;
 }
 .m-filters > label svg {
   position: absolute;
@@ -397,6 +404,7 @@ button.m-stat:is(:hover, :focus-visible) :is(span, strong) {
   padding-left: 35px;
 }
 .m-filters .m-dates {
+  order: 1;
   color: var(--muted);
   font-size: 13px;
   gap: var(--space-2);
@@ -407,6 +415,12 @@ button.m-stat:is(:hover, :focus-visible) :is(span, strong) {
 }
 .m-result {
   padding-block: var(--space-1) var(--space-3);
+}
+.m-result .m-result-figures {
+  gap: 4px 14px;
+}
+.m-result-figures span {
+  white-space: nowrap;
 }
 .m-row {
   display: grid;
@@ -508,11 +522,30 @@ button.m-stat:is(:hover, :focus-visible) :is(span, strong) {
 .money-form fieldset,
 .money-form label {
   display: grid;
-  gap: 15px;
+  gap: var(--space-3);
+}
+.modal[open]:has(> .money-form) {
+  width: min(630px, 94vw);
+  display: flex;
+  flex-direction: column;
+}
+.modal:has(> .money-form) > header {
+  flex: none;
+  margin-bottom: var(--space-3);
+}
+.money-form {
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+}
+.money-form > .m-form-actions {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
 }
 .money-form fieldset {
+  overflow: auto;
+  min-height: 0;
   border: 0;
-  padding: 0;
+  padding: 4px;
   margin: 0;
   min-inline-size: 0;
 }
@@ -562,6 +595,35 @@ button.m-stat:is(:hover, :focus-visible) :is(span, strong) {
 }
 .m-form-grid > .m-wide {
   grid-column: 1 / -1;
+}
+@media (min-width: 650px) {
+  .money-form fieldset {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  }
+  .money-form fieldset > :nth-child(n + 3) {
+    grid-column: 1 / -1;
+  }
+  .money-form fieldset > .m-form-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .money-form fieldset > .m-form-grid > label:last-child:nth-child(3n + 1) {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-height: 730px) {
+  .modal[open]:has(> .money-form) {
+    padding-block: var(--space-4);
+  }
+  .money-form fieldset,
+  .money-form fieldset > .m-form-grid {
+    row-gap: var(--space-2);
+  }
+  .money-form label {
+    row-gap: var(--space-1);
+  }
+  .money-form .m-amount-field {
+    padding-block: var(--space-1);
+  }
 }
 .m-form-grid input,
 .money-form select {
@@ -639,12 +701,21 @@ button.m-stat:is(:hover, :focus-visible) :is(span, strong) {
     padding-right: 0;
   }
 }
-@container (max-width: 560px) {
-  .m-filters label {
+@container ledger (max-width: 570px) {
+  .m-filters:has(.m-refinements) > label {
     min-width: 100%;
   }
-  .m-filters > select {
-    flex: 1;
+  .m-filters > select,
+  .m-refinements > select {
+    flex: 1 0 104px;
+  }
+  .m-ledger-actions {
+    gap: var(--space-2) var(--space-3);
+  }
+}
+@container ledger (max-width: 470px) {
+  .m-filters > label {
+    min-width: 100%;
   }
 }
 @container (max-width: 480px) {

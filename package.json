@@ -1,7 +1,7 @@
 {
   "name": "lifeos",
   "private": true,
-  "version": "1.10.0",
+  "version": "2.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 1420 --strictPort",
@@ -15,7 +15,9 @@
     "fflate": "^0.8.4",
     "lucide-react": "^0.577.0",
     "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "react-dom": "^19.2.0",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.10.0",

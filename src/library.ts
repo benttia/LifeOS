@@ -199,12 +199,23 @@ export function useLibrary() {
       adopt(await persist(snapshot, edits))
     } catch (e) {
       if (!reason(e).startsWith('CONFLICT:')) throw e
+      if (
+        edits.some((e) => e.sealed || (e.kind === 'settings' && e.protection)) ||
+        snapshot.records.some((e) => e.kind === 'settings' && e.protection)
+      ) {
+        setChanged(true)
+        throw Error('受保护的资料库在外部发生改变，请先重新读取并核对后保存。')
+      }
       const message = reason(e).slice('CONFLICT:'.length)
       let fresh: Snapshot
       try {
         fresh = await command<Snapshot>('load', { rebuild: false })
       } catch (err) {
         throw Error(message + '。请先修正外部文件。' + reason(err))
+      }
+      if (fresh.records.some((e) => e.kind === 'settings' && e.protection)) {
+        setChanged(true)
+        throw Error('隐私设置已改变，请重新读取资料库。')
       }
       // Two instances may create the first settings record or a calendar link
       // concurrently. Reconcile their stable identity before merging fields.
@@ -213,7 +224,11 @@ export function useLibrary() {
           (e) =>
             !e.deleted_at &&
             ((edit.kind === 'settings' && e.kind === 'settings') ||
-              (edit.kind === 'journal' && e.kind === 'journal' && edit.date === e.date) ||
+              (edit.kind === 'journal' &&
+                e.kind === 'journal' &&
+                !edit.note_file &&
+                !e.note_file &&
+                edit.date === e.date) ||
               (edit.kind === 'link' && e.kind === 'link' && e.event_id === edit.event_id)),
         )
         return prior && prior.id !== edit.id ? { ...edit, id: prior.id, created_at: prior.created_at } : edit

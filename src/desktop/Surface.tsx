@@ -1,10 +1,10 @@
-import { useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import { CalendarArrowUp, Check, ChevronRight, CornerDownLeft, LockKeyhole, Settings2, X } from 'lucide-react'
 import { md, today } from '../model'
 import { useAction } from '../ui'
 import type { View } from './cards'
 
-export type State = { view?: View; token: string; blocked?: string; at: string }
+export type State = { view?: View; token: string; blocked?: string; at: string; probe?: string }
 export type Request = { token: string; action: string; text?: string }
 export type Perform = (request: Request) => Promise<void>
 export function Surface({
@@ -12,16 +12,22 @@ export function Surface({
   send,
   close,
   preview = false,
+  onHold,
 }: {
   state: State
   send: Perform
   close?: () => void
   preview?: boolean
+  onHold?: (probe: string, dirty: boolean) => void
 }) {
   const { view, token, at } = state
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [entered, setEntered] = useState<Record<string, string>>({})
   const { run, busy, error } = useAction()
+  const dirty = busy || Object.values(drafts).some((value) => value.length > 0)
+  useLayoutEffect(() => {
+    if (state.probe) onHold?.(state.probe, dirty)
+  }, [state.probe])
   const sendAction = (action: string, text?: string) =>
     run(async () => {
       if (preview) return
@@ -36,7 +42,7 @@ export function Surface({
     })
   if (!view)
     return (
-      <div className="desk-surface desk-locked">
+      <div className="desk-surface desk-locked" data-has-draft={dirty || undefined}>
         <LockKeyhole size={22} />
         <strong>{state.blocked || '正在连接 LifeOS'}</strong>
         <button className="link" onClick={() => sendAction('focus')}>
@@ -46,7 +52,12 @@ export function Surface({
     )
   const [done, total] = view.bars || [0, 0]
   return (
-    <div className="desk-surface" data-kind={view.kind} data-size={view.size}>
+    <div
+      className="desk-surface"
+      data-has-draft={dirty || undefined}
+      data-kind={view.kind}
+      data-size={view.size}
+    >
       <header>
         <button
           type="button"
