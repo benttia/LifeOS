@@ -288,7 +288,8 @@ def publish(args, token):
         for n, p in paths.items():
             dest = Path(d) / n
             sp.run(["curl", "-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--retry", "3",
-                    "--max-time", "150", "-o", dest, DOWNLOAD + n], check=True)
+                    "--retry-all-errors", "--connect-timeout", "15", "--max-time", "150",
+                    "-o", dest, DOWNLOAD + n], check=True)
             require(sha(dest) == sha(p), "Published asset checksum mismatch: " + n)
         for _ in range(8):
             latest = Path(d) / "current.json"

@@ -23,6 +23,8 @@ jobs:
       # signing credentials until the release commit has been matched to main.
       - name: Verify stable tag and main before checkout
         id: preflight
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
@@ -35,10 +37,25 @@ jobs:
           commit=$(git rev-parse "$GITHUB_REF^{commit}")
           test "$commit" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
           test "$commit" = "$(git rev-parse origin/main)"
-          http=$(curl -qsS --retry 3 -o /dev/null -w '%{http_code}' \
-            "https://api.github.com/repos/benttia/LifeOS/releases/tags/$GITHUB_REF_NAME")
+          # Hosted macOS runners share the anonymous GitHub API allowance.
+          # Keep the job token out of checkout, build scripts and command arguments.
+          response=$(mktemp)
+          trap 'rm -f "$response"' EXIT
+          http=$(printf 'Authorization: Bearer %s\n' "$GH_TOKEN" | \
+            curl -qsS --retry 3 --connect-timeout 15 --max-time 60 --header @- \
+              -o "$response" -w '%{http_code}' \
+              "https://api.github.com/repos/benttia/LifeOS/releases/tags/$GITHUB_REF_NAME")
+          unset GH_TOKEN
           case "$http" in
-            200) echo "Already published. Skipping this release."; exit 0 ;;
+            200)
+              # A previous run may still have a draft that the publisher can resume.
+              draft=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["draft"])' "$response")
+              if [[ "$draft" == False ]]; then
+                echo "Already published. Skipping this release."
+                exit 0
+              fi
+              test "$draft" = True
+              ;;
             404) ;;
             *) echo "Release lookup failed (HTTP $http)"; exit 1 ;;
           esac
