@@ -33,7 +33,6 @@
   --radius-sm: 6px;
   --radius: 8px;
   --radius-lg: 12px;
-  --control-height: 36px;
   --bar-height: 52px;
   --head-gap: var(--space-3);
   --panel-gap: var(--space-4);
@@ -189,7 +188,7 @@ small {
 }
 .btn {
   gap: 6px;
-  padding: 7px var(--space-3);
+  padding: 5px var(--space-3);
   line-height: 20px;
   background: var(--paper);
   border-radius: var(--radius);
@@ -200,12 +199,21 @@ small {
 .btn:hover:not(:disabled) {
   background: var(--hover);
 }
+/* Page actions share the same surface and 1px frame, including the primary action. */
 .btn.primary {
+  color: var(--sage);
+  border-color: color-mix(in srgb, var(--sage) 36%, var(--line));
+}
+.btn.primary:hover:not(:disabled) {
+  background: var(--soft);
+  border-color: var(--sage);
+}
+:is(.modal, .welcome, .loading) .btn.primary {
   background: var(--sage);
   color: white;
   border-color: transparent;
 }
-.btn.primary:hover:not(:disabled) {
+:is(.modal, .welcome, .loading) .btn.primary:hover:not(:disabled) {
   background: var(--accent-strong);
 }
 .btn.destructive {
